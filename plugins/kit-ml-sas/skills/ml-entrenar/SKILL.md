@@ -29,7 +29,7 @@ mlsas entrenar
 
 Compara los candidatos de `modelo.candidatos` con la línea base en cada corte de validación, elige uno y lo mide **una vez** en los cortes de prueba. Deja `reportes/entrenamiento/<version>/reporte.html` y el candidato en `modelos/candidatos/<version>`.
 
-Tarda segundos o varios minutos, según cuántos casos y períodos haya; un pronóstico diario es de los lentos. Si tu programa corta los comandos largos, córrelo en segundo plano: interrumpido no guarda nada.
+Tarda segundos o varios minutos, según cuántos casos y períodos haya; un pronóstico diario es de los lentos. Si tu programa corta los comandos largos, córrelo en segundo plano: interrumpido no guarda nada. Con millones de filas también importa la memoria; si no alcanza, sigue [estos pasos](references/leer-resultados.md#si-no-alcanza-la-memoria).
 
 Código 0: cumple lo acordado. Código 3: funciona, pero no alcanza el error aceptable o no le gana a la línea base. No es una falla del programa.
 

@@ -39,17 +39,10 @@ class Lineal:
         return np.hstack(partes)
 
     def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None) -> Lineal:
-        numerica = X[:, ~self.categorica]
-        todo_vacio = np.isnan(numerica).all(axis=0)
-        self.mediana = np.nanmedian(np.where(todo_vacio, 0.0, numerica), axis=0)
-        lleno = np.where(np.isnan(numerica), self.mediana, numerica)
-        # Los extremos se recortan antes de estandarizar para que un dato raro no mande.
-        abajo, arriba = np.quantile(lleno, [0.005, 0.995], axis=0)
-        recortado = np.clip(lleno, abajo, arriba)
-        desviacion = recortado.std(axis=0)
-        self.media = recortado.mean(axis=0)
-        self.desviacion = np.where(desviacion > 1e-12, desviacion, 1.0)
-        self.con_vacios = np.isnan(numerica).any(axis=0) & ~todo_vacio
+        resumen = [_resumir(X[:, c]) for c in np.flatnonzero(~self.categorica)]
+        columnas = np.array(resumen, dtype=float).reshape(-1, 4).T
+        self.mediana, self.media, self.desviacion = columnas[:3]
+        self.con_vacios = columnas[3].astype(bool)
         self.valores = [
             np.unique(X[~np.isnan(X[:, c]), c]) for c in np.flatnonzero(self.categorica)
         ]
@@ -93,6 +86,22 @@ class Lineal:
             )
         lineal += self.constante
         return 1 / (1 + np.exp(-lineal)) if self.clasificacion else lineal
+
+
+def _resumir(x: np.ndarray) -> tuple[float, float, float, bool]:
+    """Mediana, media, dispersión y si le faltan datos, de una columna.
+
+    De una en una: de todas juntas harían falta cuatro copias de la matriz.
+    """
+    vacia = np.isnan(x)
+    if vacia.all():
+        return 0.0, 0.0, 1.0, False
+    mediana = np.median(x[~vacia])
+    lleno = np.where(vacia, mediana, x)
+    # Los extremos se recortan antes de estandarizar para que un dato raro no mande.
+    recortado = np.clip(lleno, *np.quantile(lleno, [0.005, 0.995]))
+    desviacion = recortado.std()
+    return mediana, recortado.mean(), desviacion if desviacion > 1e-12 else 1.0, vacia.any()
 
 
 def _bloques(filas: int) -> list[slice]:

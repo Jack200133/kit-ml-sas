@@ -9,6 +9,8 @@ El kit tiene dos piezas y se instalan por separado:
 
 Necesitas Python 3.11 o más. En Windows, `py -0` lista las versiones que tienes.
 
+Sirve una computadora de oficina. Lo que más pide es entrenar: con 2.6 millones de filas y 38 columnas usó unos 6 GB de memoria y tardó 6 minutos en un equipo de 4 núcleos; con 100,000 filas, menos de un minuto.
+
 ### En un entorno del proyecto (recomendado)
 
 Un entorno es una carpeta, `.venv`, con los paquetes de ese proyecto y de ninguno más. Así, instalar otra cosa en tu computadora no cambia las versiones con que se entrenó tu modelo. Entra a la carpeta del proyecto y corre, en Windows (PowerShell):

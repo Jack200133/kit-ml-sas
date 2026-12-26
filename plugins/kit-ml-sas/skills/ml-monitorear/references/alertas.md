@@ -75,6 +75,7 @@ Es normal en las primeras corridas y cuando el resultado tarda en conocerse (`da
 | 2 | algo que corregir: clave, permiso, configuración o un modelo sin aprobar | corregir; repetir sin corregir no sirve y puede bloquear la cuenta |
 | 3 | terminó, con alertas; al repetir ese corte ya sale 0 | este documento |
 | 4 | la fuente o SAS no estaban listos | esperar el siguiente intento |
+| 137 | en Linux o Docker, el sistema cerró el proceso: casi siempre por falta de memoria | darle más memoria o traer menos: columnas que no se usan, menos `sas.historia` |
 | 124 | pasó el tiempo límite | `mlsas estado` dice en qué paso iba; ver si SAS estaba lento; si se repite, dividir los programas |
 
 ## Alertas que suenan siempre

@@ -88,9 +88,11 @@ def aplicar(codigo: str, d: Datos, df: pd.DataFrame) -> pd.DataFrame:
             f"construir() cambió el número de filas: de {len(df):,} a {len(salida):,}.",
             "Un merge con llaves repetidas multiplica filas: usa validate='m:1'.",
         )
-    salida = salida.reset_index(drop=True).sort_values(llave, kind="stable")
-    salida = salida.reset_index(drop=True)
-    original = df.sort_values(llave, kind="stable").reset_index(drop=True)
+    salida.index = pd.RangeIndex(len(salida))
+    salida = salida.sort_values(llave, kind="stable", ignore_index=True)
+    # Sólo lo que se compara: otra copia de una base grande puede no caber en la memoria.
+    original = df[[c for c in df.columns if c in {*llave, d.objetivo}]]
+    original = original.sort_values(llave, kind="stable", ignore_index=True)
     if not salida[llave].equals(original[llave]):
         raise ErrorDatos("construir() cambió los valores de la llave.")
     if d.objetivo in df and not _iguales(salida[d.objetivo], original[d.objetivo]):
@@ -131,7 +133,9 @@ def _explicar_falla(error: Exception, codigo: str) -> ErrorDatos:
     )
 
 
-def buscar_fuga(codigo: str, d: Datos, df: pd.DataFrame, tipo: str) -> list[Hallazgo]:
+def buscar_fuga(
+    codigo: str, d: Datos, df: pd.DataFrame, tipo: str, completa: pd.DataFrame | None = None
+) -> list[Hallazgo]:
     """Tres pruebas que delatan variables imposibles de calcular a tiempo.
 
     1. *Truncar*: se borra el futuro y se recalcula, en varias fechas. Si el valor de una variable
@@ -140,9 +144,12 @@ def buscar_fuga(codigo: str, d: Datos, df: pd.DataFrame, tipo: str) -> list[Hall
        ocurrirá al predecir.
     3. *Futuro tapado* (pronóstico): una columna declarada en ``conocidas_futuro`` no puede
        cambiar cuando se vacían los datos que en esa fecha todavía no existen.
+
+    ``completa`` es la base con sus variables, si ya se calculó.
     """
     hallazgos: list[Hallazgo] = []
-    completa = aplicar(codigo, d, df)
+    if completa is None:
+        completa = aplicar(codigo, d, df)
     llave = [*d.entidad, d.fecha]
     fechas = np.sort(df[d.fecha].dropna().unique())
     if len(fechas) >= 4:

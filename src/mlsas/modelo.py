@@ -111,7 +111,7 @@ class Receta:
 
     def entrenar_filas(self, filas: pd.DataFrame) -> EstimadorTabular:
         """Entrena un modelo tabular con las filas dadas."""
-        return EstimadorTabular(
+        estimador = EstimadorTabular(
             self.datos,
             self.tipo,
             self.candidato,
@@ -119,7 +119,10 @@ class Receta:
             self.semilla,
             self.parametros,
             tuple(self.excluir),
-        ).ajustar(filas)
+        )
+        X, objetivo = estimador.preparar(filas)
+        del filas  # con millones de filas, la tabla y la matriz juntas pueden no caber
+        return estimador.ajustar(X, objetivo)
 
 
 @dataclass

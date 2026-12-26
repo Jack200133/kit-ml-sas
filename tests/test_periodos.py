@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -135,7 +136,7 @@ def test_la_fecha_sin_fin_de_sas_no_detiene_la_lectura(frecuencia):
     for valores in (
         ["2026-01-31", "9999-12-31"],
         pd.Series([date(2026, 1, 31), date(9999, 12, 31)], dtype=object),
-        pd.Series(["2026-01-31", "9999-12-31"]).astype("datetime64[s]"),
+        pd.Series(np.array(["2026-01-31", "9999-12-31"], dtype="datetime64[s]")),
     ):
         assert _fechas(valores, frecuencia) == [normal, None]
 

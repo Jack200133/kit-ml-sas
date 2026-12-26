@@ -52,7 +52,10 @@ def _validar(p, df, corte=None, **opciones) -> dict[str, str]:
 )
 def test_texto_clave(valores, esperado):
     serie = valores if isinstance(valores, pd.Series) else pd.Series(valores)
-    assert list(datos.texto_clave(serie)) == esperado
+    serie = serie.rename("x").set_axis(range(5, 5 + len(serie)))  # como al filtrar una tabla
+    texto = datos.texto_clave(serie)
+    assert list(texto) == esperado and texto.dtype == object
+    assert texto.name == "x" and texto.index.equals(serie.index)
 
 
 # --- normalizar -----------------------------------------------------------------------------

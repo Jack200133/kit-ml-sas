@@ -84,16 +84,15 @@ class EstimadorTabular:
                 f"Faltan columnas que el modelo necesita: {', '.join(faltan)}.",
                 "La extracción cambió desde que se entrenó. No se rellenan solas a propósito.",
             )
-        partes = [numeros(df[c]).to_numpy(dtype=float, na_value=np.nan) for c in self.numericas]
-        for columna in self.categoricas:
+        X = np.empty((len(df), len(self.columnas)))
+        for i, columna in enumerate(self.numericas):
+            X[:, i] = numeros(df[columna]).to_numpy(dtype=float, na_value=np.nan)
+        for i, columna in enumerate(self.categoricas, len(self.numericas)):
             mapa = self.codigos[columna]
-            otros = mapa[OTROS]
-            partes.append(
-                texto_clave(df[columna])
-                .map(lambda v, m=mapa, o=otros: m.get(str(v), o))
-                .to_numpy(dtype=float)
-            )
-        return np.column_stack(partes)
+            valores, distintos = pd.factorize(texto_clave(df[columna]))
+            codigos = [mapa.get(str(v), mapa[OTROS]) for v in distintos]
+            X[:, i] = np.array(codigos, dtype=float)[valores]
+        return X
 
     def desconocidas(self, df: pd.DataFrame) -> dict[str, float]:
         """Parte de las filas con una categoría que no se vio al entrenar."""
@@ -107,15 +106,16 @@ class EstimadorTabular:
 
     # --- ajuste y uso -----------------------------------------------------------------
 
-    def ajustar(self, df: pd.DataFrame) -> EstimadorTabular:
-        """Entrena con las filas que tienen objetivo."""
-        df = df[df[self.d.objetivo].notna()]
+    def preparar(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Elige columnas y códigos, y deja en números las filas que tienen objetivo."""
+        conocido = df[self.d.objetivo].notna()
+        df = df if conocido.all() else df[conocido]
         if len(df) < 50:
             raise ErrorModelo(
                 f"Sólo hay {len(df)} filas con objetivo para entrenar.",
                 "Amplía la historia o revisa los filtros.",
             )
-        y = df[self.d.objetivo].to_numpy(dtype=float)
+        y = df[self.d.objetivo].to_numpy(dtype=float, copy=True)  # suelta de la tabla
         if self.tipo == "clasificacion" and len(np.unique(y)) < 2:
             raise ErrorModelo("En el entrenamiento todas las filas tienen el mismo objetivo.")
         if self.transformacion == "log1p" and (y < 0).any():
@@ -123,8 +123,10 @@ class EstimadorTabular:
         self._elegir_columnas(df)
         self._aprender_codigos(df)
         self.no_negativo = self.tipo == "regresion" and bool((y >= 0).all())
-        X = self.matriz(df)
-        objetivo = np.log1p(y) if self.transformacion == "log1p" else y
+        return self.matriz(df), np.log1p(y) if self.transformacion == "log1p" else y
+
+    def ajustar(self, X: np.ndarray, objetivo: np.ndarray) -> EstimadorTabular:
+        """Entrena con lo que devuelve ``preparar``."""
         categorica = [False] * len(self.numericas) + [True] * len(self.categoricas)
         self.estimador = estimadores.crear(
             self.algoritmo,
@@ -134,7 +136,7 @@ class EstimadorTabular:
             parametros=self.parametros,
         )
         self.estimador.fit(X, objetivo, None)
-        self.filas = len(df)
+        self.filas = len(X)
         return self
 
     def _predecir_matriz(self, X: np.ndarray) -> np.ndarray:

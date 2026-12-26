@@ -118,6 +118,12 @@ def explicar(error: Exception) -> ErrorMLSAS:
     conocido = error if isinstance(error, ErrorMLSAS) else del_disco(error)
     if conocido:
         return conocido
+    if isinstance(error, MemoryError):
+        return ErrorMLSAS(
+            "No alcanzó la memoria de este equipo.",
+            "Cierra otros programas y repite. Si no basta, trae menos: baja sas.historia o quita "
+            "del último programa SAS las columnas que no uses.",
+        )
     kit = Path(__file__).parent
     pasos = [
         x for x in traceback.extract_tb(error.__traceback__) if Path(x.filename).is_relative_to(kit)

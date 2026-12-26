@@ -11,6 +11,7 @@
 - [Lo que pronostica](#lo-que-pronostica)
 - [Clasificación](#clasificación)
 - [Cómo contarlo](#cómo-contarlo)
+- [Si no alcanza la memoria](#si-no-alcanza-la-memoria)
 
 ## Si es demasiado bueno
 
@@ -75,3 +76,13 @@ Son los totales de un candidato: sirven para decidir si se aprueba. La lista de 
 > El modelo falla 18 de cada 100 unidades; la forma actual falla 27. La mejora se mantiene en los 8 períodos probados. Falla más en productos nuevos (34 de cada 100). Predice 1% de menos en total. Reporte: `reportes/entrenamiento/20260112-081500/reporte.html`.
 
 Error, comparación con lo de hoy, estabilidad, punto débil y de dónde salió.
+
+## Si no alcanza la memoria
+
+Se nota porque `mlsas` lo dice o, en Linux y Docker, porque el proceso termina de golpe con «Killed» o el código 137. Como referencia, 2.6 millones de filas con 38 columnas usan unos 6 GB y entrenan en 6 minutos con 4 núcleos. En este orden:
+
+1. Quita del último programa SAS las columnas que no se usan: identificadores repetidos, textos libres, fechas sueltas.
+2. Baja `sas.historia`. Los períodos más viejos son los que menos enseñan; en un pronóstico deja al menos dos años.
+3. Entrena con una parte de los **casos completos**, elegida en SAS: `where mod(CLIENTE, 5) = 0` se queda con uno de cada cinco clientes y todos sus períodos (si es texto, `where substr(CLIENTE, length(CLIENTE)) in ('0', '5')`). No saques filas sueltas, porque se rompen las variables que miran al pasado. Escribe el filtro en `docs/decisiones.md` y no lo pongas en el conjunto para predecir.
+
+No cambies los cortes de validación para que quepa: con menos cortes ocupa lo mismo.

@@ -107,9 +107,13 @@ def texto_clave(serie: pd.Series) -> pd.Series:
         enteros = serie.dropna()
         if (enteros.abs() < 2**63).all() and (enteros == enteros.round()).all():
             serie = serie.astype("Int64")
-    texto = serie.astype("string").str.strip()
+    # Se limpia cada valor distinto y no cada fila: con millones de filas ocupa la décima parte.
+    codigos, distintos = pd.factorize(serie.astype("string"), use_na_sentinel=False)
+    texto = pd.Series(distintos, dtype="string").str.strip()
     texto = texto.str.replace(r"^(-?\d+)\.0+$", r"\1", regex=True)
-    return texto.mask(texto.isna() | (texto == ""), SIN_DATO).astype(object)
+    texto = texto.mask(texto.isna() | (texto == ""), SIN_DATO).astype(object)
+    valores = texto.to_numpy(dtype=object)[codigos]
+    return pd.Series(valores, index=serie.index, name=serie.name, dtype=object)
 
 
 def sin_valor(serie: pd.Series) -> pd.Series:

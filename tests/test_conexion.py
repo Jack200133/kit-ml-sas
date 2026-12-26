@@ -195,7 +195,7 @@ def test_subir_y_leer_de_vuelta(sesion):
     assert vuelta["ID"].tolist() == df["ID"].tolist()
     pd.testing.assert_series_equal(vuelta["PUNTAJE"], df["PUNTAJE"])
     for fecha in ("FECHA", "MOMENTO"):
-        pd.testing.assert_series_equal(vuelta[fecha], df[fecha], check_dtype=False)
+        pd.testing.assert_series_equal(*(x[fecha].astype("datetime64[ns]") for x in (vuelta, df)))
     assert vuelta["NOMBRE"].iloc[0] == 'dijo "hola" a b' and pd.isna(vuelta["NOMBRE"].iloc[1])
     assert vuelta["NOMBRE"].iloc[2] == "ñandú €"
 

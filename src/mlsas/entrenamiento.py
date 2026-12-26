@@ -97,14 +97,14 @@ def preparar(p: Proyecto, corte: Periodo | None = None) -> Preparados:
         )
     datos.exigir_valida(hallazgos, "entrenamiento")
     codigo = variables.leer_codigo(p)
-    fuga = variables.buscar_fuga(codigo, p.datos, base.df, p.tipo)
+    df = variables.aplicar(codigo, p.datos, base.df)
+    fuga = variables.buscar_fuga(codigo, p.datos, base.df, p.tipo, df)
     if fuga:
         detalle = "\n".join(f"  - {x.donde}: {x.mensaje}" for x in fuga)
         raise ErrorDatos(
             f"Hay variables que no se podrían calcular a tiempo:\n{detalle}",
             "Corrígelas en src/variables.py. Con fuga, el error medido sería falso.",
         )
-    df = variables.aplicar(codigo, p.datos, base.df)
     ultimo = datos.ultimo_con_objetivo(p.datos, df, base.corte)
     df = df[(df[p.datos.fecha] <= pd.Timestamp(base.corte.inicio)) | p.es_pronostico]
     medibles = periodos_medibles(p, df)

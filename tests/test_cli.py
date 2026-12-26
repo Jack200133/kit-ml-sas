@@ -215,6 +215,7 @@ def test_los_errores_de_uso_estan_en_espanol(mlsas):
         (ErrorDatos("Falta la columna.", "Agrégala."), 1, "Qué hacer: Agrégala."),
         (OSError(28, "No space left"), 1, "No queda espacio en el disco"),
         (PermissionError(13, "Denied", "salida.csv"), 1, "salida.csv"),
+        (MemoryError(), 1, "baja sas.historia"),
         (ValueError("could not convert string to float: 'Ana'"), 1, "MLSAS_DEPURAR=1"),
         (KeyboardInterrupt(), 1, "Interrumpido"),
     ],
