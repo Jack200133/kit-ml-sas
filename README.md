@@ -1,5 +1,7 @@
 # kit-ml-sas
 
+> **En construcción.** Faltan partes y los comandos pueden cambiar. Espera a la versión 0.1.0 para instalarlo.
+
 Un modelo de machine learning con datos de **SAS**, de punta a punta, con la ayuda de un agente de código: **Claude Code, Codex o GitHub Copilot**. El que uses.
 
 Tú explicas el negocio y tomas las decisiones. El agente escribe los programas SAS, prepara las variables, compara modelos, deja la corrida programada y avisa cuando algo se mueve. Un comando, `mlsas`, hace el trabajo de forma repetible; por eso el resultado no depende del agente ni de la conversación.
@@ -49,7 +51,7 @@ flowchart TB
 Con Python 3.11 o más. Son datos inventados y un SAS simulado, en tu computadora:
 
 ```bash
-python -m pip install "kit-ml-sas @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas demo demanda practica
 cd practica
 mlsas extraer
@@ -64,7 +66,7 @@ mlsas estado
 **1. El comando.** En un entorno propio del proyecto; `sas` trae lo necesario para conectarse:
 
 ```bash
-python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 ```
 
 **2. Las skills.** Elige una forma:
@@ -72,7 +74,7 @@ python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-
 | | Cómo |
 |---|---|
 | En tu proyecto, para los tres agentes | `mlsas instalar` |
-| Claude Code, como plugin | `/plugin marketplace add PROPIETARIO/kit-ml-sas` y luego `/plugin install kit-ml-sas@kit-ml-sas` |
+| Claude Code, como plugin | `/plugin marketplace add Jack200133/kit-ml-sas` y luego `/plugin install kit-ml-sas@kit-ml-sas` |
 | Codex o Copilot, como plugin | en [docs/instalacion.md](docs/instalacion.md) |
 
 La primera viaja con el repositorio del proyecto: quien lo clone ya las tiene. [docs/instalacion.md](docs/instalacion.md) explica Windows sin permisos de administrador, proxy, computadoras sin internet y cómo actualizar.
@@ -134,15 +136,12 @@ Son ayudas, no una barrera: la protección de verdad es una cuenta de SAS con s�
 
 ## Qué se ha probado y qué no
 
-| | Estado |
+| | Hoy |
 |---|---|
-| Entrenar, comparar, aprobar, predecir y monitorear | pruebas automáticas y dos proyectos de práctica completos |
-| Skills y subagentes en Claude Code, Codex y Copilot CLI | cargados en los programas reales |
-| Programas de despliegue | revisados con herramientas; Docker, con SAS simulado |
-| Conexión IOM y COM | con dobles de prueba. **Todavía no contra un servidor SAS real** |
-| Posit Connect y el Programador de tareas de Windows | **todavía no en un servidor ni un equipo reales** |
-
-Si lo pruebas en alguno de los pendientes, cuenta cómo te fue en un issue, sin nombres de servidores ni de tablas.
+| Entrenar, comparar, aprobar, predecir y monitorear | recorrido completo con datos inventados |
+| Extracción, catálogo, instalador y proyecto nuevo | terminándose |
+| Despliegue y servidor MCP | por escribir |
+| Conexión con un servidor SAS real, por IOM o COM | **sin probar** |
 
 ## Documentos
 
