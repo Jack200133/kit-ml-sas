@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mlsas import campeon, monitoreo, prediccion
+from mlsas import campeon, datos, monitoreo, prediccion
 
 CORTE = "2025-06"
 
@@ -100,6 +100,29 @@ def test_no_juzga_con_resultados_que_aun_no_se_conocen(con_modelo):
     assert antes["periodos"][-1]["periodo"] == "2025-05"
 
 
+def test_la_linea_base_tampoco_ve_resultados_que_aun_no_se_conocian(con_modelo, monkeypatch):
+    p = con_modelo("clasificacion")
+    p.datos.maduracion = 2
+    real, distancias = monitoreo.evaluar_base, set()
+
+    def mirar(p, receta, df, corte, ultimo):
+        distancias.add(corte.origen.distancia(corte.periodos[0]))
+        return real(p, receta, df, corte, ultimo)
+
+    monkeypatch.setattr(monitoreo, "evaluar_base", mirar)
+    _revisar(p)
+    assert distancias == {2}
+
+
+def test_no_se_mide_donde_ya_conocia_parte_de_la_respuesta(con_modelo):
+    p = con_modelo("clasificacion")
+    modelo, _ = campeon.cargar(p)
+    for madura in (1, 2):
+        p.datos.maduracion = madura
+        medidos = [x["periodo"] for x in _revisar(p)["desempeno"]["periodos"]]
+        assert medidos[0] == str(modelo.entrenado_hasta.mas(madura))
+
+
 def test_el_error_pasa_el_limite(con_modelo):
     p = con_modelo("regresion", metrica={"alerta": 0.5})
     r = _revisar(p)
@@ -163,6 +186,20 @@ def test_la_linea_base_gana(con_modelo):
     assert any("línea base" in a for a in r["alertas"]) and r["recomendacion"] == "reentrenar"
 
 
+def test_un_solo_periodo_no_basta_para_decir_que_gana_la_linea_base(con_modelo):
+    p = con_modelo("regresion", metrica={"alerta": 1000})
+    df = pd.read_parquet(_base(p))
+    corte = p.ruta("datos/crudo/historia/2025-03")
+    corte.mkdir()
+    df[df["MES"] <= pd.Timestamp("2025-03-01")].to_parquet(corte / "base.parquet")
+    prediccion.predecir(p, p.periodo("2025-03"))
+    archivo = p.ruta("datos/salida/2025-03/predicciones.parquet")
+    pd.read_parquet(archivo).assign(prediccion=0.0).to_parquet(archivo, index=False)
+    r = _revisar(p, "2025-03")
+    d = r["desempeno"]
+    assert len(d["periodos"]) == 1 and d["base"] < d["valor"] and r["alertas"] == []
+
+
 def test_si_ademas_cambiaron_los_datos_primero_se_revisan(con_modelo):
     p = con_modelo("regresion", metrica={"alerta": 0.5})
     _cambiar(p, lambda x: x.assign(USO=np.nan))
@@ -179,7 +216,7 @@ def test_si_ademas_cambiaron_los_datos_primero_se_revisan(con_modelo):
     [
         (lambda x: x.assign(PLAN="A"), "plan: cambió su distribución"),
         (lambda x: x.assign(USO=x["USO"].mask(x["CLIENTE"] < 60)), "uso: vacíos: 0% antes"),
-        (lambda x: x.assign(PLAN="NUEVO"), "plan: 100% más de filas con categorías nuevas"),
+        (lambda x: x.assign(PLAN="NUEVO"), "plan: 100% más de filas con valores nuevos"),
         (lambda x: x[x["CLIENTE"] < 60], "menos filas por período"),
         (lambda x: x.assign(QUEJAS=x["QUEJAS"] + 7), "quejas:"),
     ],
@@ -201,9 +238,36 @@ def test_un_numero_que_llega_como_texto_cuenta_como_vacio(con_modelo):
     assert any("uso: vacíos" in a and "100% ahora" in a for a in r[1])
 
 
-def _modelo_y_base(p):
-    from mlsas import datos
+def test_mira_la_base_con_que_se_predice(con_dos_conjuntos):
+    p = con_dos_conjuntos
+    archivo = p.ruta("datos/crudo/actual", CORTE, "base.parquet")
+    df = pd.read_parquet(archivo)
+    assert _revisar(p)["alertas"] == []
+    df.assign(PLAN="A").to_parquet(archivo)
+    r = _revisar(p)
+    assert any("plan: cambió" in a for a in r["alertas"]) and r["desempeno"]["valor"] is not None
 
+
+def test_las_filas_futuras_no_cuentan_como_cambio(con_modelo):
+    """Lo ya planeado (promociones) llega hasta después del corte."""
+    p = con_modelo("pronostico")
+    modelo, base = campeon.cargar(p)[0], datos.cargar(p, "historia", p.periodo("2025-09-01"))
+    ultima = base.df[base.df["semana"] == base.df["semana"].max()]
+    futuras = [ultima.assign(semana=ultima["semana"] + pd.Timedelta(weeks=n)) for n in (1, 2, 3)]
+    base.df = pd.concat([base.df, *(x.assign(promo=1.0) for x in futuras)], ignore_index=True)
+    assert monitoreo._entradas(p, modelo, base)[1] == []
+
+
+def test_con_muy_pocas_filas_los_vacios_no_alarman(con_modelo):
+    p = con_modelo("regresion")
+    modelo, base = _modelo_y_base(p)
+    base.df = base.df[base.df["cliente"].isin([str(n) for n in range(1, 21)])].copy()
+    base.df.loc[base.df["cliente"].isin(["1", "2", "3"]), "uso"] = np.nan
+    alertas = monitoreo._entradas(p, modelo, base)[1]
+    assert not any("vacíos" in a for a in alertas)
+
+
+def _modelo_y_base(p):
     return campeon.cargar(p)[0], datos.cargar(p, "historia", p.periodo(CORTE))
 
 
@@ -217,8 +281,6 @@ def test_columna_que_desaparece_y_columna_nueva(con_modelo):
 
 
 def test_una_columna_constante_no_alarma(con_modelo):
-    from mlsas import datos
-
     p = con_modelo("regresion")
     modelo, base = _modelo_y_base(p)
     base.df["fija"] = 1.0
@@ -229,7 +291,6 @@ def test_una_columna_constante_no_alarma(con_modelo):
 @pytest.mark.parametrize("filas", [40, 100, 500])
 def test_con_pocas_filas_no_hay_alarmas_por_azar(filas):
     """La misma población, vista muchas veces: el PSI no debe pasar del límite casi nunca."""
-    from mlsas import datos
     from mlsas.config import Datos
 
     azar = np.random.default_rng(0)

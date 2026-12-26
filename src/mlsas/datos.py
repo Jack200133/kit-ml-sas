@@ -72,9 +72,16 @@ def cargar(p: Proyecto, conjunto: str, corte: Periodo | None = None) -> Base:
             f"Ejecuta: mlsas extraer --conjunto {conjunto} --corte {corte}",
         )
     manifiesto = {}
-    if (carpeta / "manifiesto.json").is_file():
-        manifiesto = json.loads((carpeta / "manifiesto.json").read_text(encoding="utf-8"))
-    return Base(normalizar(p.datos, pd.read_parquet(archivo)), conjunto, corte, carpeta, manifiesto)
+    try:
+        if (carpeta / "manifiesto.json").is_file():
+            manifiesto = json.loads((carpeta / "manifiesto.json").read_text(encoding="utf-8"))
+        df = pd.read_parquet(archivo)
+    except ValueError as error:  # también los de pyarrow y json: un archivo a medio copiar
+        raise ErrorDatos(
+            f"Los datos de '{conjunto}' para el corte {corte} están dañados o incompletos.",
+            f"Extráelos otra vez: mlsas extraer --conjunto {conjunto} --corte {corte}",
+        ) from error
+    return Base(normalizar(p.datos, df), conjunto, corte, carpeta, manifiesto)
 
 
 # --- normalización --------------------------------------------------------------------------

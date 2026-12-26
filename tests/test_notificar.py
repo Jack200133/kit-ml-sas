@@ -8,6 +8,7 @@ import http.client
 import http.server
 import json
 import os
+import smtplib
 import socketserver
 import threading
 
@@ -169,9 +170,7 @@ def test_un_mensaje_largo_se_recorta_entre_renglones():
     for servidor in ("hooks.slack.com", "x.logic.azure.com", "ejemplo.com"):
         cuerpo = notificar.cuerpo_webhook(f"https://{servidor}/x", "caso", largo, True)
         assert len(json.dumps(cuerpo)) < 8000 and "(Mensaje recortado.)" in json.dumps(cuerpo)
-        assert all(
-            x.endswith("cambió") for x in _textos(cuerpo).splitlines() if x.startswith("- ")
-        )
+        assert all(x.endswith("cambió") for x in _textos(cuerpo).splitlines() if x.startswith("- "))
 
 
 def _textos(cuerpo: dict) -> str:
@@ -239,6 +238,51 @@ def test_la_clave_no_viaja_sin_cifrar(correo, monkeypatch):
     [problema] = notificar.enviar("t", "x", False)
     assert "no cifra" in problema and "Secreta" not in problema
     assert correo.mensajes == [] and not any("AUTH" in x.upper() for x in correo.ordenes)
+
+
+@pytest.mark.parametrize("puerto", [587, 465])
+def test_la_clave_va_despues_de_cifrar(monkeypatch, puerto):
+    """587 empieza sin cifrar y cambia con STARTTLS; 465 cifra desde el principio."""
+    pasos = []
+
+    class Falso(smtplib.SMTP):
+        def __init__(self, servidor, puerto, **_):
+            pasos.append(type(self).__name__)
+
+        def __exit__(self, *_):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def has_extn(self, nombre):
+            return nombre == "starttls"
+
+        def starttls(self, context):
+            pasos.append(f"starttls {context.check_hostname}")
+
+        def login(self, usuario, clave):
+            pasos.append("clave")
+
+        def send_message(self, *_, **__):
+            pasos.append("mensaje")
+
+    class FalsoSSL(Falso):
+        pass
+
+    monkeypatch.setattr(smtplib, "SMTP", Falso)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FalsoSSL)
+    for nombre, valor in (
+        ("AVISO_CORREO", "ana@ejemplo.com"),
+        ("SMTP_HOST", "correo.ejemplo.com"),
+        ("SMTP_PUERTO", str(puerto)),
+        ("SMTP_USUARIO", "modelo"),
+        ("SMTP_CLAVE", "x"),
+    ):
+        monkeypatch.setenv(nombre, valor)
+    assert notificar.enviar("t", "x", False) == []
+    cifrar = ["Falso", "starttls True"] if puerto == 587 else ["FalsoSSL"]
+    assert pasos == [*cifrar, "clave", "mensaje"]
 
 
 def test_una_direccion_rechazada_se_dice(correo, monkeypatch):

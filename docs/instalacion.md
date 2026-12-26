@@ -135,7 +135,11 @@ Para salir de dudas, pídele al agente que muestre un `.env` de prueba, sin clav
 [mcp_servers.mlsas]
 command = "mlsas"
 args = ["mcp"]
+startup_timeout_sec = 30
+tool_timeout_sec = 600
 ```
+
+Qué puede ver el agente con ese servidor, cómo probarlo y qué pedirle a tecnología: [Servidor MCP](mcp.md).
 
 ## Actualizar
 

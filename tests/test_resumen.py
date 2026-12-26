@@ -95,6 +95,19 @@ def test_pocos_datos_no_dan_percentiles_de_los_extremos(sesion):
     assert "p50" in r and "p10" not in r
 
 
+def test_con_menos_de_22_no_hay_percentiles_y_con_pocas_filas_no_hay_conteo(sesion):
+    _subir(sesion, [float(i) for i in range(21)])
+    assert "p50" not in resumir(sesion, "VENTAS", "T", "V")
+    _subir(sesion, [5.5] * 10)
+    assert resumir(sesion, "VENTAS", "T", "V")["filas"] == "menos de 11"
+
+
+def test_muestra_los_mas_frecuentes(sesion):
+    _subir(sesion, [f"V{i:02d}" for i in range(20) for _ in range(11 + i)])
+    r = resumir(sesion, "VENTAS", "T", "V")
+    assert [v["valor"] for v in r["valores"]] == [f"V{i:02d}" for i in range(19, 7, -1)]
+
+
 def test_por_grupo(sesion):
     r = resumir(sesion, "VENTAS", "FACTURAS", "MONTO", "zona")
     assert [g["valor"] for g in r["grupos"]] == ["NORTE", "SUR"]

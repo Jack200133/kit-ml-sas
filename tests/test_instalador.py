@@ -292,6 +292,7 @@ def test_gancho_y_mcp_en_su_formato(proyecto):
     codex = tomllib.loads((proyecto / ".codex/config.toml").read_text("utf-8"))
     assert codex["mcp_servers"]["mlsas"]["args"] == ["mcp"]
     assert {"SAS_CLAVE", "JAVA_HOME"} <= set(codex["mcp_servers"]["mlsas"]["env_vars"])
+    assert codex["mcp_optional_startup_grace_ms"] == 8000  # general, no de una sección
 
 
 PERMISOS = {"permissions": {"allow": ["Bash(git status)"]}, "nota": "año"}
@@ -331,6 +332,7 @@ def test_fusiona_sin_borrar_lo_que_hay(proyecto, sangria):
     texto = (proyecto / ".codex/config.toml").read_text("utf-8")
     assert texto.startswith(toml)
     assert set(tomllib.loads(texto)["mcp_servers"]) == {"otro", "mlsas"}
+    assert "startup_grace" not in texto  # al final caería dentro de la última sección
 
     instalador.quitar(proyecto)
     assert _arbol(proyecto) == antes

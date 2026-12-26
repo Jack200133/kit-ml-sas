@@ -43,7 +43,7 @@ def test_detecta_errores_con_y_sin_codigo():
 
 
 def test_un_put_en_el_codigo_no_es_un_error():
-    assert bitacora.leer('14         %PUT ERROR: esto es codigo;\n').errores == []
+    assert bitacora.leer("14         %PUT ERROR: esto es codigo;\n").errores == []
 
 
 def test_las_notas_que_cambian_el_resultado_bloquean():

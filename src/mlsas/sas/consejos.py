@@ -224,9 +224,7 @@ REGLAS: tuple[Regla, ...] = (
     Regla(
         "llave_por_prefijo",
         "aviso",
-        _patron(
-            r"(?:=\s*:|\beqt\b)\s*\w+\.\w|\bon\b[^;]*?(\bsubstrn?\s*\(\s*\w+\.\w+\s*,)"
-        ),
+        _patron(r"(?:=\s*:|\beqt\b)\s*\w+\.\w|\bon\b[^;]*?(\bsubstrn?\s*\(\s*\w+\.\w+\s*,)"),
         "compara sólo el comienzo de la llave: 'A1' también calza con 'A10'",
         "Compara la llave completa. Si los largos no coinciden, dale antes la misma forma.",
     ),
@@ -333,9 +331,7 @@ def revisar(codigo: str) -> list[Hallazgo]:
         if nombre not in _NOMBRES:
             parecido = difflib.get_close_matches(nombre, _NOMBRES, n=1)
             sugerencia = f"¿Quisiste escribir '{parecido[0]}'?" if parecido else "Bórralo."
-            hallazgos.append(
-                Hallazgo("aviso", donde, f"no existe la regla '{nombre}'", sugerencia)
-            )
+            hallazgos.append(Hallazgo("aviso", donde, f"no existe la regla '{nombre}'", sugerencia))
         elif not re.search(r"\w", m[2]):
             hallazgos.append(
                 Hallazgo("aviso", donde, f"falta el motivo para permitir '{nombre}'",

@@ -293,3 +293,12 @@ def test_cargar(crear_proyecto):
         datos.cargar(p, "historia", p.periodo("2025-03"))
     with pytest.raises(DatosNoListos, match="mlsas extraer --conjunto otro"):
         datos.cargar(p, "otro")
+
+
+@pytest.mark.parametrize("nombre", ["base.parquet", "manifiesto.json"])
+def test_un_archivo_a_medio_copiar_se_explica(crear_proyecto, nombre):
+    p = crear_proyecto("regresion")
+    archivo = p.ruta("datos/crudo/historia/2025-02", nombre)
+    archivo.write_bytes(archivo.read_bytes()[:20])
+    with pytest.raises(ErrorDatos, match="dañados o incompletos.*\n.*--corte 2025-02"):
+        datos.cargar(p, "historia")

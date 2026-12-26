@@ -25,7 +25,7 @@ from .modelo import leer_ficha
 
 DISTRIBUCION = "kit-ml-sas"
 _PAQUETE = Path(__file__).resolve().parent
-_SOBRAN = {"__pycache__", ".DS_Store", "Thumbs.db"}
+SOBRAN = {"__pycache__", ".DS_Store", "Thumbs.db"}
 # zip no acepta fechas anteriores a 1980. Con una fija, el mismo kit da siempre la misma rueda.
 _FECHA = (1980, 1, 1, 0, 0, 0)
 
@@ -85,7 +85,7 @@ def _archivos() -> dict[str, bytes]:
         f"{destino}/{ruta.relative_to(origen).as_posix()}": ruta.read_bytes()
         for destino, origen in carpetas.items()
         for ruta in origen.rglob("*")
-        if ruta.is_file() and not _SOBRAN & set(ruta.relative_to(origen).parts)
+        if ruta.is_file() and not SOBRAN & set(ruta.relative_to(origen).parts)
     }
     return dict(sorted(encontrados.items()))
 
@@ -130,6 +130,7 @@ def requisitos(p: Proyecto, archivo_rueda: str, ademas: Iterable[str] = ()) -> s
     return "\n".join(
         [
             "# Lo escribe 'mlsas desplegar' con las versiones que abren el modelo aprobado.",
+            "# No lo cambies: los paquetes se agregan en el requirements.txt del proyecto.",
             "# El kit va como archivo, así que no hace falta publicarlo en ningún lado.",
             f"./{archivo_rueda}",
             *sorted(lineas.values(), key=str.lower),

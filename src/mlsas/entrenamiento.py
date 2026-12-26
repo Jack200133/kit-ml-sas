@@ -24,7 +24,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from . import config, datos, metricas, pronostico, salida, tabular, validacion, variables
+from . import (
+    config,
+    datos,
+    extraccion,
+    metricas,
+    pronostico,
+    salida,
+    tabular,
+    validacion,
+    variables,
+)
 from .config import METRICAS_POR_TIPO, Proyecto
 from .errores import ErrorDatos, ErrorModelo
 from .modelo import Modelo, Receta, sha256, sha256_texto, versiones
@@ -97,15 +107,16 @@ def preparar(p: Proyecto, corte: Periodo | None = None) -> Preparados:
         p, [datos.periodo_de(p.datos, conocidos.min())] if len(conocidos) else [], cortes
     )
     avisos = [x for x in hallazgos if x.gravedad == "aviso"]
+    avisos += extraccion.revisar_programas(p, base.conjunto, base.manifiesto)
     if not p.es_pronostico:
-        numericas = [
+        candidatas = [
             c
             for c in df.columns
-            if pd.api.types.is_numeric_dtype(df[c])
+            if not pd.api.types.is_datetime64_any_dtype(df[c])
             and c not in {*p.llave, p.datos.objetivo, *p.datos.excluir, p.linea_base.columna}
         ]
         pasado = df[df[p.datos.fecha] <= pd.Timestamp(ultimo.inicio)]
-        avisos += variables.sospechosas(pasado, pasado[p.datos.objetivo], numericas, p.tipo)
+        avisos += variables.sospechosas(pasado, pasado[p.datos.objetivo], candidatas, p.tipo)
     return Preparados(base, df, codigo, ultimo, cortes, avisos)
 
 
@@ -386,8 +397,11 @@ def juzgar(p: Proyecto, valor: float, base: float | None) -> tuple[str, list[str
         )
         return "no_apto", motivos
     mejora = metricas.mejora(m.principal, valor, base)
-    if math.isfinite(mejora) and mejora < m.mejora_minima:
-        referencia = metricas.texto(m.principal, base)
+    referencia = metricas.texto(m.principal, base)
+    if not math.isfinite(mejora):  # con la línea base en cero no existe un porcentaje de mejora
+        if not metricas.es_mejor(m.principal, valor, base):
+            motivos.append(f"No supera a la línea base: {texto} contra {referencia}.")
+    elif mejora < m.mejora_minima:
         motivos.append(
             f"No supera a la línea base por el mínimo acordado: {texto} contra {referencia} "
             f"({mejora:+.1%}, se pidió {m.mejora_minima:.0%})."

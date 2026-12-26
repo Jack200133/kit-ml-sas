@@ -58,7 +58,8 @@ def respuesta_sd2df(codigo):
         nombres = "\n".join(c[0] for c in t.columnas)
         tipos = "\n".join("N" if c[1] == "num" else "C" for c in t.columnas)
         return (
-            f"LRECL= 100\nVARNUMS= {len(t.columnas)}\nVARLIST=\n{nombres}\nVARTYPE=\n{tipos}\n", b""
+            f"LRECL= 100\nVARNUMS= {len(t.columnas)}\nVARLIST=\n{nombres}\nVARTYPE=\n{tipos}\n",
+            b"",
         )
     if "FMT_CATS=" in codigo:
         return "FMT_CATS=\n" + "\n".join("BEST" if c[1] == "num" else "$" for c in t.columnas) + (

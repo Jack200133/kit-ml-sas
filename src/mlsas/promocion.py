@@ -283,6 +283,14 @@ def rama_actual(p: Proyecto) -> str:
     return propuestas[0] if propuestas and len(propuestas) == len(aqui) else ""
 
 
+def propuestas(p: Proyecto) -> list[str]:
+    """Versiones con rama de propuesta, en este equipo o en el servidor. La más nueva primero."""
+    formato = ("--format=%(refname)", "refs/heads", "refs/remotes")
+    ramas = _git(p, "for-each-ref", *formato, permitir_error=True).splitlines()
+    versiones = {x.partition(f"/{PREFIJO_RAMA}")[2] for x in ramas}
+    return sorted(versiones - {""}, reverse=True)
+
+
 def exigir_aprobado(p: Proyecto) -> None:
     """Impide correr producción con un modelo que nadie ha aprobado.
 

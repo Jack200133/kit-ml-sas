@@ -71,13 +71,20 @@ def entorno(monkeypatch, tmp_path, puerto):
             if os.name == "nt":
                 pytest.skip("el doble de Java es un script de Unix")
             java = tmp_path / "java"
-            java.write_text(f"#!{sys.executable}\n" + (FALSOS / "java_falso.py").read_text("utf-8"),
-                            encoding="utf-8")
+            java.write_text(
+                f"#!{sys.executable}\n" + (FALSOS / "java_falso.py").read_text("utf-8"),
+                encoding="utf-8",
+            )
             java.chmod(0o755)
         valores = {
-            "PYTHONPATH": os.pathsep.join(rutas), "SAS_METODO": "com" if metodo == "com" else "iom",
-            "SAS_HOST": "127.0.0.1", "SAS_PUERTO": str(puerto), "SAS_USUARIO": USUARIO,
-            "SAS_CLAVE": CLAVE, "SAS_JAVA": str(java), "SAS_LIMITE_ABRIR": "20",
+            "PYTHONPATH": os.pathsep.join(rutas),
+            "SAS_METODO": "com" if metodo == "com" else "iom",
+            "SAS_HOST": "127.0.0.1",
+            "SAS_PUERTO": str(puerto),
+            "SAS_USUARIO": USUARIO,
+            "SAS_CLAVE": CLAVE,
+            "SAS_JAVA": str(java),
+            "SAS_LIMITE_ABRIR": "20",
             "SAS_LIMITE_PASO": "20",
         }
         for nombre, valor in (valores | variables).items():
@@ -109,11 +116,21 @@ def test_recorrido_completo(sesion, proyecto, capfd):
     assert sesion.version.startswith("9.04") and sesion.codificacion == "wlatin1"
     assert sesion.librerias() == ["MILIB", "PROHIBIDA", "SASHELP", "TRABAJO", "WORK"]
     tablas = {t["nombre"]: t for t in sesion.tablas("milib")}
-    assert tablas["T"] == {"nombre": "T", "tipo": "DATA", "filas": 4, "etiqueta": "",
-                           "modificada": "2025-07-01T08:30:00"}
+    assert tablas["T"] == {
+        "nombre": "T",
+        "tipo": "DATA",
+        "filas": 4,
+        "etiqueta": "",
+        "modificada": "2025-07-01T08:30:00",
+    }
     assert tablas["EXTERNA"]["filas"] is None
     assert sesion.columnas("MILIB", "T")[2] == {
-        "nombre": "FECHA", "tipo": "num", "largo": 8, "formato": "DATE9.", "etiqueta": "Día"}
+        "nombre": "FECHA",
+        "tipo": "num",
+        "largo": 8,
+        "formato": "DATE9.",
+        "etiqueta": "Día",
+    }
 
     df = sesion.leer("MILIB", "T")
     assert list(df.columns) == ["ID", "COD", "FECHA", "ALTA", "HORA", "Nombre del cliente"]
@@ -161,13 +178,15 @@ def test_recorrido_completo(sesion, proyecto, capfd):
 
 
 def test_subir_y_leer_de_vuelta(sesion):
-    df = pd.DataFrame({
-        "ID": [1, 4111111111111111, 3],
-        "PUNTAJE": [0.1 + 0.2, 1e-7, float("nan")],
-        "FECHA": pd.to_datetime(["1960-01-01", "2025-07-07", None]),
-        "MOMENTO": pd.to_datetime(["2025-07-07 10:30:15", None, "1959-12-31 23:59:59"]),
-        "NOMBRE": ['dijo "hola"\ta\nb', None, "ñandú €"],
-    })
+    df = pd.DataFrame(
+        {
+            "ID": [1, 4111111111111111, 3],
+            "PUNTAJE": [0.1 + 0.2, 1e-7, float("nan")],
+            "FECHA": pd.to_datetime(["1960-01-01", "2025-07-07", None]),
+            "MOMENTO": pd.to_datetime(["2025-07-07 10:30:15", None, "1959-12-31 23:59:59"]),
+            "NOMBRE": ['dijo "hola"\ta\nb', None, "ñandú €"],
+        }
+    )
     sesion.subir(df, "WORK", "NUEVA")
     columnas = {c["nombre"]: c for c in sesion.columnas("WORK", "NUEVA")}
     assert columnas["FECHA"]["formato"] == "DATE9."
@@ -311,11 +330,14 @@ def test_faltantes_escritos_como_punto_y_fechas_imposibles(entorno, capfd):
 # --- configuración ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("contenido", [
-    b"default user DOMINIO\\ana password c l\xc3\xa1ve\r\n",
-    b"\xef\xbb\xbfdefault USER DOMINIO\\ana PASSWORD c l\xc3\xa1ve",
-    b"\r\notra user x password y\r\ndefault\tuser DOMINIO\\ana  password c l\xe1ve\r\n",
-])
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        b"default user DOMINIO\\ana password c l\xc3\xa1ve\r\n",
+        b"\xef\xbb\xbfdefault USER DOMINIO\\ana PASSWORD c l\xc3\xa1ve",
+        b"\r\notra user x password y\r\ndefault\tuser DOMINIO\\ana  password c l\xe1ve\r\n",
+    ],
+)
 def test_authinfo(entorno, contenido):
     entorno("falso", SAS_AUTHKEY="default", SAS_CLAVE="", SAS_USUARIO="")
     conexion.archivo_authinfo().write_bytes(contenido)
@@ -335,14 +357,22 @@ def test_authinfo_que_no_sirve(entorno):
 
 
 def test_cfg_de_la_persona(entorno, proyecto):
-    entorno("falso", SAS_METODO="cfg", SAS_HOST="", SAS_CFGFILE="sascfg_personal.py",
-            SAS_USUARIO="", SAS_CLAVE="")
+    entorno(
+        "falso",
+        SAS_METODO="cfg",
+        SAS_HOST="",
+        SAS_CFGFILE="sascfg_personal.py",
+        SAS_USUARIO="",
+        SAS_CLAVE="",
+    )
     with pytest.raises(ErrorConfiguracion, match="SAS_CFGFILE"):
         SesionSaspy(proyecto)
     (proyecto.raiz / "sascfg_personal.py").write_text(
         "SAS_config_names = ['a', 'b']\n"
         "a = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'mala'}\n"
-        "b = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'buena'}\n", encoding="utf-8")
+        "b = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'buena'}\n",
+        encoding="utf-8",
+    )
     with pytest.raises(ErrorConexion):
         SesionSaspy(proyecto)
     os.environ["SAS_CFGNAME"] = "b"
@@ -362,10 +392,13 @@ def test_metodo_automatico(monkeypatch):
     assert metodo == "iom" and "falta pywin32" in porque
 
 
-@pytest.mark.parametrize(("error", "llega_a_iom"), [
-    ("(-2147221005, 'Invalid class string')", True),
-    ("(-2147023570, 'The user name or password is incorrect')", False),
-])
+@pytest.mark.parametrize(
+    ("error", "llega_a_iom"),
+    [
+        ("(-2147221005, 'Invalid class string')", True),
+        ("(-2147023570, 'The user name or password is incorrect')", False),
+    ],
+)
 def test_auto_pasa_de_com_a_iom_solo_si_com_no_esta(monkeypatch, entorno, error, llega_a_iom):
     entorno("falso", SAS_METODO="auto")
     monkeypatch.syspath_prepend(str(FALSOS))
@@ -422,24 +455,44 @@ def test_java_de_sashome_en_windows(monkeypatch, tmp_path):
         conexion.buscar_java()
 
 
-@pytest.mark.parametrize(("texto", "clase", "palabra"), [
-    ("Attempted to run program java\nNo server is available at that port", SASNoDisponible, "8591"),
-    ("0x80070532", ErrorConexion, "venció"),
-    ("None of the requested encryption algorithms are supported", ErrorConfiguracion, "rutil"),
-    ("NameError: name 'dynamic' is not defined", ErrorConfiguracion, "pywin32"),
-    ("algo nunca visto en host.privado", ErrorConexion, "MLSAS_DEPURAR"),
-])
+@pytest.mark.parametrize(
+    ("texto", "clase", "palabra"),
+    [
+        (
+            "Attempted to run program java\nNo server is available at that port",
+            SASNoDisponible,
+            "8591",
+        ),
+        ("0x80070532", ErrorConexion, "venció"),
+        ("None of the requested encryption algorithms are supported", ErrorConfiguracion, "rutil"),
+        ("NameError: name 'dynamic' is not defined", ErrorConfiguracion, "pywin32"),
+        ("algo nunca visto en host.privado", ErrorConexion, "MLSAS_DEPURAR"),
+    ],
+)
 def test_explicar(texto, clase, palabra):
     error = conexion.explicar(texto)
     assert type(error) is clase and palabra in str(error) and "host.privado" not in str(error)
 
 
-@pytest.mark.parametrize(("formato", "clase"), [
-    ("DATE9.", "fecha"), ("YYMMDDN8.", "fecha"), ("MONYY7.", "fecha"), ("DDMMYYS10.", "fecha"),
-    ("E8601DA10.", "fecha"), ("DATETIME20.", "fechahora"), ("DTDATE9.", "fechahora"),
-    ("TIME8.", "hora"), ("HHMM5.", "hora"), ("BEST12.", "numero"), ("COMMA12.2", "numero"),
-    ("", "numero"), ("DATOS.", "numero"), ("DOLLAR12.2", "numero"),
-])
+@pytest.mark.parametrize(
+    ("formato", "clase"),
+    [
+        ("DATE9.", "fecha"),
+        ("YYMMDDN8.", "fecha"),
+        ("MONYY7.", "fecha"),
+        ("DDMMYYS10.", "fecha"),
+        ("E8601DA10.", "fecha"),
+        ("DATETIME20.", "fechahora"),
+        ("DTDATE9.", "fechahora"),
+        ("TIME8.", "hora"),
+        ("HHMM5.", "hora"),
+        ("BEST12.", "numero"),
+        ("COMMA12.2", "numero"),
+        ("", "numero"),
+        ("DATOS.", "numero"),
+        ("DOLLAR12.2", "numero"),
+    ],
+)
 def test_clase_de(formato, clase):
     assert directa.clase_de("num", formato) == clase
 

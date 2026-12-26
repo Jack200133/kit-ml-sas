@@ -170,6 +170,22 @@ def test_otra_libreria_no_llega_a_sas(proyecto, hijos, libreria):
     assert hijos == []
 
 
+def test_work_no_se_ve_aunque_este_en_la_lista(proyecto, hijos):
+    yaml = "caso: {nombre: prueba}\nsas: {librerias_lectura: [work, VENTAS]}\n"
+    (proyecto / "proyecto.yaml").write_text(yaml, encoding="utf-8")
+    (texto,) = usar(("sas_tablas",))
+    assert "VENTAS" in texto and "WORK" not in texto
+
+
+def test_tablas_chicas_y_listas_largas(proyecto, hijos, monkeypatch):
+    monkeypatch.setattr(servidor_mcp, "MAXIMO", 2)
+    with SesionSimulada(simulador_de(proyecto), ["VENTAS"]) as s:
+        s.subir(pd.DataFrame({"X": [1.0] * 7}), "VENTAS", "CHICA")
+    tablas, columnas = usar(("sas_tablas", "VENTAS"), ("sas_columnas", "VENTAS", "FACTURAS"))
+    assert "CHICA | menos de 11 filas" in tablas
+    assert "4 columnas" in columnas and "2 más: usa 'buscar'" in columnas and "RARA" not in columnas
+
+
 def test_sin_lista_no_se_ve_nada_y_se_nota_al_corregir(proyecto, hijos):
     archivo = proyecto / "proyecto.yaml"
     archivo.write_text("caso: {nombre: prueba}\n", encoding="utf-8")
@@ -230,6 +246,37 @@ def test_la_ficha_de_la_familia_vale_para_cada_mes(proyecto, hijos):
     assert "PROHIBIDA" in str(error)
 
 
+def test_una_ficha_ilegible_tambien_cuenta_para_las_copias(proyecto, hijos):
+    with SesionSimulada(simulador_de(proyecto), ["TRABAJO"]) as s:
+        s.subir(pd.DataFrame({"RARA": ["x"] * 50}), "TRABAJO", "BASE")
+    ficha = proyecto / "catalogo" / "tablas" / "ventas.facturas.md"
+    ficha.write_text("---\ntabla: [VENTAS\n---\n", encoding="utf-8")
+    (error,) = usar(("sas_resumen", "TRABAJO", "BASE", "RARA"))
+    assert "ventas.facturas.md" in str(error)
+
+
+def test_la_marca_sigue_a_la_copia_en_la_libreria_del_proyecto(proyecto, hijos):
+    """La extracción copia columnas a TRABAJO, donde nadie escribe una ficha."""
+    df = pd.DataFrame({"RARA": ["x"] * 50, "RIESGO": ["alto"] * 50, "ZONA": ["N"] * 50})
+    with SesionSimulada(simulador_de(proyecto), ["VENTAS", "TRABAJO"]) as s:
+        s.subir(df, "TRABAJO", "BASE")
+        s.subir(df, "VENTAS", "OTRA")
+    _ficha(proyecto, "VENTAS.FACTURAS", "{prohibidas: [RARA], cuidado: [RIESGO]}")
+    columnas, rara, riesgo, zona, otra = usar(
+        ("sas_columnas", "TRABAJO", "BASE"),
+        ("sas_resumen", "TRABAJO", "BASE", "RARA"),
+        ("sas_resumen", "TRABAJO", "BASE", "ZONA", "RIESGO"),
+        ("sas_resumen", "TRABAJO", "BASE", "ZONA"),
+        ("sas_resumen", "VENTAS", "OTRA", "RARA"),
+    )
+    assert "RARA | char 1 |  |  | PROHIBIDA, lo dice la ficha" in columnas
+    assert "PROHIBIDA" in str(rara) and "SENSIBLE" in str(riesgo)
+    assert "N: 50" in zona and "x: 50" in otra  # en otra librería manda su propia ficha
+    _ficha(proyecto, "TRABAJO.BASE", "{permitidas: [RARA]}")
+    (permitida,) = usar(("sas_resumen", "TRABAJO", "BASE", "RARA"))
+    assert "x: 50" in permitida
+
+
 def test_datos_sensibles_de_proyecto_yaml(proyecto, hijos):
     (proyecto / "proyecto.yaml").write_text(YAML + "datos: {sensibles: [rara]}\n", encoding="utf-8")
     columnas, error = usar(
@@ -269,6 +316,35 @@ def test_una_clave_rechazada_no_se_repite(proyecto, hijos, monkeypatch):
     assert "No se volvió a intentar" in str(salidas[1])
     assert len(hijos) == 2  # el primero, y otro cuando cambió la clave
     assert hijos[1].entorno["SAS_CLAVE"] == "otra"
+
+
+def test_corregir_authinfo_vuelve_a_intentar(proyecto, hijos, monkeypatch):
+    archivo = proyecto / "authinfo"
+    monkeypatch.setattr(servidor_mcp, "archivo_authinfo", lambda: archivo)
+    monkeypatch.setattr(Trabajador, "falla", {"abrir": ErrorConexion("Clave mala.", "Corrígela.")})
+    usar(
+        ("sas_tablas", "VENTAS"),
+        (lambda: archivo.write_text("default user x password y\n", encoding="utf-8"),),
+        ("sas_tablas", "VENTAS"),
+        ("sas_tablas", "VENTAS"),
+    )
+    assert len(hijos) == 2
+
+
+def test_si_se_pasa_del_tiempo_no_propone_repetir(proyecto, hijos, monkeypatch):
+    """El consejo general, subir SAS_LIMITE_PASO, aquí no cambia nada."""
+
+    def pedir(self, op, limite, **args):
+        if op == "resumir":
+            self.motivo = f"no contestó en {limite:g} segundos"
+            raise SASNoDisponible("SAS no contestó.", "Sube SAS_LIMITE_PASO.")
+        return original(self, op, limite, **args)
+
+    original = Trabajador.pedir
+    monkeypatch.setattr(Trabajador, "pedir", pedir)
+    (error,) = usar(("sas_resumen", "VENTAS", "FACTURAS", "SALDO"))
+    assert "240 segundos" in str(error) and "catalogo perfil" in str(error)
+    assert "SAS_LIMITE_PASO" not in str(error)
 
 
 def test_si_sas_no_responde_si_se_reintenta(proyecto, hijos, monkeypatch):
@@ -346,6 +422,65 @@ def test_probar(proyecto, capsys):
         "sas_tablas", "sas_columnas", "sas_resumen", "catalogo_buscar", "catalogo_ver",
     ]  # fmt: skip
     assert (datos["metodo"], datos["librerias"]) == ("simulado", {"VENTAS": 1, "TRABAJO": 0})
+
+
+@CON_MCP
+def test_cancelar_corta_la_consulta(proyecto, hijos, monkeypatch):
+    """Si el agente se cansa de esperar, SAS no debe seguir leyendo una tabla enorme."""
+    empezo, soltar = threading.Event(), threading.Event()
+    original = Trabajador.pedir
+
+    def pedir(self, op, limite, **args):
+        if op == "resumir":
+            empezo.set()
+            soltar.wait(10)
+        return original(self, op, limite, **args)
+
+    async def prueba():
+        from mcp import Client
+
+        args = {"libreria": "VENTAS", "tabla": "FACTURAS", "columna": "ZONA"}
+        async with Client(servidor_mcp.crear(Herramientas())) as cliente:
+            tarea = asyncio.create_task(cliente.call_tool("sas_resumen", args))
+            await asyncio.to_thread(empezo.wait, 5)
+            tarea.cancel()
+            for _ in range(100):
+                if hijos[0].motivo:
+                    break
+                await asyncio.sleep(0.02)
+            soltar.set()
+            return await cliente.call_tool("sas_tablas", {"libreria": "VENTAS"})
+
+    monkeypatch.setattr(Trabajador, "pedir", pedir)
+    r = asyncio.run(prueba())
+    assert "canceló" in hijos[0].motivo
+    assert "FACTURAS" in r.content[0].text and len(hijos) == 2  # la siguiente abre otra sesión
+
+
+@CON_MCP
+def test_lo_que_sale_al_agente(proyecto, monkeypatch):
+    """Sin caracteres ocultos y, si algo inesperado falla, sin citar datos."""
+
+    async def falla(self, texto):
+        raise ValueError("could not convert 'Persona Ejemplo'")
+
+    async def ver(self, tabla):
+        return "Una factura\u202e\npor línea"
+
+    async def llamar():
+        from mcp import Client
+
+        async with Client(servidor_mcp.crear(Herramientas())) as cliente:
+            ficha = await cliente.call_tool("catalogo_ver", {"tabla": "x"})
+            return ficha, await cliente.call_tool("catalogo_buscar", {"texto": "x"})
+
+    monkeypatch.setattr(Herramientas, "catalogo_buscar", falla)
+    monkeypatch.setattr(Herramientas, "catalogo_ver", ver)
+    ficha, r = asyncio.run(llamar())
+    assert ficha.content[0].text == f"{AVISO}\n\nUna factura \npor línea"
+    assert r.is_error
+    assert "Error inesperado: ValueError" in r.content[0].text
+    assert "Persona" not in r.content[0].text
 
 
 @CON_MCP

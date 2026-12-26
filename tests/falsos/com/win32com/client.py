@@ -109,8 +109,7 @@ class _Filas:
     def Fields(self):
         fila = self.filas[self.i]
         return [
-            types.SimpleNamespace(Name=n, Value=v)
-            for n, v in zip(self.nombres, fila, strict=True)
+            types.SimpleNamespace(Name=n, Value=v) for n, v in zip(self.nombres, fila, strict=True)
         ]
 
 

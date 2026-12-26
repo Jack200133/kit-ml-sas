@@ -109,7 +109,7 @@ def test_un_archivo_que_no_es_de_eg_da_un_error_claro(tmp_path):
     "conexion",
     [
         "libname a oracle user=PRIVADO password='PRIVADO' path=bd;",
-        "proc sql; connect to odbc (noprompt=\"uid=PRIVADO;pwd=PRIVADO;server=PRIVADO\"); quit;",
+        'proc sql; connect to odbc (noprompt="uid=PRIVADO;pwd=PRIVADO;server=PRIVADO"); quit;',
         "options emailpw=PRIVADO;",
         "data x; set a.t(pw=PRIVADO); run;",
         "libname a base '/x' pw = \"{SAS004}PRIVADO\";",

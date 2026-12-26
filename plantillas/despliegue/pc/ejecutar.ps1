@@ -60,7 +60,13 @@ $opciones = @{
     RedirectStandardOutput = $salida
     RedirectStandardError  = $errores
 }
-$proceso = Start-Process @opciones
+try {
+    $proceso = Start-Process @opciones
+}
+catch {
+    Write-Registro "ERROR: Windows no dejó arrancar Python. $($_.Exception.Message)"
+    exit 2
+}
 $null = $proceso.Handle # en 5.1, sin leer Handle a tiempo, ExitCode puede quedar vacío
 
 # No se usa -Wait: esperaría también a los procesos hijos (Java) y sin límite.

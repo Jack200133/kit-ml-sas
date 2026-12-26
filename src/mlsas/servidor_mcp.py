@@ -125,10 +125,13 @@ class SesionCompartida:
             self._matar("no se pudo abrir")
             if isinstance(error, ErrorConexion):
                 # Repetir una clave equivocada bloquea la cuenta, y un agente insiste solo.
-                self._rechazo = nueva, ErrorConexion(
-                    f"{error.mensaje} No se volvió a intentar, para no bloquear la cuenta.",
-                    f"{error.que_hacer} Al corregir .env se intenta de nuevo; si el cambio fue en "
-                    "SAS, reinicia el servidor mlsas en el agente.",
+                self._rechazo = (
+                    nueva,
+                    ErrorConexion(
+                        f"{error.mensaje} No se volvió a intentar, para no bloquear la cuenta.",
+                        f"{error.que_hacer} Al corregir .env se intenta de nuevo; si el cambio fue "
+                        "en SAS, reinicia el servidor mlsas en el agente.",
+                    ),
                 )
             raise
 
@@ -294,9 +297,7 @@ def _tabla(libreria: str, tabla: str) -> str:
     return nombre_valido(tabla.strip().upper().removeprefix(f"{libreria.strip().upper()}."))
 
 
-def _marcas(
-    p: config.Proyecto, tabla: str, columnas: list[dict[str, Any]]
-) -> dict[str, str]:
+def _marcas(p: config.Proyecto, tabla: str, columnas: list[dict[str, Any]]) -> dict[str, str]:
     """Columnas que no se resumen y por qué. Si no se puede leer la marca, falla: no la omite."""
     if perdidas := carpetas.no_encontradas(p):
         raise ErrorConfiguracion(
@@ -502,9 +503,7 @@ def crear(herramientas: Herramientas) -> Any:
         libreria: Libreria,
         tabla: Tabla,
         columna: Columna,
-        por: Annotated[
-            str, Field(description="Columna para agrupar, con 50 valores o menos")
-        ] = "",
+        por: Annotated[str, Field(description="Columna para agrupar, con 50 valores o menos")] = "",
     ) -> str:
         """Agregados de una columna, en total o por grupo: filas, vacías y valores distintos; media
         y percentiles 10, 50 y 90 de un número; primer y último mes de una fecha; valores más

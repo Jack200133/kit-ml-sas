@@ -33,8 +33,8 @@ Si algo falla a la mitad, la salida anterior queda intacta: cada archivo se escr
 | Código | Qué pasó | Quien lo programa debe |
 |---|---|---|
 | 0 | terminó, o no había nada que hacer | nada |
-| 1 | error inesperado | mirar el registro |
-| 2 | configuración, clave o datos por corregir | avisar; reintentar no sirve |
+| 1 | falló un programa SAS, los datos no son válidos o hubo un error inesperado | leer `reportes/corridas/<corte>/resumen.md` |
+| 2 | configuración, clave, permiso o aprobación por corregir | avisar; reintentar no sirve |
 | 3 | terminó y el monitoreo pide atención | avisar |
 | 4 | todavía no: la fuente no llega al corte, SAS no responde u otra corrida está en marcha | reintentar después |
 

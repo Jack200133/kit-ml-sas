@@ -107,9 +107,7 @@ def test_una_ventaja_de_un_solo_producto_no_basta():
     ("ruido_actual", "ruido_nuevo", "recomendacion"),
     [(2.0, 0.5, "cambiar"), (0.5, 2.0, "mantener")],
 )
-def test_con_auc_gana_el_que_ordena_mejor(
-    monkeypatch, ruido_actual, ruido_nuevo, recomendacion
-):
+def test_con_auc_gana_el_que_ordena_mejor(monkeypatch, ruido_actual, ruido_nuevo, recomendacion):
     """En AUC más es mejor, y se mide por otro camino que los errores que se suman."""
     monkeypatch.setattr(comparacion, "_REPETICIONES_LENTAS", 40)
     p = _proyecto()
@@ -322,9 +320,7 @@ def _otro_scikit_learn(p) -> None:
         (_otro_scikit_learn, "scikit-learn 1.2.0"),
     ],
 )
-def test_si_el_actual_ya_no_se_puede_medir_decide_una_persona(
-    con_campeon, tmp_path, cambio, dice
-):
+def test_si_el_actual_ya_no_se_puede_medir_decide_una_persona(con_campeon, tmp_path, cambio, dice):
     """Producción está detenida: exigir una comparación imposible la dejaría así para siempre."""
     shutil.copytree(con_campeon[0].raiz, tmp_path / "p")
     p = config.cargar(tmp_path / "p")
@@ -351,7 +347,7 @@ def test_con_maduracion_el_actual_no_compite_en_lo_que_ya_habia_visto(tmp_path):
     contenido["datos"]["maduracion"] = 3
     contenido["modelo"] = {"candidatos": ["lineal"]}
     todo = datos_clientes(meses=26, clientes=60)
-    corte0, corte1 = "2025-02", "2026-01"
+    corte0, corte1 = "2025-05", "2026-01"
     tablas = {
         ("historia", corte0): todo[todo["MES"] <= f"{corte0}-01"],
         ("historia", corte1): todo[todo["MES"] <= f"{corte1}-01"],

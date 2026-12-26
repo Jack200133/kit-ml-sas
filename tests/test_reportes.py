@@ -77,10 +77,10 @@ def test_todo_texto_ajeno_va_escapado(con_modelo, tmp_path):
 def test_graficos_con_nombres_y_valores_raros():
     formato = graficos.Formato and (lambda v: metricas.texto("mae", v))
     partes = [
-        graficos.barras("t", [MALO, "b"], [math.nan, 2.0], formato, referencia=("x", 3.0)),
+        graficos.barras(MALO, [MALO, "b"], [math.nan, 2.0], formato, referencia=("x", 3.0)),
         graficos.barras("t", ["a"], [0.0], formato),
         graficos.barras("t", [], [], formato),
-        graficos.lineas("t", [MALO], [("A", "modelo", [1.0])], formato),
+        graficos.lineas(MALO, [MALO], [("A", "modelo", [1.0])], formato),
         graficos.lineas(
             "t",
             ["1", "2", "3"],

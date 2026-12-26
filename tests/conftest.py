@@ -205,6 +205,27 @@ def con_modelo(_aprobados, tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def con_dos_conjuntos(con_modelo):
+    """Regresión que predice con otra base: sólo el último mes, y sin el objetivo."""
+    p = con_modelo(
+        "regresion",
+        sas={
+            "prediccion": "actual",
+            "conjuntos": {
+                "historia": {"carpeta": "sas/historia"},
+                "actual": {"carpeta": "sas/actual", "con_objetivo": False},
+            },
+        },
+    )
+    for origen in p.ruta("datos/crudo/historia").iterdir():
+        df = pd.read_parquet(origen / "base.parquet")
+        destino = p.ruta("datos/crudo/actual", origen.name)
+        destino.mkdir(parents=True)
+        df[df["MES"] == df["MES"].max()].drop(columns="GASTO").to_parquet(destino / "base.parquet")
+    return p
+
+
+@pytest.fixture
 def sas_falso(monkeypatch):
     """Cambia la extracción, la publicación y la sesión de SAS por unas que sólo anotan.
 
@@ -278,5 +299,9 @@ def comparar_con(p: config.Proyecto, version: str, actual: str, veredicto="cambi
     """Deja escrita una comparación, como la dejaría ``mlsas comparar``."""
     carpeta = p.carpeta_reporte("comparacion", version)
     carpeta.mkdir(parents=True, exist_ok=True)
-    contenido = {"campeon": {"version": actual}, "recomendacion": veredicto}
+    contenido = {
+        "campeon": {"version": actual},
+        "retador": {"version": version},
+        "recomendacion": veredicto,
+    }
     (carpeta / "comparacion.json").write_text(json.dumps(contenido), encoding="utf-8")

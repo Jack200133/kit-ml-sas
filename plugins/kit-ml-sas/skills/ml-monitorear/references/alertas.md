@@ -7,7 +7,7 @@
 - [Una entrada cambió (PSI)](#una-entrada-cambió-psi)
 - [Más faltantes](#más-faltantes)
 - [Más o menos filas](#más-o-menos-filas)
-- [Categorías nuevas](#categorías-nuevas)
+- [Valores nuevos](#valores-nuevos)
 - [Todavía no se puede evaluar](#todavía-no-se-puede-evaluar)
 - [La corrida falló](#la-corrida-falló)
 - [Alertas que suenan siempre](#alertas-que-suenan-siempre)
@@ -47,9 +47,9 @@ Una columna trae más vacíos que al entrenar (`monitoreo.faltantes_alerta`). Ca
 
 ## Más o menos filas
 
-El número de casos cambió más que `monitoreo.filas_alerta`. Menos filas: carga incompleta o un filtro nuevo. Más filas: un cruce que duplica (la llave lo detendría), o una población nueva.
+El número de casos por período cambió más que `monitoreo.filas_alerta` (20% si no se dijo otra cosa). Menos filas: carga incompleta o un filtro nuevo. Más filas: un cruce que duplica (la llave lo detendría), o una población nueva.
 
-## Categorías nuevas
+## Valores nuevos
 
 Aparecieron valores que el modelo nunca vio: un producto, un canal, un código. Los trata como «desconocido». Pocas filas: nada. Muchas: pregunta si es un cambio de códigos en la fuente (se corrige con una equivalencia en SAS) o algo realmente nuevo (hay que reentrenar cuando haya historia).
 
@@ -62,7 +62,7 @@ Es normal en las primeras corridas y cuando el resultado tarda en conocerse (`da
 | Código | Significa | Qué hacer |
 |---|---|---|
 | 1 | falló un programa SAS, los datos no son válidos o hubo un error inesperado | leer `reportes/corridas/<corte>/resumen.md` (en qué paso se detuvo y qué hacer) y el registro del programador de tareas |
-| 2 | algo que corregir: clave, permiso, configuración | corregir; repetir sin corregir no sirve y puede bloquear la cuenta |
+| 2 | algo que corregir: clave, permiso, configuración o un modelo sin aprobar | corregir; repetir sin corregir no sirve y puede bloquear la cuenta |
 | 3 | terminó, con alertas; al repetir ese corte ya sale 0 | este documento |
 | 4 | la fuente o SAS no estaban listos | esperar el siguiente intento |
 | 124 | pasó el tiempo límite | `mlsas estado` dice en qué paso iba; ver si SAS estaba lento; si se repite, dividir los programas |

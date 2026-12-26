@@ -8,7 +8,8 @@ Códigos de salida (los usan los programadores de tareas para decidir):
 ====  =========================================================================
 0     Todo bien.
 1     Error: algo falló y no hay resultado confiable.
-2     Uso, configuración o credenciales: hay que corregir algo; reintentar no sirve.
+2     Uso, configuración, credenciales o una aprobación que falta: hay que corregir algo;
+      reintentar no sirve.
 3     Atención: el proceso terminó, pero una persona debe revisar (alerta del monitoreo).
 4     Todavía no: la fuente no tiene el corte, SAS no responde u otra corrida sigue en
       marcha. No hay nada que corregir; se reintenta más tarde.
@@ -95,6 +96,8 @@ class ErrorModelo(ErrorMLSAS):
 
 class ErrorAprobacion(ErrorMLSAS):
     """La acción cambia el modelo en producción y falta la decisión de una persona."""
+
+    codigo_salida = SALIDA_CONFIGURACION
 
 
 class DependenciaFaltante(ErrorMLSAS):

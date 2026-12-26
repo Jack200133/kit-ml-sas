@@ -32,9 +32,7 @@ def _hallazgos(contenido: dict, tmp_path, **cambios: dict) -> dict[str, tuple[st
 
 
 def _errores(contenido: dict, tmp_path, **cambios: dict) -> set[str]:
-    return {
-        d for d, (g, _) in _hallazgos(contenido, tmp_path, **cambios).items() if g == "error"
-    }
+    return {d for d, (g, _) in _hallazgos(contenido, tmp_path, **cambios).items() if g == "error"}
 
 
 # --- YAML -----------------------------------------------------------------------------------
@@ -302,6 +300,16 @@ def test_env(tmp_path, monkeypatch):
     assert [os.environ.get(x) for x in ("MIA", "UNA", "DOS", "VACIA")] == [
         "del servidor", "con # adentro", "2", None,
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize("nombre", [".env", "proyecto.yaml"])
+def test_guardado_en_ansi_por_el_bloc_de_notas(tmp_path, nombre):
+    """Una ñ o un acento en ANSI no es UTF-8: se dice qué hacer, sin citar el contenido."""
+    (tmp_path / "proyecto.yaml").write_text("caso:\n  nombre: x\n", encoding="utf-8")
+    (tmp_path / nombre).write_bytes("caso: # contraseña de prueba\n".encode("cp1252"))
+    with pytest.raises(ErrorConfiguracion, match="no está en UTF-8") as e:
+        config.cargar(tmp_path)
+    assert "Guardar como" in str(e.value) and "prueba" not in str(e.value)
 
 
 def test_lo_que_no_va_a_git_sale_de_la_carpeta_de_trabajo(tmp_path, monkeypatch):

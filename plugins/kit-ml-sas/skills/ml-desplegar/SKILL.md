@@ -56,7 +56,7 @@ Si dudan, empiecen por la PC: en una hora está corriendo y enseña qué falta. 
 mlsas desplegar pc        (o docker, posit, actions)
 ```
 
-Revisa lo que impediría que funcione, escribe los archivos en `despliegue/<destino>/` y dice los pasos que siguen. Sigue la guía del destino:
+Revisa lo que impediría que funcione, escribe los archivos en `despliegue/<destino>/` y dice los pasos que siguen. Si `src/variables.py` usa otro paquete, va en el `requirements.txt` del proyecto, no en los archivos de `despliegue/`. Sigue la guía del destino:
 
 - [references/pc.md](references/pc.md)
 - [references/docker.md](references/docker.md)

@@ -109,7 +109,7 @@ def comparar(
 
     prep_nueva = nuevo.receta.preparar(base)
     tablas = []
-    for c in usados:
+    for numero, c in enumerate(usados, 1):
         with _si_no_se_puede(p, version, ficha_actual):
             if congelado:
                 del_actual = _predecir_congelado(p, actual, prep_actual, c, ultimo)
@@ -118,7 +118,7 @@ def comparar(
         del_nuevo, _ = evaluar_receta(p, nuevo.receta, prep_nueva, c, ultimo)
         de_base = evaluar_base(p, nuevo.receta, prep_nueva, c, ultimo)
         tablas.append(_unir(p, c, del_actual, del_nuevo, de_base))
-        anotar(f"  {c.descripcion}")
+        anotar(f"  {numero} de {len(usados)}: {c.descripcion}")
     unida = pd.concat(tablas, ignore_index=True)
     if unida.empty:
         raise ErrorModelo("Los dos modelos no tienen ninguna fila en común para comparar.")

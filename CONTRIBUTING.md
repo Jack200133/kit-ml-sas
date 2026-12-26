@@ -10,7 +10,7 @@ Abre un issue con:
 2. lo que esperabas y lo que salió;
 3. `mlsas --version`, tu sistema operativo y, si es de conexión, la salida de `mlsas diagnostico`.
 
-Antes de pegar algo, bórrale nombres de servidores, usuarios, librerías, tablas y personas. Si encontraste una forma de que el kit muestre datos o claves, no abras un issue público: usa «Report a vulnerability» en la pestaña Security del repositorio.
+Antes de pegar algo, bórrale nombres de servidores, usuarios, librerías, tablas y personas. Si encontraste una forma de que el kit muestre datos o claves, no la cuentes en un issue público: usa «Report a vulnerability» en la pestaña Security del repositorio. Si no aparece, abre un issue que sólo diga que encontraste una falla de seguridad y pide por dónde seguir en privado.
 
 ## Proponer un cambio
 

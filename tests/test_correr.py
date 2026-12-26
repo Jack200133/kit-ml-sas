@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from mlsas import candado, cli, correr, estado, monitoreo, notificar, prediccion, salida
+from mlsas import candado, cli, correr, estado, extraccion, monitoreo, notificar, prediccion, salida
 from mlsas.errores import (
     DatosNoListos,
     EnMarcha,
@@ -108,6 +108,23 @@ def test_una_salida_de_otro_modelo_no_cuenta_como_corrida(proyecto):
     assert not _correr(proyecto)["repetida"]
 
 
+def test_una_corrida_sin_terminar_no_cuenta(con_modelo, sas_falso, avisos):
+    """Sin tabla en SAS no hay publicación que delate que faltó algo: lo dice el estado."""
+    p = con_modelo("regresion")
+    _correr(p)
+    archivo = p.ruta("reportes/corridas", CORTE, "corrida.json")
+    archivo.write_text(json.dumps(_ficha(p) | {"estado": correr.EN_MARCHA}), encoding="utf-8")
+    assert not _correr(p)["repetida"] and _correr(p)["repetida"]
+
+
+def test_con_dos_conjuntos_extrae_los_dos(con_dos_conjuntos, sas_falso, avisos, monkeypatch):
+    pedidos = []
+    monkeypatch.setattr(extraccion, "extraer", lambda p, cual, *a, **k: pedidos.append(cual))
+    r = _correr(con_dos_conjuntos)
+    assert pedidos == ["actual", "historia"]
+    assert r["estado"] == "bien" and r["prediccion"]["filas"] == 160 and r["monitoreo"]["valor"]
+
+
 def test_una_alerta_se_avisa_una_vez(proyecto, monkeypatch, capsys):
     """La corrida se programa todos los días: sólo la primera sale con 3."""
     real = monitoreo.monitorear
@@ -148,7 +165,7 @@ def test_falla_en_sas(proyecto, sas_falso, avisos, capsys, paso, error, codigo, 
     texto = proyecto.ruta("reportes/corridas", CORTE, "resumen.md").read_text("utf-8")
     assert f"«{nombres.get(paso, paso)}»" in texto and error.mensaje in texto
     assert sas_falso.abiertas == 0
-    assert not (proyecto.estado / "candado").exists()
+    assert (proyecto.estado / "candado").read_text("utf-8") == ""
     [(titulo, _, alerta)] = avisos
     assert "falló" in titulo and alerta
     # Al arreglarse, la siguiente corrida programada hace todo de nuevo.
@@ -323,7 +340,7 @@ def test_detener_a_la_mitad_cierra_todo(con_modelo, sas_falso):
     )
     try:
         assert proceso.stdout.readline().strip() == "extrayendo"
-        assert (p.estado / "candado").exists()
+        assert (p.estado / "candado").read_text("utf-8")
         inicio = time.monotonic()
         proceso.send_signal(signal.SIGTERM)
         assert proceso.wait(timeout=10) == 143
@@ -331,7 +348,7 @@ def test_detener_a_la_mitad_cierra_todo(con_modelo, sas_falso):
     finally:
         proceso.kill()
         proceso.communicate()
-    assert (p.raiz / "cerrada").exists() and not (p.estado / "candado").exists()
+    assert (p.raiz / "cerrada").exists() and (p.estado / "candado").read_text("utf-8") == ""
     assert not p.ruta("datos/salida", CORTE, prediccion.ARCHIVO).exists()
     # Quien la detuvo no avisa a nadie: lo escrito tiene que decir en qué iba.
     assert (_ficha(p)["estado"], _ficha(p)["paso"]) == ("en marcha", "extraer")

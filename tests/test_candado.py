@@ -22,19 +22,20 @@ with candado.tomar(Path(sys.argv[1]), "mlsas correr 2026-01"):
     time.sleep(60)
 """
 
-# Compite por el candado muchas veces y comprueba que nunca haya dos adentro.
+# Compite por el candado muchas veces. Lee, espera y suma: con dos adentro, una suma se pierde.
 _COMPITE = """
-import os, sys, time
+import sys, time
 from pathlib import Path
 from mlsas import candado
 from mlsas.errores import EnMarcha
-ruta, dentro, hechas = Path(sys.argv[1]), Path(sys.argv[2]), 0
+ruta, cuenta, hechas = Path(sys.argv[1]), Path(sys.argv[2]), 0
 hasta = time.monotonic() + 1.2
 while time.monotonic() < hasta:
     try:
         with candado.tomar(ruta, "x"):
-            os.close(os.open(dentro, os.O_CREAT | os.O_EXCL))
-            dentro.unlink()
+            van = int(cuenta.read_text())
+            time.sleep(0.0005)
+            cuenta.write_text(str(van + 1))
             hechas += 1
     except EnMarcha:
         pass
@@ -59,8 +60,8 @@ def test_se_toma_y_se_suelta(tmp_path):
             assert json.loads(ruta.read_text(encoding="utf-8"))["proceso"] == os.getpid()
             with pytest.raises(EnMarcha), candado.tomar(ruta, "otra"):
                 pass
-            assert ruta.exists()  # el segundo intento no borra el candado del primero
-        assert not ruta.exists()
+            assert ruta.read_text(encoding="utf-8")  # el segundo no borra lo que dejó el primero
+        assert ruta.read_text(encoding="utf-8") == ""
 
 
 def test_se_suelta_si_la_corrida_falla(tmp_path):
@@ -98,11 +99,15 @@ def test_otro_proceso_bloquea_y_al_morir_libera(tmp_path):
 
 
 def test_nunca_hay_dos_adentro(tmp_path):
-    procesos = [_lanzar(_COMPITE, tmp_path / "candado", tmp_path / "dentro") for _ in range(3)]
+    cuenta = tmp_path / "cuenta"
+    cuenta.write_text("0")
+    procesos = [_lanzar(_COMPITE, tmp_path / "candado", cuenta) for _ in range(3)]
+    hechas = []
     for proceso in procesos:
-        hechas, error = proceso.communicate(timeout=30)
+        salida, error = proceso.communicate(timeout=30)
         assert proceso.returncode == 0, error
-        assert int(hechas) > 0
+        hechas.append(int(salida))
+    assert all(hechas) and int(cuenta.read_text()) == sum(hechas)
 
 
 def test_carpeta_sin_reservas(tmp_path, monkeypatch):
@@ -142,6 +147,7 @@ def test_en_windows_reserva_un_byte_lejos_del_contenido(tmp_path, monkeypatch):
     with candado.tomar(ruta, "una"):
         with pytest.raises(EnMarcha, match="una"), candado.tomar(ruta, "dos"):
             pass
-    assert not ruta.exists()
+    assert ruta.read_text(encoding="utf-8") == ""
     modos = [m for m, _ in falso.lugares]
-    assert modos == [2, 2, 0] and {lugar for _, lugar in falso.lugares} == {candado._LUGAR}
+    [lugar] = {lugar for _, lugar in falso.lugares}
+    assert modos == [2, 2, 0] and lugar > 1_000_000

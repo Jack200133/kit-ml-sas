@@ -100,9 +100,7 @@ def escanear(
 
 
 def como_texto(d: dict[str, Any]) -> str:
-    hechos = [
-        f"{contar(d['tablas'], 'tabla')} de {d['libreria']}. Quedó en {d['carpeta']}/auto"
-    ]
+    hechos = [f"{contar(d['tablas'], 'tabla')} de {d['libreria']}. Quedó en {d['carpeta']}/auto"]
     for titulo, nombres in (
         ("Nuevas", d["altas"]),
         ("Agrupadas por fecha", d["familias"]),

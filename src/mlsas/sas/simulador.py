@@ -79,11 +79,38 @@ _FECHAS_HORA = {
     "E8601DT": ((19, "%Y-%m-%dT%H:%M:%S"),),
 }
 _NUMERICOS = {"", "F", "BEST", "COMMA", "Z"}
-_ANCHOS = {"DATE": 7, "YYMMDD": 8, "YYMMDDN": 8, "YYMMN": 6, "YYMM": 7, "DDMMYY": 8, "MMDDYY": 8,
-           "MONYY": 5, "YEAR": 4, "MONTH": 2, "E8601DA": 10, "DATETIME": 16, "DTDATE": 7,
-           "E8601DT": 19, "BEST": 12, "COMMA": 6, "Z": 1, "F": 12, "": 12}
-_ENTRADAS = _NUMERICOS | {"DATE", "YYMMDD", "YYMMDDN", "YYMMN", "DDMMYY", "MMDDYY", "MONYY",
-                          "E8601DA", "DATETIME"}
+_ANCHOS = {
+    "DATE": 7,
+    "YYMMDD": 8,
+    "YYMMDDN": 8,
+    "YYMMN": 6,
+    "YYMM": 7,
+    "DDMMYY": 8,
+    "MMDDYY": 8,
+    "MONYY": 5,
+    "YEAR": 4,
+    "MONTH": 2,
+    "E8601DA": 10,
+    "DATETIME": 16,
+    "DTDATE": 7,
+    "E8601DT": 19,
+    "BEST": 12,
+    "COMMA": 6,
+    "Z": 1,
+    "F": 12,
+    "": 12,
+}
+_ENTRADAS = _NUMERICOS | {
+    "DATE",
+    "YYMMDD",
+    "YYMMDDN",
+    "YYMMN",
+    "DDMMYY",
+    "MMDDYY",
+    "MONYY",
+    "E8601DA",
+    "DATETIME",
+}
 
 
 @lru_cache(maxsize=100_000)
@@ -111,8 +138,14 @@ def _familia(formato: str) -> str:
 def _escribir_fecha(d: date | datetime, patrones: tuple[tuple[int, str], ...], ancho: int) -> str:
     # Sin strftime("%b"): depende del idioma del equipo y SAS siempre escribe JAN, FEB...
     patron = next((p for w, p in patrones if ancho >= w), patrones[-1][1])
-    piezas = {"d": f"{d.day:02d}", "m": f"{d.month:02d}", "n": str(d.month), "Y": f"{d.year:04d}",
-              "y": f"{d.year % 100:02d}", "b": _MESES[d.month - 1]}
+    piezas = {
+        "d": f"{d.day:02d}",
+        "m": f"{d.month:02d}",
+        "n": str(d.month),
+        "Y": f"{d.year:04d}",
+        "y": f"{d.year % 100:02d}",
+        "b": _MESES[d.month - 1],
+    }
     if isinstance(d, datetime):
         piezas |= {"H": f"{d.hour:02d}", "M": f"{d.minute:02d}", "S": f"{d.second:02d}"}
     return re.sub(r"%(\w)", lambda m: piezas[m[1]], patron)
@@ -389,9 +422,11 @@ _FUNCIONES: dict[str, tuple[str, str, Callable[..., Any]]] = {
     "SUBSTRN": ("cn|n", "c", _txt(_substr)),
     "CATS": ("x+", "c", _txt(lambda *a: "".join(_t(x).strip() for x in a))),
     "CATT": ("x+", "c", _txt(lambda *a: "".join(_t(x).rstrip() for x in a))),
-    "CATX": ("cx+", "c", _txt(
-        lambda s, *a: (_t(s) or " ").join(x for x in (_t(v).strip() for v in a) if x)
-    )),
+    "CATX": (
+        "cx+",
+        "c",
+        _txt(lambda s, *a: (_t(s) or " ").join(x for x in (_t(v).strip() for v in a) if x)),
+    ),
     "SCAN": ("cn|c", "c", _txt(_scan)),
     "TRANWRD": ("ccc", "c", _txt(lambda t, a, b: _t(t).replace(_t(a), _t(b)) if a else _t(t))),
     "INDEX": ("cc", "n", lambda t, x: _t(t).find(_t(x)) + 1 if x else 0),
@@ -413,10 +448,18 @@ _VARIANZA = (
     " / nullif(count({x}){v} - 1, 0))"
 )
 _RESUMEN = {
-    "COUNT": "count({x}){v}", "N": "count({x}){v}", "FREQ": "count({x}){v}",
-    "SUM": "sum({x}){v}", "AVG": "avg({x}){v}", "MEAN": "avg({x}){v}",
-    "MIN": "min({x}){v}", "MAX": "max({x}){v}", "NMISS": "sum({x} is null){v}",
-    "VAR": _VARIANZA, "STD": f"sqrt({_VARIANZA})", "STDDEV": f"sqrt({_VARIANZA})",
+    "COUNT": "count({x}){v}",
+    "N": "count({x}){v}",
+    "FREQ": "count({x}){v}",
+    "SUM": "sum({x}){v}",
+    "AVG": "avg({x}){v}",
+    "MEAN": "avg({x}){v}",
+    "MIN": "min({x}){v}",
+    "MAX": "max({x}){v}",
+    "NMISS": "sum({x} is null){v}",
+    "VAR": _VARIANZA,
+    "STD": f"sqrt({_VARIANZA})",
+    "STDDEV": f"sqrt({_VARIANZA})",
 }
 _SOLO_NUMEROS = {"SUM", "AVG", "MEAN", "VAR", "STD", "STDDEV"}
 
@@ -612,11 +655,30 @@ _LEXICO = re.compile(
     )""",
     re.X | re.I,
 )
-_SIGNOS = {"=": "=", "EQ": "=", "<>": "<>", "^=": "<>", "~=": "<>", "NE": "<>", "<": "<",
-           "LT": "<", "<=": "<=", "LE": "<=", ">": ">", "GT": ">", ">=": ">=", "GE": ">="}
-_NOMBRE_SIGNO = {"=": "equals (=)", "<>": "not equals (<>)", "<": "less than (<)",
-                 "<=": "less than or equal (<=)", ">": "greater than (>)",
-                 ">=": "greater than or equal (>=)"}
+_SIGNOS = {
+    "=": "=",
+    "EQ": "=",
+    "<>": "<>",
+    "^=": "<>",
+    "~=": "<>",
+    "NE": "<>",
+    "<": "<",
+    "LT": "<",
+    "<=": "<=",
+    "LE": "<=",
+    ">": ">",
+    "GT": ">",
+    ">=": ">=",
+    "GE": ">=",
+}
+_NOMBRE_SIGNO = {
+    "=": "equals (=)",
+    "<>": "not equals (<>)",
+    "<": "less than (<)",
+    "<=": "less than or equal (<=)",
+    ">": "greater than (>)",
+    ">=": "greater than or equal (>=)",
+}
 _CORTAN = frozenset(
     "FROM WHERE GROUP HAVING ORDER ON AS LEFT RIGHT FULL INNER CROSS NATURAL JOIN UNION EXCEPT "
     "INTERSECT OUTER INTO SET VALUES WHEN THEN ELSE END AND OR IN BETWEEN LIKE IS CONTAINS "
@@ -724,7 +786,10 @@ class _Lector:
         n = izquierda
         while True:
             negado = self.es("NOT") and self.tokens[self.i + 1].valor.upper() in (
-                "IN", "LIKE", "BETWEEN", "CONTAINS",
+                "IN",
+                "LIKE",
+                "BETWEEN",
+                "CONTAINS",
             )
             self.i += negado
             if signo := self.acepta(*_SIGNOS):
@@ -880,9 +945,7 @@ class _Lector:
                 raise ValueError(texto)
             return _input(texto, "datetime40." if t.sufijo == "dt" else "date11.")
         except ValueError:
-            raise _ErrorSQL(
-                f"Invalid date/time/datetime constant '{t.valor}'{t.sufijo}."
-            ) from None
+            raise _ErrorSQL(f"Invalid date/time/datetime constant '{t.valor}'{t.sufijo}.") from None
 
     def _caso(self, a: _Ambito) -> _Nodo:
         base = None if self.es("WHEN") else self.expresion(a)
@@ -914,11 +977,13 @@ class _Lector:
         if self.acepta("ELSE"):
             rama()
         else:
-            self.notas.append((
-                "NOTE",
-                "A CASE expression has no ELSE clause. Cases not accounted for by the WHEN "
-                "clauses will result in a missing value for the CASE expression.",
-            ))
+            self.notas.append(
+                (
+                    "NOTE",
+                    "A CASE expression has no ELSE clause. Cases not accounted for by the WHEN "
+                    "clauses will result in a missing value for the CASE expression.",
+                )
+            )
         self.exige("END")
         return _Nodo("caso", base is not None, tuple(hijos), clase)
 
@@ -1029,9 +1094,7 @@ class _Lector:
             fuentes = [f for f in ambito.fuentes if not prefijo or f.alias == prefijo]
             con = [f for f in fuentes if nombre in f.columnas]
             if len(con) > 1:
-                raise _ErrorSQL(
-                    f"Ambiguous reference, column {nombre} is in more than one table."
-                )
+                raise _ErrorSQL(f"Ambiguous reference, column {nombre} is in more than one table.")
             if con:
                 c = con[0].columnas[nombre]
                 return _Nodo("col", (con[0].id, c.nombre), (), c.clase)
@@ -1088,8 +1151,12 @@ class _Lector:
             while True:
                 t = self.actual
                 self.i += 1
-                posicion = int(t.valor) - 1 if t.tipo == "numero" else next(
-                    (i for i, x in enumerate(nombres) if x.upper() == t.valor.upper()), -1
+                posicion = (
+                    int(t.valor) - 1
+                    if t.tipo == "numero"
+                    else next(
+                        (i for i, x in enumerate(nombres) if x.upper() == t.valor.upper()), -1
+                    )
                 )
                 if not 0 <= posicion < len(nombres):
                     self._sintaxis("ORDER BY debe usar una columna del resultado")
@@ -1170,9 +1237,7 @@ class _Lector:
                 prefijo = self.actual.valor.upper()
                 elegidas = [f for f in a.fuentes if f.alias == prefijo]
                 if not elegidas:
-                    raise _ErrorSQL(
-                        f"Unresolved reference to table/correlation name {prefijo}."
-                    )
+                    raise _ErrorSQL(f"Unresolved reference to table/correlation name {prefijo}.")
                 self.i += 3
                 s.agregar_todas(elegidas)
             else:
@@ -1199,9 +1264,7 @@ class _Lector:
         """Alias, formato, etiqueta y largo que siguen a una expresión del SELECT."""
         c = _Columna("", nodo.clase or "num", 8 if nodo.clase != "char" else 0)
         if nodo.tipo == "col":  # una columna tal cual conserva su formato y su etiqueta
-            fuente = next(
-                (f for f in s.ambito.fuentes if f.id == nodo.valor[0]), None
-            )
+            fuente = next((f for f in s.ambito.fuentes if f.id == nodo.valor[0]), None)
             if fuente is not None:
                 c = replace(fuente.columnas[nodo.valor[1].upper()])
         elif nodo.tipo == "txt":
@@ -1329,8 +1392,10 @@ class _Seleccion:
             for t in _terminos(condicion):
                 if t.tipo != "cmp" or t.valor != "=":
                     continue
-                lados = [{x.valor[0] for x in _recorrer(h) if x.tipo == "col"} & set(grupo)
-                         for h in t.hijos]
+                lados = [
+                    {x.valor[0] for x in _recorrer(h) if x.tipo == "col"} & set(grupo)
+                    for h in t.hijos
+                ]
                 if all(lados) and not lados[0] & lados[1]:
                     unidas = {grupo[x] for x in lados[0] | lados[1]}
                     grupo = {k: min(unidas) if v in unidas else v for k, v in grupo.items()}
@@ -1347,12 +1412,14 @@ class _Seleccion:
         resume = any(_hay(n, "agr") for n in (*nodos, self.teniendo))
         grupo = self.grupo
         if grupo and not resume:
-            lector.notas.append((
-                "WARNING",
-                "A GROUP BY clause has been transformed into an ORDER BY clause because neither "
-                "the SELECT clause nor the optional HAVING clause of the associated "
-                "table-expression referenced a summary function.",
-            ))
+            lector.notas.append(
+                (
+                    "WARNING",
+                    "A GROUP BY clause has been transformed into an ORDER BY clause because "
+                    "neither the SELECT clause nor the optional HAVING clause of the associated "
+                    "table-expression referenced a summary function.",
+                )
+            )
             self.orden = self.orden or [(n, "") for n in grupo]
             grupo = []
         remezcla = resume and any(self._suelta(n, grupo, propias) for n in (*nodos, self.teniendo))
@@ -1363,18 +1430,25 @@ class _Seleccion:
                     f"{nota} This is disallowed due to the NOREMERGE proc option or "
                     "NOSQLREMERGE system option."
                 )
-            if any(x.tipo == "agr" and x.valor[1] for n in (*nodos, self.teniendo)
-                   for x in _recorrer(n)):
+            if any(
+                x.tipo == "agr" and x.valor[1]
+                for n in (*nodos, self.teniendo)
+                for x in _recorrer(n)
+            ):
                 raise _ErrorSQL(f"El simulador no remezcla con COUNT(DISTINCT ...). {_AVISO}")
             lector.notas.append(("NOTE", nota))
         if self._cartesiano():
-            lector.notas.append((
-                "NOTE",
-                "The execution of this query involves performing one or more Cartesian product "
-                "joins that can not be optimized.",
-            ))
+            lector.notas.append(
+                (
+                    "NOTE",
+                    "The execution of this query involves performing one or more Cartesian product "
+                    "joins that can not be optimized.",
+                )
+            )
         return _Consulta(
-            self._armar(grupo, remezcla), [c for _, c in self.elementos], self.repetidas,
+            self._armar(grupo, remezcla),
+            [c for _, c in self.elementos],
+            self.repetidas,
             self.destinos,
         )
 
@@ -1421,9 +1495,24 @@ _DICCIONARIO |= {
     ("SASHELP", "VCOLUMN"): _DICCIONARIO["DICTIONARY", "COLUMNS"],
 }
 _IGNORADAS = re.compile(r"(?:OPTIONS?|GOPTIONS|TITLE\d*|FOOTNOTE\d*|ODS|LIBNAME)\b", re.I)
-_OPCIONES_SQL = {"NOPRINT", "PRINT", "REMERGE", "STIMER", "NOSTIMER", "THREADS", "NOTHREADS",
-                 "FEEDBACK", "NOFEEDBACK", "NUMBER", "NONUMBER", "EXEC", "ERRORSTOP",
-                 "NOERRORSTOP", "NOWARN", "NOREMERGE"}
+_OPCIONES_SQL = {
+    "NOPRINT",
+    "PRINT",
+    "REMERGE",
+    "STIMER",
+    "NOSTIMER",
+    "THREADS",
+    "NOTHREADS",
+    "FEEDBACK",
+    "NOFEEDBACK",
+    "NUMBER",
+    "NONUMBER",
+    "EXEC",
+    "ERRORSTOP",
+    "NOERRORSTOP",
+    "NOWARN",
+    "NOREMERGE",
+}
 
 
 class SesionSimulada(Sesion):
@@ -1492,10 +1581,17 @@ class SesionSimulada(Sesion):
         def como(valor: Any, patron: Any) -> int:
             return int(bool(_patron_like(_t(patron)).fullmatch(_t(valor))))
 
-        propias = {n: f for n, (_, _, f) in _FUNCIONES.items()} | _POR_FILA | {
-            "PUT": _put, "INPUT": _input, "DIVIDIR": dividir, "COMO": como,
-            "POTENCIA": _num(lambda a, b: float(a) ** b),
-        }
+        propias = (
+            {n: f for n, (_, _, f) in _FUNCIONES.items()}
+            | _POR_FILA
+            | {
+                "PUT": _put,
+                "INPUT": _input,
+                "DIVIDIR": dividir,
+                "COMO": como,
+                "POTENCIA": _num(lambda a, b: float(a) ** b),
+            }
+        )
 
         def envolver(nombre: str, funcion: Callable[..., Any]) -> Callable[..., Any]:
             def llamar(*a: Any) -> Any:
@@ -1574,21 +1670,50 @@ class SesionSimulada(Sesion):
         for (lib, nombre), f in sorted(self._tablas.items()):
             if "memlabel" in nombres:
                 cuantas = self._contar(lib, nombre)
-                momento = (datetime.fromisoformat(f.modificada) - datetime(1960, 1, 1))
-                filas.append((lib, nombre, f.tipo, f.etiqueta or None, cuantas, cuantas,
-                              len(f.columnas), momento.total_seconds()))
+                momento = datetime.fromisoformat(f.modificada) - datetime(1960, 1, 1)
+                filas.append(
+                    (
+                        lib,
+                        nombre,
+                        f.tipo,
+                        f.etiqueta or None,
+                        cuantas,
+                        cuantas,
+                        len(f.columnas),
+                        momento.total_seconds(),
+                    )
+                )
             else:
-                filas += [(lib, nombre, f.tipo, c.nombre, c.clase, c.largo, i, c.formato or None,
-                           c.etiqueta or None) for i, c in enumerate(f.columnas, 1)]
+                filas += [
+                    (
+                        lib,
+                        nombre,
+                        f.tipo,
+                        c.nombre,
+                        c.clase,
+                        c.largo,
+                        i,
+                        c.formato or None,
+                        c.etiqueta or None,
+                    )
+                    for i, c in enumerate(f.columnas, 1)
+                ]
         fisica = self._fisica(libreria, tabla)
         self._base.execute(f"drop table if exists {fisica}")
         self._base.execute(f"create temp table {fisica.partition('.')[2]} ({', '.join(nombres)})")
         marcas = ", ".join("?" * len(nombres))
         self._base.executemany(f"insert into {fisica} values ({marcas})", filas)
-        return _Tabla([
-            _Columna(n, "num" if n in numericas else "char", 8,
-                     "DATETIME16." if n == "modate" else "") for n in nombres
-        ])
+        return _Tabla(
+            [
+                _Columna(
+                    n,
+                    "num" if n in numericas else "char",
+                    8,
+                    "DATETIME16." if n == "modate" else "",
+                )
+                for n in nombres
+            ]
+        )
 
     def _contar(self, libreria: str, tabla: str) -> int | None:
         if self._tablas[libreria, tabla].tipo == "VIEW":
@@ -1632,8 +1757,11 @@ class SesionSimulada(Sesion):
         """Escribe un mensaje como SAS: con prefijo y partido en líneas con sangría."""
         prefijo = f"{tipo}{f' {codigo}' if codigo else ''}: "
         self._salida += textwrap.wrap(
-            prefijo + texto, 96, subsequent_indent=" " * len(prefijo),
-            break_long_words=False, break_on_hyphens=False,
+            prefijo + texto,
+            96,
+            subsequent_indent=" " * len(prefijo),
+            break_long_words=False,
+            break_on_hyphens=False,
         )
 
     def _resolver(self, texto: str) -> str:
@@ -1711,13 +1839,14 @@ class SesionSimulada(Sesion):
     def _cerrar_paso(self) -> None:
         if self._paso == "SQL":
             if self._con_error:
-                self._nota(
-                    "NOTE", "The SAS System stopped processing this step because of errors."
-                )
+                self._nota("NOTE", "The SAS System stopped processing this step because of errors.")
             self._nota("NOTE", "PROCEDURE SQL used (Total process time):")
             segundos = time.monotonic() - self._inicio
-            self._salida += [f"      real time           {segundos:.2f} seconds",
-                             f"      cpu time            {segundos:.2f} seconds", ""]
+            self._salida += [
+                f"      real time           {segundos:.2f} seconds",
+                f"      cpu time            {segundos:.2f} seconds",
+                "",
+            ]
         self._reiniciar_paso()
 
     def _ejecutar_sql(self, s: str, palabra: str) -> None:
@@ -1726,8 +1855,13 @@ class SesionSimulada(Sesion):
         self._invalidas.clear()
         limite = time.monotonic() + _TOPE_SEGUNDOS
         self._base.set_progress_handler(lambda: int(time.monotonic() > limite), 200_000)
-        acciones = {"CREATE": self._crear, "DROP": self._soltar, "DELETE": self._eliminar,
-                    "INSERT": self._insertar, "SELECT": self._seleccionar}
+        acciones = {
+            "CREATE": self._crear,
+            "DROP": self._soltar,
+            "DELETE": self._eliminar,
+            "INSERT": self._insertar,
+            "SELECT": self._seleccionar,
+        }
         lector: _Lector | None = None
         catalogo = dict(self._tablas)
         try:
@@ -1747,16 +1881,20 @@ class SesionSimulada(Sesion):
                 self._notas_de(lector)
             texto = str(error)
             if isinstance(error, sqlite3.OperationalError) and "interrupted" in texto:
-                texto = ("La consulta pasó del límite de tiempo del simulador: revisa si a algún "
-                         "JOIN le falta su condición.")
+                texto = (
+                    "La consulta pasó del límite de tiempo del simulador: revisa si a algún "
+                    "JOIN le falta su condición."
+                )
             elif isinstance(error, sqlite3.Error):
                 texto = f"El simulador no pudo ejecutar la consulta ({texto}). {_AVISO}"
             if getattr(error, "posicion", None) is None:
                 self._nota("ERROR", texto, getattr(error, "codigo", ""))
             else:
                 self._subrayar(s, error)
-            self._nota("NOTE", "PROC SQL set option NOEXEC and will continue to check the syntax "
-                               "of statements.")
+            self._nota(
+                "NOTE",
+                "PROC SQL set option NOEXEC and will continue to check the syntax of statements.",
+            )
             self._con_error = True
 
     def _subrayar(self, s: str, error: _ErrorSQL) -> None:
@@ -1784,8 +1922,10 @@ class SesionSimulada(Sesion):
             if nombre == "DIVIDIR":
                 self._nota("NOTE", "Division by zero detected. Missing values were generated.")
             else:
-                self._nota("NOTE", f"Invalid argument to function {nombre}. Missing values may be "
-                                   "generated.")
+                self._nota(
+                    "NOTE",
+                    f"Invalid argument to function {nombre}. Missing values may be generated.",
+                )
         self._invalidas.clear()
 
     # --- sentencias de PROC SQL -------------------------------------------------------
@@ -1809,8 +1949,9 @@ class SesionSimulada(Sesion):
         lector.terminar()
         if self._fisica(libreria, tabla) in c.sql:
             self._nota(
-                "WARNING", "This CREATE TABLE statement recursively references the target table. "
-                "A consequence of this is a possible data integrity problem."
+                "WARNING",
+                "This CREATE TABLE statement recursively references the target table. "
+                "A consequence of this is a possible data integrity problem.",
             )
         esquema = "temp" if libreria == "WORK" else "main"
         if que == "VIEW":
@@ -1838,8 +1979,10 @@ class SesionSimulada(Sesion):
         if tope is not None and filas == tope:
             self._nota("WARNING", f"Statement terminated early due to OUTOBS={tope} option.")
         self._macros["SQLOBS"] = str(filas)
-        self._nota("NOTE", f"Table {libreria}.{tabla} created, with {filas} rows and "
-                           f"{len(c.columnas)} columns.")
+        self._nota(
+            "NOTE",
+            f"Table {libreria}.{tabla} created, with {filas} rows and {len(c.columnas)} columns.",
+        )
         self._salida.append("")
 
     def _medir_textos(self, libreria: str, tabla: str, columnas: list[_Columna]) -> None:
@@ -1883,8 +2026,10 @@ class SesionSimulada(Sesion):
         texto = f" where {_sql(lector.expresion(a))}" if lector.acepta("WHERE") else ""
         lector.terminar()
         if a.perdidas:
-            raise _ErrorSQL("The following columns were not found in the contributing tables: "
-                            f"{', '.join(dict.fromkeys(a.perdidas))}.")
+            raise _ErrorSQL(
+                "The following columns were not found in the contributing tables: "
+                f"{', '.join(dict.fromkeys(a.perdidas))}."
+            )
         return texto
 
     def _cerrar_cambio(
@@ -1936,9 +2081,7 @@ class SesionSimulada(Sesion):
             origen = " union all ".join(filas)
         lector.terminar()
         if len(clases) != len(destino):
-            raise _ErrorSQL(
-                f"Attempt to insert {len(clases)} values into {len(destino)} columns."
-            )
+            raise _ErrorSQL(f"Attempt to insert {len(clases)} values into {len(destino)} columns.")
         for i, (clase, c) in enumerate(zip(clases, destino, strict=True), start=1):
             if clase and clase != c.clase:
                 raise _ErrorSQL(f"Value {i} does not match the data type of column {c.nombre}.")
@@ -2025,9 +2168,10 @@ class SesionSimulada(Sesion):
                     enteros = np.where(vacios, 0, segundos).astype("timedelta64[s]")
                     valores = np.datetime64("1960-01-01T00:00:00", "s") + enteros
                     valores[vacios] = np.datetime64("NaT", "s")
-            salida[c.nombre] = pd.Series(valores, dtype=None if len(filas) else (
-                "object" if c.clase == "char" else valores.dtype
-            ))
+            salida[c.nombre] = pd.Series(
+                valores,
+                dtype=None if len(filas) else ("object" if c.clase == "char" else valores.dtype),
+            )
         return pd.DataFrame(salida)
 
     def subir(
@@ -2096,8 +2240,13 @@ class SesionSimulada(Sesion):
                 f"La librería {libreria} no existe en la sesión simulada.", self._que_hay()
             )
         return [
-            {"nombre": t, "tipo": f.tipo, "filas": self._contar(lib, t), "etiqueta": f.etiqueta,
-             "modificada": f.modificada}
+            {
+                "nombre": t,
+                "tipo": f.tipo,
+                "filas": self._contar(lib, t),
+                "etiqueta": f.etiqueta,
+                "modificada": f.modificada,
+            }
             for (lib, t), f in sorted(self._tablas.items())
             if lib == libreria
         ]
@@ -2105,8 +2254,13 @@ class SesionSimulada(Sesion):
     def columnas(self, libreria: str, tabla: str) -> list[dict[str, Any]]:
         _, _, ficha = self._exigir_tabla(libreria, tabla)
         return [
-            {"nombre": c.nombre, "tipo": c.clase, "largo": c.largo, "formato": c.formato,
-             "etiqueta": c.etiqueta}
+            {
+                "nombre": c.nombre,
+                "tipo": c.clase,
+                "largo": c.largo,
+                "formato": c.formato,
+                "etiqueta": c.etiqueta,
+            }
             for c in ficha.columnas
         ]
 

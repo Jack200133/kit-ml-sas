@@ -69,12 +69,29 @@ def test_solo_el_ganador_se_mide_en_la_prueba(crear_proyecto, monkeypatch):
         (10.0, 9.0, "no_apto", "(-11.1%, se pidió 2%)"),
         (math.nan, 9.0, "no_apto", "No se pudo calcular"),
         (5.0, math.nan, "no_apto", "no se sabe si el modelo la supera"),
+        (5.0, 0.0, "no_apto", "No supera a la línea base: 5.00 contra 0.00"),
     ],
 )
 def test_el_veredicto_sale_de_lo_acordado(crear_proyecto, valor, base, veredicto, dice):
     p = crear_proyecto("regresion")
     resultado, motivos = entrenamiento.juzgar(p, valor, base)
     assert resultado == veredicto and dice in " ".join(motivos)
+
+
+def test_con_la_linea_base_en_cero_tambien_hay_que_ganarle(crear_proyecto):
+    # Con gini o ks, la línea base «tasa» vale siempre cero: no ordena nada.
+    p = crear_proyecto("clasificacion", metrica={"principal": "gini", "aceptable": 0.0})
+    assert entrenamiento.juzgar(p, 0.0, 0.0)[0] == "no_apto"
+    assert entrenamiento.juzgar(p, 0.2, 0.0)[0] == "apto"
+
+
+def test_un_texto_que_delata_la_respuesta_se_avisa(crear_proyecto):
+    p = crear_proyecto("clasificacion", modelo={"candidatos": ["lineal"]})
+    df = datos_clientes()
+    df["ESTADO"] = df["CANCELA"].map({1.0: "BAJA", 0.0: "ACTIVO"})
+    guardar_base(p.raiz, "historia", "2025-02", df)
+    avisos = entrenamiento.preparar(p).avisos
+    assert [x.donde for x in avisos if "puede ser fuga" in x.mensaje] == ["estado"]
 
 
 def test_avisa_si_la_linea_base_no_cubre_todos_los_casos(crear_proyecto):

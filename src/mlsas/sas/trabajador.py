@@ -57,8 +57,11 @@ class _Tapado:
 
     def aprender(self) -> None:
         """Se llama antes de abrir: después la clave ya no está en el entorno."""
-        valores = [*conexion.variable("SAS_HOST").split(","), conexion.variable("SAS_USUARIO"),
-                   os.environ.get("SAS_CLAVE", "")]
+        valores = [
+            *conexion.variable("SAS_HOST").split(","),
+            conexion.variable("SAS_USUARIO"),
+            os.environ.get("SAS_CLAVE", ""),
+        ]
         try:
             valores += conexion.credenciales()
         except ErrorMLSAS:
@@ -144,22 +147,30 @@ def principal() -> None:
         respuesta.flush()
 
     def fallar(error: ErrorMLSAS) -> None:
-        contestar({"error": {
-            "clase": type(error).__name__,
-            "mensaje": tapado.tapar(error.mensaje),
-            "que_hacer": error.que_hacer,
-        }})
+        contestar(
+            {
+                "error": {
+                    "clase": type(error).__name__,
+                    "mensaje": tapado.tapar(error.mensaje),
+                    "que_hacer": error.que_hacer,
+                }
+            }
+        )
 
     while (pedido := pedidos.get()) is not None and pedido.get("op") != "cerrar":
         op, argumentos = str(pedido.get("op")), pedido.get("args") or {}
         try:
             if op == "abrir":
                 sesion = _abrir(argumentos.get("proyecto"), tapado)
-                contestar({"ok": {
-                    "metodo": sesion.metodo,
-                    "version": getattr(sesion, "version", "simulado"),
-                    "codificacion": getattr(sesion, "codificacion", "utf-8"),
-                }})
+                contestar(
+                    {
+                        "ok": {
+                            "metodo": sesion.metodo,
+                            "version": getattr(sesion, "version", "simulado"),
+                            "codificacion": getattr(sesion, "codificacion", "utf-8"),
+                        }
+                    }
+                )
             elif sesion is None:
                 raise ErrorSAS("La sesión de SAS no está abierta.")
             else:
@@ -170,10 +181,13 @@ def principal() -> None:
             if os.environ.get("MLSAS_DEPURAR"):
                 traceback.print_exc()
             # Sin el texto del error: el de algunas bibliotecas copia filas de datos.
-            fallar(del_disco(error) or ErrorSAS(
-                f"Fallo inesperado al hablar con SAS ({type(error).__name__}).",
-                "Repite el comando con la variable MLSAS_DEPURAR=1 para ver el detalle.",
-            ))
+            fallar(
+                del_disco(error)
+                or ErrorSAS(
+                    f"Fallo inesperado al hablar con SAS ({type(error).__name__}).",
+                    "Repite el comando con la variable MLSAS_DEPURAR=1 para ver el detalle.",
+                )
+            )
     if sesion is not None:
         with contextlib.suppress(Exception):
             sesion.cerrar()

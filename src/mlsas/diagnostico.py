@@ -33,10 +33,25 @@ if TYPE_CHECKING:
 
 _SINCRONIZADAS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "box sync")
 _PAQUETES = ("pandas", "pyarrow", "scikit-learn")
-_VARIABLES = ("SAS_METODO", "SAS_HOST", "SAS_PUERTO", "SAS_USUARIO", "SAS_CLAVE",
-              "SAS_CLAVE_ARCHIVO", "SAS_AUTHKEY", "SAS_CFGFILE", "SAS_CFGNAME", "SAS_JAVA",
-              "SAS_ENCODING", "SAS_CLASS_ID", "SAS_APPSERVER", "SAS_LIMITE_ABRIR",
-              "SAS_LIMITE_PASO", "SAS_LIB_TRABAJO", "SAS_SIMULADO")
+_VARIABLES = (
+    "SAS_METODO",
+    "SAS_HOST",
+    "SAS_PUERTO",
+    "SAS_USUARIO",
+    "SAS_CLAVE",
+    "SAS_CLAVE_ARCHIVO",
+    "SAS_AUTHKEY",
+    "SAS_CFGFILE",
+    "SAS_CFGNAME",
+    "SAS_JAVA",
+    "SAS_ENCODING",
+    "SAS_CLASS_ID",
+    "SAS_APPSERVER",
+    "SAS_LIMITE_ABRIR",
+    "SAS_LIMITE_PASO",
+    "SAS_LIB_TRABAJO",
+    "SAS_SIMULADO",
+)
 _PRUEBA = "_MLSAS_DIAGNOSTICO"
 
 
@@ -109,13 +124,15 @@ def _equipo(d: Diagnostico, carpeta: Path) -> None:
     nube = next((s for s in _SINCRONIZADAS if s in str(carpeta).lower()), "")
     if nube:
         d.aviso(
-            "carpeta", "está en una carpeta que se sincroniza con la nube",
+            "carpeta",
+            "está en una carpeta que se sincroniza con la nube",
             "Mueve el proyecto a una carpeta local, como C:\\proyectos: la sincronización bloquea "
             "archivos a media escritura y subiría los datos.",
         )
     elif _en_red(carpeta):
         d.aviso(
-            "carpeta", "está en una unidad de red",
+            "carpeta",
+            "está en una unidad de red",
             "Mueve el proyecto a un disco local: entrenar desde la red es lento y puede fallar.",
         )
     for paquete in _PAQUETES:
@@ -148,7 +165,8 @@ def _archivo_env(d: Diagnostico, carpeta: Path) -> None:
             propias = {}
         if _git(carpeta, "ls-files", "--error-unmatch", ".env"):
             d.error(
-                ".env", "está guardado en git, así que la clave queda en el historial",
+                ".env",
+                "está guardado en git, así que la clave queda en el historial",
                 "Corre: git rm --cached .env   y cambia la clave de SAS.",
             )
         elif _git(carpeta, "rev-parse") and not _git(carpeta, "check-ignore", "-q", ".env"):
@@ -164,9 +182,10 @@ def _archivo_env(d: Diagnostico, carpeta: Path) -> None:
 
 def _git(carpeta: Path, *orden: str) -> bool:
     try:
-        return subprocess.run(
-            ["git", *orden], cwd=carpeta, capture_output=True, timeout=10
-        ).returncode == 0
+        return (
+            subprocess.run(["git", *orden], cwd=carpeta, capture_output=True, timeout=10).returncode
+            == 0
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -232,13 +251,16 @@ def _librerias(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
     d.bien("librerías", f"{len(visibles)} visibles: {', '.join(sorted(visibles)[:30])}")
     pedidas = [lib.upper() for lib in p.sas.librerias_lectura] if p is not None else []
     if not pedidas:
-        d.nota("librerías", "falta anotar en proyecto.yaml cuáles se van a leer "
-                            "(sas.librerias_lectura)")
+        d.nota(
+            "librerías",
+            "falta anotar en proyecto.yaml cuáles se van a leer (sas.librerias_lectura)",
+        )
         return
     for libreria in pedidas:
         if libreria not in visibles:
             d.error(
-                libreria, "no está asignada en esta sesión",
+                libreria,
+                "no está asignada en esta sesión",
                 "Revisa el nombre en sas.librerias_lectura. Si en Enterprise Guide sí aparece, "
                 "pide al administrador que se asigne sola al entrar, o agrega su LIBNAME.",
             )
@@ -270,10 +292,13 @@ def _escritura(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
     import pandas as pd
 
     libreria = p.sas.libreria_trabajo.upper() if p is not None else "WORK"
-    muestra = pd.DataFrame({
-        "NUMERO": [1234.5, None], "TEXTO": ["ñandú", None],
-        "FECHA": pd.to_datetime(["1960-01-01", "2024-02-29"]),
-    })
+    muestra = pd.DataFrame(
+        {
+            "NUMERO": [1234.5, None],
+            "TEXTO": ["ñandú", None],
+            "FECHA": pd.to_datetime(["1960-01-01", "2024-02-29"]),
+        }
+    )
     try:
         s.subir(muestra, libreria, _PRUEBA)
         vuelta = s.leer(libreria, _PRUEBA)
@@ -282,7 +307,8 @@ def _escritura(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
         raise
     except ErrorSAS as error:
         d.error(
-            libreria, f"no se pudo crear, leer o borrar una tabla de prueba. {error.mensaje}",
+            libreria,
+            f"no se pudo crear, leer o borrar una tabla de prueba. {error.mensaje}",
             "Usa en sas.libreria_trabajo una librería donde puedas escribir, o WORK.",
         )
         return
@@ -290,7 +316,8 @@ def _escritura(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
         d.bien(libreria, "se puede crear, leer y borrar una tabla")
     else:
         d.error(
-            libreria, "la tabla de prueba volvió distinta de como se envió",
+            libreria,
+            "la tabla de prueba volvió distinta de como se envió",
             "No extraigas datos todavía: avisa a quien mantiene el kit con la versión de SAS y la "
             "codificación de arriba.",
         )

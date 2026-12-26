@@ -221,9 +221,12 @@ def _evaluadas(
             periodos = tuple(o.mas(h) for h in range(1, receta.horizonte + 1))
             calculadas.append(validacion.Corte(str(o), "monitoreo", o, periodos))
     else:
+        # Si el resultado tarda tres períodos en conocerse, el del primero después de entrenar
+        # abarca dos que el modelo ya vio: medirse ahí sería hacerlo con parte de la respuesta.
+        madura = max(1, p.datos.maduracion)
         periodo = ultimo
-        while periodo > desde and len(calculadas) < 26:
-            origen = periodo.mas(-max(1, p.datos.maduracion))
+        while periodo.mas(-madura) >= desde and len(calculadas) < 26:
+            origen = periodo.mas(-madura)
             calculadas.append(validacion.Corte(str(periodo), "monitoreo", origen, (periodo,)))
             periodo = periodo.mas(-1)
     if not calculadas:
@@ -318,7 +321,7 @@ def _entradas(
         if len(serie) >= _MINIMO and vacios - antes["vacios"] > m.faltantes_alerta:
             problemas.append(f"vacíos: {antes['vacios']:.0%} antes, {vacios:.0%} ahora")
         if nuevas > 0.05:
-            problemas.append(f"{nuevas:.0%} más de filas con categorías nuevas o antes muy raras")
+            problemas.append(f"{nuevas:.0%} más de filas con valores nuevos o antes muy raros")
         alertas += [f"{columna}: {x}." for x in problemas]
         fichas.append(
             {

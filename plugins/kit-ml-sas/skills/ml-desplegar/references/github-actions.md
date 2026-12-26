@@ -5,6 +5,7 @@ Sirve si la empresa ya usa GitHub y puede poner un **runner propio dentro de su 
 ## Requisitos
 
 - **Repositorio privado.** Con un runner propio en uno público, cualquiera que abra un pull request podría ejecutar código en la red. No sigas si es público.
+- El proyecto es la raíz de ese repositorio. GitHub no lee flujos de una subcarpeta.
 - Un equipo con acceso a SAS que esté siempre encendido, con git y Python 3.11 o más nuevo.
 - El modelo aprobado está en la rama principal.
 

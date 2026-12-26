@@ -162,7 +162,7 @@ def test_extraer_y_revisar_los_datos(raiz, mlsas):
     assert codigo == 0 and "Listo:" in texto and "04_base.sas" in avance
     manifiesto = como_json(mlsas("extraer", "--corte", CORTE, "--desde", "4", "--json"))
     assert [bool(x.get("reutilizado")) for x in manifiesto["pasos"]] == [True, True, True, False]
-    assert not (raiz / ".mlsas" / "candado").exists()
+    assert (raiz / ".mlsas" / "candado").read_text("utf-8") == ""
 
     [corte] = como_json(mlsas("datos", "cortes", "--json"))
     assert corte["corte"] == CORTE and corte["filas"] == manifiesto["filas"]
@@ -200,6 +200,24 @@ def test_el_perfil_oculta_los_grupos_pequenos(raiz, mlsas):
     assert codigo == 0 and "SECRETO" not in texto
     abril, mayo = como_json(mlsas("datos", "perfil", "--json"))["periodos"]
     assert abril["total"] is None and mayo["total"] is None
+
+
+def test_avisa_si_los_datos_son_de_antes_del_ultimo_cambio_en_sas(raiz, mlsas):
+    """Una extracción que falla conserva la base anterior, y validar la daba por buena."""
+    assert mlsas("extraer", "--corte", CORTE)[0] == 0
+    programa = raiz / "sas/historia/04_base.sas"
+    original = programa.read_bytes()
+    # git cambia los fines de línea entre Windows y Linux: eso no es un cambio.
+    programa.write_bytes(original.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert "último cambio" not in mlsas("datos", "validar")[1]
+    programa.write_bytes(original.replace(b"proc sql", b"proc sqll", 1))
+    assert mlsas("extraer", "--corte", CORTE)[0] != 0
+    codigo, texto, _ = mlsas("datos", "validar")
+    assert codigo == 0 and "antes del último cambio en 04_base.sas" in texto
+    programa.write_bytes(original)
+    (programa.parent / "03_nuevo.sas").write_bytes(b"/* crea: NUEVA */")
+    texto = mlsas("datos", "validar")[1]
+    assert "último cambio" not in texto  # dos programas con el 03: lo explica extraer
 
 
 def test_validar_sale_con_2_si_hay_que_corregir(raiz, mlsas):

@@ -61,6 +61,24 @@ def test_pronostico_predice_el_horizonte_de_cada_serie(con_modelo):
     assert len(total) == 4 and abs(sum(total.values()) - s.df["prediccion"].sum()) < 0.1
 
 
+@pytest.mark.parametrize("con_objetivo", [False, True])
+def test_predice_con_una_base_sin_el_objetivo(con_dos_conjuntos, con_objetivo):
+    """El resultado del mes que se predice todavía no existe, lo diga o no proyecto.yaml."""
+    con_dos_conjuntos.sas.conjuntos["actual"].con_objetivo = con_objetivo
+    s = prediccion.predecir(con_dos_conjuntos, con_dos_conjuntos.periodo(CORTE))
+    assert len(s.df) == 160 and s.manifiesto["conjunto"] == "actual"
+
+
+def test_una_serie_sin_ninguna_venta_no_se_pronostica(con_modelo):
+    p = con_modelo("pronostico")
+    archivo = p.ruta("datos/crudo/historia/2025-09-01/base.parquet")
+    df = pd.read_parquet(archivo)
+    nueva = df[(df["PRODUCTO"] == "P00") & (df["BODEGA"] == "B0")]
+    pd.concat([df, nueva.assign(PRODUCTO="P99", UNIDADES=None)]).to_parquet(archivo)
+    s = prediccion.predecir(p, p.periodo("2025-09-01"))
+    assert "P99" not in set(s.df["producto"]) and s.manifiesto["casos"] == 12
+
+
 def test_repetir_reemplaza_todo(con_modelo, monkeypatch):
     """Ni el CSV puede quedar del modelo anterior si ya no se pide."""
     p = con_modelo("regresion", produccion={"publicar_csv": True})

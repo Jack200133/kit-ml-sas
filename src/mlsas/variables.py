@@ -115,6 +115,7 @@ def _explicar_falla(error: Exception, codigo: str) -> ErrorDatos:
         if nombres:
             return ErrorDatos(
                 f"src/variables.py usa la columna {', '.join(nombres)}, que no está en la base.",
+                "Si SAS ya no la trae, agrégala en el último paso o quítala de src/variables.py. "
                 "Si es el objetivo: al predecir no existe, y una variable no puede depender de él.",
             )
     lineas = [

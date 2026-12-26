@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import plistlib
@@ -9,13 +10,15 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from mlsas import campeon, cli, config, despliegue, entrenamiento, promocion
+from mlsas import campeon, cli, config, despliegue, entrenamiento, promocion, recursos
 from mlsas.errores import ErrorConfiguracion
 
 REPO = Path(__file__).resolve().parent.parent
@@ -61,6 +64,13 @@ def test_sin_modelo_aprobado_no_escribe_nada(crear_proyecto):
     assert not p.ruta("despliegue").exists()
 
 
+def test_con_el_modelo_danado_no_escribe_nada(p):
+    p.ruta("modelos/campeon/modelo.joblib").write_bytes(b"otra cosa")
+    with pytest.raises(ErrorConfiguracion, match="modelo"):
+        despliegue.preparar(p, "pc")
+    assert not p.ruta("despliegue").exists()
+
+
 @pytest.mark.parametrize("destino", ["", "nube"])
 def test_destino_desconocido_dice_cuales_hay(p, destino):
     with pytest.raises(ErrorConfiguracion) as error:
@@ -74,6 +84,13 @@ def test_com_solo_sirve_en_windows(p, monkeypatch):
     for destino in ("docker", "posit"):
         assert "SAS_METODO" in _donde(despliegue.revisar(p, destino), "error")
     assert "SAS_METODO" in _donde(despliegue.revisar(p, "actions"), "aviso")
+
+
+def test_windows_no_acepta_corchetes_en_la_ruta(p, monkeypatch):
+    monkeypatch.setattr(despliegue.sys, "platform", "win32")
+    assert "carpeta" not in _donde(despliegue.revisar(p, "pc"), "error")
+    p.raiz = p.raiz.rename(p.raiz.with_name("[2025] ventas"))
+    assert "carpeta" in _donde(despliegue.revisar(p, "pc"), "error")
 
 
 def test_avisa_de_lo_que_falta_alla(p, monkeypatch):
@@ -91,6 +108,9 @@ def test_actions_exige_git(p):
     (p.raiz / ".git").rename(p.raiz / "otra")
     assert "git" in _donde(despliegue.revisar(p, "actions"), "error")
     assert "git" in _donde(despliegue.revisar(p, "pc"), "aviso")
+    subprocess.run(["git", "init", "-q"], cwd=p.raiz.parent, check=True)
+    (error,) = [x for x in despliegue.revisar(p, "actions") if x.donde == "git"]
+    assert error.gravedad == "error" and p.raiz.name in error.mensaje
 
 
 def test_posit_avisa_que_las_predicciones_se_pierden(p):
@@ -122,6 +142,22 @@ def test_respeta_lo_que_alguien_cambio(p):
     assert despliegue.preparar(p, "docker").respetados == []
 
 
+def test_no_deja_requisitos_de_otro_kit(p, monkeypatch):
+    """Si se respetara, pediría la rueda que se acaba de borrar y nada se podría instalar."""
+    despliegue.preparar(p, "docker")
+    requisitos = p.ruta("despliegue/docker/requisitos.txt")
+    with requisitos.open("a", encoding="utf-8") as archivo:
+        archivo.write("holidays\n")
+    antes = sorted(p.ruta("despliegue/docker").iterdir())
+    monkeypatch.setattr(despliegue.empaque, "rueda", lambda: ("otro.whl", b"x"))
+    with pytest.raises(ErrorConfiguracion, match="requisitos.txt"):
+        despliegue.preparar(p, "docker")
+    assert sorted(p.ruta("despliegue/docker").iterdir()) == antes
+    requisitos.unlink()
+    despliegue.preparar(p, "docker")
+    assert "./otro.whl" in requisitos.read_text("utf-8")
+
+
 def test_actualiza_el_kit_y_quita_la_rueda_anterior(p, monkeypatch):
     despliegue.preparar(p, "actions")
     monkeypatch.setattr(
@@ -132,6 +168,29 @@ def test_actualiza_el_kit_y_quita_la_rueda_anterior(p, monkeypatch):
     ruedas = [x.name for x in p.ruta("despliegue/actions").glob("*.whl")]
     assert ruedas == ["kit_ml_sas-9-py3-none-any.whl"]
     assert ruedas[0] in p.ruta("despliegue/actions/requisitos.txt").read_text("utf-8")
+
+
+@pytest.mark.parametrize("destino", ["docker", "posit", "actions"])
+def test_lo_que_compila_pip_no_es_plantilla(p, destino, tmp_path, monkeypatch):
+    relativa, real = f"plantillas/despliegue/{destino}", recursos.carpeta
+    copia = tmp_path / "instalado" / relativa
+    shutil.copytree(real(relativa), copia)
+    (copia / "__pycache__").mkdir(exist_ok=True)
+    (copia / "__pycache__" / "index.cpython-312.pyc").write_bytes(b"\xff\xfe\x00")
+    monkeypatch.setattr(recursos, "carpeta", lambda x: copia if x == relativa else real(x))
+    escritos = despliegue.preparar(p, destino).escritos
+    assert escritos and not [x for x in escritos if "__pycache__" in x]
+
+
+def test_no_borra_lo_que_sobra_si_alguien_lo_cambio(p, monkeypatch):
+    despliegue.preparar(p, "docker")
+    archivos = despliegue._archivos(p, "docker")
+    for sobra in ("certificados/LEEME.txt", "Dockerfile"):
+        del archivos[f"despliegue/docker/{sobra}"]
+    monkeypatch.setattr(despliegue, "_archivos", lambda *_: archivos)
+    p.ruta("despliegue/docker/Dockerfile").write_text("FROM mio\n", "utf-8")
+    assert despliegue.preparar(p, "docker").borrados == ["despliegue/docker/certificados/LEEME.txt"]
+    assert p.ruta("despliegue/docker/Dockerfile").is_file()
 
 
 @pytest.mark.parametrize("destino", ["docker", "posit", "actions"])
@@ -175,6 +234,22 @@ def test_pc_linux_y_mac(p):
     assert [x["Weekday"] for x in plist["StartCalendarInterval"]] == [1, 2, 3, 4, 5]
 
 
+def test_pc_con_una_ruta_rara(p, monkeypatch):
+    p.raiz = p.raiz.rename(p.raiz.with_name("100% O'Brien & Cía"))
+    monkeypatch.setattr(despliegue.sys, "executable", str(p.raiz / ".venv" / "python"))
+    guion = str(p.raiz / "despliegue" / "pc" / "ejecutar.sh")
+    linux = {Path(k).suffix: v.decode() for k, v in despliegue._archivos(p, "pc", "linux").items()}
+    assert guion.replace("%", "%%") in linux[".service"]
+    assert guion.replace("%", "\\%") in linux[".ejemplo"]
+    relativo = str(Path(".venv") / "python")
+    assert f"MLSAS_PYTHON:-{relativo}}}" in linux[".sh"]
+    mac = despliegue._archivos(p, "pc", "darwin")[f"despliegue/pc/mlsas.{NOMBRE}.plist"]
+    assert plistlib.loads(mac)["ProgramArguments"][1] == guion
+    monkeypatch.setattr(despliegue.sys, "executable", "/o'otro/python")
+    windows = despliegue._archivos(p, "pc", "win32")["despliegue/pc/ejecutar.ps1"]
+    assert "o''otro" in windows.decode("utf-8-sig")
+
+
 def _python_falso(carpeta: Path) -> Path:
     """Un «Python» que termina en el código que pida CODIGO, para no depender de SAS."""
     if os.name == "nt":
@@ -204,6 +279,32 @@ def test_ejecutar_sh_devuelve_el_codigo(p, tmp_path):
     assert any("predicción lista" in x.read_text("utf-8") for x in registros)
 
 
+@pytest.mark.skipif(shutil.which("timeout") is None, reason="no hay timeout")
+def test_ejecutar_sh_no_deja_procesos_sueltos(p, tmp_path):
+    """Ni al vencer el límite de tiempo ni cuando alguien detiene la tarea."""
+    guion = p.ruta("despliegue/pc/ejecutar.sh")
+    despliegue._guardar(guion, despliegue._archivos(p, "pc", "linux")["despliegue/pc/ejecutar.sh"])
+    arranco, vivo = tmp_path / "arranco", tmp_path / "sigue-vivo"
+    lento = tmp_path / "lento.sh"
+    lento.write_text(f"#!/bin/sh\ntouch '{arranco}'\nsleep 2\ntouch '{vivo}'\n", "utf-8")
+    lento.chmod(0o755)
+    entorno = {"PATH": os.environ["PATH"], "MLSAS_PYTHON": str(lento)}
+    r = subprocess.run(
+        ["/bin/bash", str(guion)], env=entorno | {"MLSAS_LIMITE_MINUTOS": "0.005"},
+        capture_output=True,
+    )  # fmt: skip
+    assert r.returncode == 124
+    arranco.unlink()
+    tarea = subprocess.Popen(["/bin/bash", str(guion)], env=entorno, stderr=subprocess.DEVNULL)
+    limite = time.monotonic() + 5
+    while not arranco.exists() and time.monotonic() < limite:
+        time.sleep(0.02)
+    tarea.terminate()
+    assert tarea.wait(5) in (124, 143)
+    time.sleep(2.2)
+    assert not vivo.exists()
+
+
 _PS = shutil.which("powershell") or shutil.which("pwsh")
 
 
@@ -214,11 +315,16 @@ def test_ejecutar_ps1_devuelve_el_codigo(p, tmp_path):
     orden = [_PS, "-NoProfile", "-NonInteractive"]
     orden += ["-ExecutionPolicy", "Bypass"] if os.name == "nt" else []
     orden += ["-File", str(p.ruta("despliegue/pc/ejecutar.ps1")), "-Python"]
-    for python, codigo in ((_python_falso(tmp_path), 4), (tmp_path / "no-existe", 2)):
+    danado = tmp_path / "danado.exe"  # existe, pero el sistema no lo deja arrancar
+    danado.write_text("no es un programa", "ascii")
+    casos = ((_python_falso(tmp_path), 4), (tmp_path / "no-existe", 2), (danado, 2))
+    for python, codigo in casos:
         r = subprocess.run(
             [*orden, str(python)], env=os.environ | {"CODIGO": str(codigo)}, capture_output=True
         )
         assert r.returncode == codigo, r.stdout + r.stderr
+    registros = p.ruta(".mlsas/registros").glob("corrida-*.log")
+    assert any("no dejó arrancar Python" in x.read_text("utf-8-sig") for x in registros)
 
 
 # --- docker -----------------------------------------------------------------------------------
@@ -229,6 +335,9 @@ def test_docker_no_deja_entrar_claves_ni_datos(p):
     compose = yaml.safe_load(archivos["despliegue/docker/compose.yaml"])
     correr = compose["services"]["correr"]
     assert correr["environment"]["SAS_CLAVE_ARCHIVO"] == "/run/secrets/sas_clave"
+    (env,) = [x for x in correr["volumes"] if isinstance(x, dict)]
+    assert env["read_only"] and env["bind"] == {"create_host_path": False}
+    assert correr["read_only"] and correr["cap_drop"] == ["ALL"]
     assert compose["secrets"]["sas_clave"]["file"] == "./claves/sas_clave.txt"
     assert compose["services"]["mlflow"]["ports"] == ["127.0.0.1:5000:5000"]
     permitidos = archivos["despliegue/docker/Dockerfile.dockerignore"].decode().splitlines()
@@ -244,7 +353,8 @@ def test_docker_no_deja_entrar_claves_ni_datos(p):
 
 def test_posit_arma_una_carpeta_limpia(p):
     (p.raiz / ".env").write_text("SAS_CLAVE=secreta\n", "utf-8")
-    (p.raiz / "src" / "muestra.csv").write_text("a\n", "utf-8")
+    for datos in ("src/muestra.csv", "sas/historia/muestra.csv"):
+        (p.raiz / datos).write_text("a\n", "utf-8")
     despliegue.preparar(p, "posit")
     publicar = p.ruta(despliegue.PUBLICAR)
     (publicar / "sobra.txt").write_text("de la vez anterior", "utf-8")
@@ -269,6 +379,27 @@ def test_posit_arma_una_carpeta_limpia(p):
     assert "publicar/" in p.ruta("despliegue/posit/.gitignore").read_text("utf-8")
 
 
+@pytest.mark.parametrize("codigo", [0, 1, 2, 3, 4])
+def test_el_documento_de_posit_falla_si_no_hubo_resultado(p, tmp_path, monkeypatch, codigo):
+    """Si terminara bien, Connect cambiaría el reporte bueno por uno vacío y no avisaría."""
+    celdas = despliegue._archivos(p, "posit")["despliegue/posit/index.py"].decode()
+    (tmp_path / "resumen.md").write_text("# Listo", "utf-8")
+    corrida = {"caso": "x", "corte": "2025-01", "carpeta": str(tmp_path), "monitoreo": None}
+    pantalla = SimpleNamespace(HTML=str, Markdown=str, display=print)
+    monkeypatch.setitem(sys.modules, "IPython.display", pantalla)
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *_, **__: SimpleNamespace(returncode=codigo, stdout=json.dumps(corrida)),
+    )  # fmt: skip
+    variables: dict = {}
+    if codigo in (0, 3):
+        exec(celdas, variables)
+        assert variables["alerta"] == (codigo == 3) == variables["asunto"].startswith("ALERTA")
+    else:
+        with pytest.raises(RuntimeError, match=f"código {codigo}"):
+            exec(celdas, variables)
+
+
 # --- actions ----------------------------------------------------------------------------------
 
 
@@ -289,6 +420,14 @@ def test_un_pull_request_no_llega_al_runner_ni_a_los_secretos(p):
             assert "secrets." not in json.dumps(flujo)
         else:
             assert propios
+
+
+def test_permisos_y_aviso(p):
+    flujos = _flujos(p)
+    correr, avisar = (flujos["mlsas-correr.yml"]["jobs"][x] for x in ("correr", "avisar"))
+    assert correr["permissions"] == {"contents": "read"}
+    assert avisar["permissions"] == {"issues": "write"}
+    assert avisar["if"].endswith("codigo == '3'")
 
 
 def test_acciones_fijadas_y_al_dia_con_las_del_kit(p):
@@ -317,6 +456,57 @@ def test_horario_en_utc(monkeypatch, horas, esperado):
 
     monkeypatch.setattr(despliegue, "datetime", Reloj)
     assert despliegue._horario_utc()["cron"] == esperado
+
+
+@pytest.fixture
+def en_runner(p, tmp_path, monkeypatch):
+    despliegue.preparar(p, "actions")
+    guion = p.ruta("despliegue/actions/en_runner.py")
+    ficha = importlib.util.spec_from_file_location("en_runner", guion)
+    modulo = importlib.util.module_from_spec(ficha)
+    ficha.loader.exec_module(modulo)
+    monkeypatch.setenv("MLSAS_TRABAJO", str(tmp_path / "trabajo"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "salidas"))
+    return modulo
+
+
+@pytest.mark.parametrize("codigo", [0, 2, 3])
+def test_reentrenar_solo_propone(en_runner, tmp_path, monkeypatch, codigo):
+    pedidos = []
+    (tmp_path / "texto.md").write_text("La evidencia", "utf-8")
+    propuesta = {"rama": "modelo/v2", "descripcion": str(tmp_path / "texto.md")}
+
+    def mlsas(_, *argumentos, json_=False):
+        pedidos.append(argumentos)
+        return (codigo, {"version": "v2"}) if argumentos[0] == "reentrenar" else (0, propuesta)
+
+    monkeypatch.setattr(en_runner, "mlsas", mlsas)
+    monkeypatch.setenv("MOTIVO", "subió el error")
+    assert en_runner.reentrenar(Path("python")) == (codigo if codigo == 2 else 0)
+    salidas = tmp_path / "salidas"
+    if codigo == 3:
+        assert pedidos[1:] == [("proponer", "v2", "--motivo", "subió el error", "--subir")]
+        assert "modelo/v2" in salidas.read_text("utf-8")
+    else:
+        assert len(pedidos) == 1 and not salidas.exists()
+
+
+def test_el_runner_instala_otra_vez_si_cambian_los_requisitos(en_runner, tmp_path, monkeypatch):
+    ordenes = []
+
+    def correr(orden, **_):
+        ordenes.append(orden)
+        python = tmp_path / "trabajo" / "entorno" / "x"
+        python.parent.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(en_runner.subprocess, "run", correr)
+    for esperadas in (2, 2):
+        en_runner.python_del_proyecto()
+        assert len(ordenes) == esperadas
+    with (en_runner.AQUI / "requisitos.txt").open("a", encoding="utf-8") as archivo:
+        archivo.write("holidays\n")
+    en_runner.python_del_proyecto()
+    assert len(ordenes) == 4
 
 
 def test_en_runner(p, tmp_path, monkeypatch):

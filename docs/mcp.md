@@ -18,7 +18,7 @@ MCP es la forma en que Claude Code, Codex y GitHub Copilot usan programas de fue
 
 - **Filas**, y no puede ejecutar código SAS: no hay herramienta para eso.
 - **Otras librerías.** Sólo las de `sas.librerias_lectura` y `sas.libreria_trabajo` en `proyecto.yaml`. Sin lista no ve ninguna.
-- **Columnas sensibles.** Las que tu catálogo o `datos.sensibles` marcan, y las que parecen personales por su nombre, no se resumen.
+- **Columnas sensibles.** Las que tu catálogo o `datos.sensibles` marcan, y las que parecen personales por su nombre, no se resumen. En la librería del proyecto, la marca sigue a la columna copiada mientras conserve su nombre.
 - **Grupos de menos de 11 casos**, mínimos y máximos. Los valores de un texto sólo salen si hay 50 distintos o menos: con más, podría ser un identificador.
 
 Los 11 casos son filas. En una tabla con una fila por cliente y mes, un solo cliente puede sumar 11: por eso importa marcar en el catálogo las columnas que identifican a alguien.

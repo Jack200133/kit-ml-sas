@@ -220,6 +220,10 @@ class _Bloque(_Parte):
 class _ServidorCodex(_Bloque):
     """El servidor MCP de Codex. Va marcado: reescribir un TOML perdería sus comentarios."""
 
+    # Codex espera un solo segundo a los servidores, y Python tarda más en arrancar. Es un ajuste
+    # general, que va antes de cualquier sección: sólo se pone si el archivo es nuevo.
+    _ESPERA = "mcp_optional_startup_grace_ms = 8000\n"
+
     def _comprobar(self, texto: str) -> dict[str, Any]:
         try:
             return tomllib.loads(texto)
@@ -234,8 +238,12 @@ class _ServidorCodex(_Bloque):
             raise _NoSePuede("ya tiene un servidor mlsas; para usar el del kit, borra ese y repite")
         return hallado
 
+    def quitar(self, texto: str) -> str:
+        resto = super().quitar(texto)
+        return "" if resto == self._ESPERA else resto
+
     def poner(self, texto: str) -> str:
-        nuevo = super().poner(texto)
+        nuevo = super().poner(texto if texto.strip() else self._ESPERA)
         try:
             self._comprobar(nuevo)
         except _NoSePuede as error:

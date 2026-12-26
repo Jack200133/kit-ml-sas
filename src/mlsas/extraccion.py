@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 from . import __version__, salida
 from .config import Proyecto
-from .errores import DatosNoListos, ErrorConfiguracion, ErrorDatos, ErrorGuardia, ErrorSAS
+from .errores import (
+    DatosNoListos,
+    ErrorConfiguracion,
+    ErrorDatos,
+    ErrorGuardia,
+    ErrorMLSAS,
+    ErrorSAS,
+)
 from .periodos import Periodo, fecha_sas, normalizar_fechas
 from .salida import Hallazgo
 from .sas import bitacora, consejos, guardia
@@ -196,6 +203,35 @@ def leer_pasos(p: Proyecto, conjunto: str) -> list[Paso]:
             f"Ponla en 'crea:' del último paso, o cambia sas.conjuntos.{conjunto}.tabla.",
         )
     return pasos
+
+
+def revisar_programas(p: Proyecto, conjunto: str, manifiesto: dict[str, Any]) -> list[Hallazgo]:
+    """Avisa si los programas ya no son los que crearon esa base.
+
+    Si una extracción falla se conserva la base anterior, y es fácil creer que ya trae el cambio
+    que se acaba de hacer en SAS.
+    """
+    antes = {x["archivo"]: x["sha256"] for x in manifiesto.get("pasos", []) if x.get("sha256")}
+    try:
+        ahora = {x.nombre: _sha(x.codigo) for x in leer_pasos(p, conjunto)} if antes else {}
+    except ErrorMLSAS:
+        return []  # lo explica «mlsas extraer»
+    distintos = sorted(x for x in antes.keys() | ahora.keys() if antes.get(x) != ahora.get(x))
+    if not distintos:
+        return []
+    return [
+        Hallazgo(
+            "aviso",
+            "extracción",
+            f"estos datos son de antes del último cambio en {', '.join(distintos)}",
+            f"Para probar el cambio, extrae otra vez: mlsas extraer --conjunto {conjunto}",
+        )
+    ]
+
+
+def _sha(codigo: str) -> str:
+    # Sin mirar el fin de línea: git lo cambia entre Windows y Linux.
+    return hashlib.sha256("\n".join(codigo.splitlines()).encode("utf-8")).hexdigest()
 
 
 # --- variables macro ------------------------------------------------------------------------
@@ -371,9 +407,7 @@ class _Corrida:
                 continue
             registro.olvidar(self._completo(t) for t in paso.crea)
             ficha = self._ejecutar(paso, primero=paso is pasos[0])
-            registro.guardar(
-                {self._completo(t): self._huella(paso) for t in paso.crea}, ficha
-            )
+            registro.guardar({self._completo(t): self._huella(paso) for t in paso.crea}, ficha)
             fichas.append(ficha)
             detalle = ", ".join(f"{t} {x['filas']:,} filas" for t, x in ficha["tablas"].items())
             self.anotar(f"{paso.nombre}: {detalle} ({ficha['segundos']} s)")
@@ -480,7 +514,7 @@ class _Corrida:
         avisos += self._comprobar(paso, retomar)
         return {
             "archivo": paso.nombre,
-            "sha256": hashlib.sha256(paso.codigo.encode("utf-8")).hexdigest(),
+            "sha256": _sha(paso.codigo),
             "tablas": tablas,
             "segundos": round(time.monotonic() - reloj, 1),
             "avisos": avisos,

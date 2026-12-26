@@ -91,8 +91,9 @@ jobs:
           python -m pip wheel --quiet --no-deps --wheel-dir paquete .
           python -m venv ../entorno
           if [ "$RUNNER_OS" = Windows ]; then binarios=Scripts; else binarios=bin; fi
-          rueda="$(ls "$PWD"/paquete/*.whl)"
-          "../entorno/$binarios/python" -m pip install --quiet "$rueda[sas]" pytest
+          # Relativa a propósito: Git Bash no traduce una ruta /d/… que termina en [sas].
+          rueda="$(ls paquete/*.whl)"
+          "../entorno/$binarios/python" -m pip install --quiet "./$rueda[sas]" pytest
           echo "$(cd "../entorno/$binarios" && { pwd -W 2>/dev/null || pwd; })" >> "$GITHUB_PATH"
       - name: Crear el demo, entrenar y aprobar
         run: |
@@ -169,7 +170,10 @@ jobs:
       - name: Windows, quitar la tarea
         if: always() && runner.os == 'Windows'
         shell: powershell
-        run: Get-ScheduledTask -TaskPath '\mlsas\' | Unregister-ScheduledTask -Confirm:$false
+        run: |
+          Get-ScheduledTask -TaskPath '\mlsas\' -ErrorAction SilentlyContinue |
+            Unregister-ScheduledTask -Confirm:$false
+          exit 0
 
   docker:
     name: Imagen de Docker

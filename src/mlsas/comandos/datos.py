@@ -109,11 +109,12 @@ def _base(args: argparse.Namespace) -> tuple[Any, Any]:
 
 
 def _validar(args: argparse.Namespace) -> int:
-    from .. import datos, salida
+    from .. import datos, extraccion, salida
 
     p, base = _base(args)
     con_objetivo = p.conjunto(base.conjunto).con_objetivo
     hallazgos = datos.validar(p.datos, base.df, p.tipo, base.corte, con_objetivo)
+    hallazgos += extraccion.revisar_programas(p, base.conjunto, base.manifiesto)
     malo = salida.hay_errores(hallazgos)
     de_la_extraccion = base.manifiesto.get("avisos", [])
     texto = [f"Base '{base.conjunto}', corte {base.corte}: {len(base.df):,} filas."]

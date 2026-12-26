@@ -240,9 +240,7 @@ def _avisar(p: Proyecto, r: dict[str, Any], anotar: Callable[[str], None]) -> No
         anotar(f"Aviso: {problema}")
     r["avisada"] = not fallas
     r["avisos"] = [*r["avisos"], *(x for x in fallas if x not in r["avisos"])]
-    salida.volcar_json(
-        {k: v for k, v in r.items() if k != "carpeta"}, r["carpeta"] / ARCHIVO
-    )
+    salida.volcar_json({k: v for k, v in r.items() if k != "carpeta"}, r["carpeta"] / ARCHIVO)
 
 
 def _carpeta(p: Proyecto, corte: Periodo) -> Path:

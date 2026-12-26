@@ -244,6 +244,20 @@ def test_proponer_no_toca_nada_de_la_persona(con_git):
     assert "**Motivo:** baja el error" in r["descripcion"].read_text(encoding="utf-8")
 
 
+def test_se_sabe_que_hay_propuesto(con_git, tmp_path):
+    """También lo que propuso otra persona, o GitHub Actions, y sólo está en el servidor."""
+    assert promocion.propuestas(con_git) == []
+    promocion.proponer(con_git, "v2")
+    assert promocion.propuestas(con_git) == ["v2"]
+    servidor = tmp_path / "servidor.git"
+    git(tmp_path, "init", "-q", "--bare", str(servidor))
+    git(con_git.raiz, "remote", "add", "origin", str(servidor))
+    git(con_git.raiz, "push", "-q", "origin", "modelo/v2", "modelo/v2:modelo/v3")
+    git(con_git.raiz, "branch", "-D", "modelo/v2")
+    git(con_git.raiz, "fetch", "-q")
+    assert promocion.propuestas(con_git) == ["v3", "v2"]
+
+
 def test_unir_la_rama_es_aprobar(con_git):
     p = con_git
     promocion.proponer(p, "v2")
@@ -366,6 +380,13 @@ def test_sin_gh_se_dice_como_abrir_el_pull_request(con_git, tmp_path, monkeypatc
     with pytest.raises(ErrorMLSAS, match="falta el programa gh") as error:
         promocion.proponer(p, "v2", abrir_pr=True)
     assert "v2.md" in error.value.que_hacer
+
+
+def test_un_modelo_que_github_no_acepta_se_dice_antes(con_git, monkeypatch):
+    monkeypatch.setattr(promocion, "_MAXIMO_GITHUB", 10)
+    with pytest.raises(ErrorMLSAS, match="GitHub no acepta"):
+        promocion.proponer(con_git, "v2")
+    assert git(con_git.raiz, "branch", "--list", "modelo/*") == ""
 
 
 def test_proponer_solo_desde_un_punto_claro(con_git):

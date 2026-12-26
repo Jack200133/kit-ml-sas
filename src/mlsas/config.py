@@ -162,7 +162,7 @@ class Monitoreo:
 
     psi_alerta: float = 0.25
     faltantes_alerta: float = 0.10
-    filas_alerta: float = 0.30
+    filas_alerta: float = 0.20
     periodos_evaluacion: int = 4
 
 
@@ -513,10 +513,8 @@ def cargar(ruta: Path | str | None = None) -> Proyecto:
     archivo = raiz / ARCHIVO
     try:
         crudo = leer_yaml(archivo.read_text(encoding="utf-8-sig")) or {}
-    except UnicodeDecodeError as error:
-        raise ErrorConfiguracion(
-            f"{ARCHIVO} no está en UTF-8.", "Guárdalo de nuevo con codificación UTF-8."
-        ) from error
+    except UnicodeDecodeError:
+        raise ErrorConfiguracion(f"{ARCHIVO} no está en UTF-8.", _GUARDAR_UTF8) from None
     if not isinstance(crudo, dict):
         raise ErrorConfiguracion(f"{ARCHIVO} debe contener secciones (caso:, datos:, ...).")
     cargar_env(raiz)
@@ -527,6 +525,7 @@ def cargar(ruta: Path | str | None = None) -> Proyecto:
 
 
 _SECRETOS = ("SAS_CLAVE", "SMTP_CLAVE", "AVISO_WEBHOOK")
+_GUARDAR_UTF8 = "Ábrelo con el Bloc de notas, elige Guardar como y, en Codificación, UTF-8."
 _LINEA_ENV = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
@@ -535,7 +534,11 @@ def leer_env(ruta: Path) -> dict[str, str]:
     valores: dict[str, str] = {}
     if not ruta.is_file():
         return valores
-    for linea in ruta.read_text(encoding="utf-8-sig").splitlines():
+    try:
+        texto = ruta.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise ErrorConfiguracion(f"{ruta.name} no está en UTF-8.", _GUARDAR_UTF8) from None
+    for linea in texto.splitlines():
         coincide = _LINEA_ENV.match(linea)
         if not coincide or linea.lstrip().startswith("#"):
             continue

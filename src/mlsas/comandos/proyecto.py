@@ -52,7 +52,8 @@ def _en_palabras(p: Any) -> str:
         f"({v.esquema.replace('_', ' ')}).",
     ]
     if m.alerta is not None:
-        lineas.append(f"En producción avisa si pasa de {metricas.texto(m.principal, m.alerta)}.")
+        lado = "pasa de" if m.principal in metricas.MENOR_ES_MEJOR else "baja de"
+        lineas.append(f"En producción avisa si {lado} {metricas.texto(m.principal, m.alerta)}.")
     return "\n".join(lineas)
 
 

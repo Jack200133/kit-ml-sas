@@ -70,8 +70,9 @@ def test_los_pesos_cuentan(algoritmo):
 
 
 def test_hgb_no_aparta_filas_al_azar():
-    X, y, w = _datos()
-    m = estimadores.crear("hgb", CATEGORICA, 7, parametros={"max_iter": 60}).fit(X, y, w)
+    X, _, w = _datos()
+    ruido = np.random.default_rng(1).normal(size=len(X))  # con parada temprana se detendría pronto
+    m = estimadores.crear("hgb", CATEGORICA, 7, parametros={"max_iter": 60}).fit(X, ruido, w)
     assert m.modelo.n_iter_ == 60
 
 

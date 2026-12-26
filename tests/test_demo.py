@@ -97,9 +97,14 @@ def test_entrenar_aprobar_y_correr_dos_veces(abrir, caso):
     with SesionSimulada.desde_entorno(p) as sesion:
         publicadas = {t["nombre"]: t["filas"] for t in sesion.tablas("TRABAJO")}
     assert publicadas[p.produccion.tabla_sas.split(".")[1]] == primera["prediccion"]["filas"]
-    antes = {x: x.stat().st_mtime_ns for x in p.raiz.rglob("*") if x.is_file()}
+
+    def fechas() -> dict:
+        archivos = (x for x in p.raiz.rglob("*") if x.is_file() and x.name != "candado")
+        return {x: x.stat().st_mtime_ns for x in archivos}
+
+    antes = fechas()
     assert correr.correr(p, corte, avisar=False)["repetida"]
-    assert antes == {x: x.stat().st_mtime_ns for x in p.raiz.rglob("*") if x.is_file()}
+    assert fechas() == antes
 
     # Un mes después llegan datos nuevos: ya hay con qué comparar lo que se predijo.
     demo.crear(caso, p.raiz, date(2026, 9, 10), solo_datos=True, anotar=callado)

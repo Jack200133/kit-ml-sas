@@ -2,11 +2,14 @@
 
 Si entras a SAS con Enterprise Guide 8, tu usuario y tu clave, ya tienes casi todo. El kit usa **saspy**, el paquete de Python de SAS Institute, y abre una sesión igual a la que abre Enterprise Guide: en el mismo servidor y con tus mismos permisos. No se instala nada en el servidor.
 
+Con el kit ya puesto en tu entorno ([Instalación](instalacion.md)):
+
 ```text
-python -m pip install "kit-ml-sas[sas]"
 mlsas diagnostico --sin-sesion      revisa tu computadora y la red, sin entrar a SAS
 mlsas diagnostico                   además abre una sesión y prueba una tabla pequeña
 ```
+
+Si dice que falta saspy: `python -m pip install "saspy>=5.110"`.
 
 Cada renglón del diagnóstico dice qué pasa y qué hacer. No muestra tu clave, tu usuario ni el servidor. La segunda orden crea y borra una tabla de dos filas en tu librería de trabajo (`WORK` si no has elegido otra).
 

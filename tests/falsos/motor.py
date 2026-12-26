@@ -44,9 +44,12 @@ class Tabla:
 
 def tablas_iniciales():
     columnas = [
-        ("ID", "num", 8, "", "Número"), ("COD", "char", 5, "$20.", ""),
-        ("FECHA", "num", 8, "DATE9.", "Día"), ("ALTA", "num", 8, "DATETIME20.", ""),
-        ("HORA", "num", 8, "TIME8.", ""), ("Nombre del cliente", "char", 40, "", ""),
+        ("ID", "num", 8, "", "Número"),
+        ("COD", "char", 5, "$20.", ""),
+        ("FECHA", "num", 8, "DATE9.", "Día"),
+        ("ALTA", "num", 8, "DATETIME20.", ""),
+        ("HORA", "num", 8, "TIME8.", ""),
+        ("Nombre del cliente", "char", 40, "", ""),
     ]
     filas = [
         [1.0, "007", 0.0, segundos(2024, 2, 29, 23, 59, 59), 37_800.0, "Muñoz"],
@@ -105,17 +108,16 @@ class Motor:
             esta = contenido is not None and not self.no_baja(contenido)
             return f"FILEREF_EXISTS={int(esta)} FILE_EXTEND=\n"
         if "INFOSTART=" in c:
-            return (
-                "INFOSTART=\nINFONAME=Filename INFONAMEEND=\nINFOVAL=X INFOVALEND=\nINFOEND=\n"
-            )
+            return "INFOSTART=\nINFONAME=Filename INFONAMEEND=\nINFOVAL=X INFOVALEND=\nINFOEND=\n"
         if "DATO_INVALIDO" in c:
             return "ERROR: Limit set by ERRORS= option reached.  Further errors not printed.\n"
         if "TABLE_EXISTS" in c:
             return f"TABLE_EXISTS= {int(('WORK', '_MLSAS_COPIA') in self.tablas)}\n"
         if "FORZAR_ERROR" in c:
             return "ERROR 22-322: Syntax error, expecting one of the following: ;.\n"
-        if m := re.search(r"create table work\.(\w+) as (select .*? from dictionary.*?); quit", c,
-                          re.S):
+        if m := re.search(
+            r"create table work\.(\w+) as (select .*? from dictionary.*?); quit", c, re.S
+        ):
             self.tablas["WORK", m[1].upper()] = self._diccionario(m[2])
             return f"NOTE: Table WORK.{m[1].upper()} created.\n"
         if m := re.search(r"^data (\w+)\.(\w+);\n  length", c, re.M):
@@ -220,24 +222,44 @@ class Motor:
             return [(n, "char", 40, "", "") for n in nombres]
 
         if "dictionary.libnames" in consulta:
-            nombres = sorted({"WORK", "SASHELP", "PROHIBIDA", "TRABAJO",
-                              *(lib for lib, _ in self.tablas)})
+            nombres = sorted(
+                {"WORK", "SASHELP", "PROHIBIDA", "TRABAJO", *(lib for lib, _ in self.tablas)}
+            )
             if "readonly" in consulta:
-                return Tabla(texto("nombre", "solo_lectura"),
-                             [[n, "yes" if n == "SASHELP" else "no"] for n in nombres])
+                return Tabla(
+                    texto("nombre", "solo_lectura"),
+                    [[n, "yes" if n == "SASHELP" else "no"] for n in nombres],
+                )
             return Tabla(texto("nombre"), [[n] for n in nombres])
         propias = {n: t for (lib, n), t in sorted(self.tablas.items()) if lib == libreria[1]}
         if "dictionary.tables" in consulta:
-            columnas = [*texto("nombre", "tipo"), ("filas", "num", 8, "", ""),
-                        *texto("etiqueta"), ("modificada", "num", 8, "DATETIME20.", "")]
-            return Tabla(columnas, [
-                [n, t.tipo, None if t.externa else float(len(t.filas)), "",
-                 segundos(2025, 7, 1, 8, 30)]
-                for n, t in propias.items() if n != "_MLSAS_DIC"
-            ])
-        columnas = [*texto("nombre", "tipo"), ("largo", "num", 8, "", ""),
-                    *texto("formato", "etiqueta")]
+            columnas = [
+                *texto("nombre", "tipo"),
+                ("filas", "num", 8, "", ""),
+                *texto("etiqueta"),
+                ("modificada", "num", 8, "DATETIME20.", ""),
+            ]
+            return Tabla(
+                columnas,
+                [
+                    [
+                        n,
+                        t.tipo,
+                        None if t.externa else float(len(t.filas)),
+                        "",
+                        segundos(2025, 7, 1, 8, 30),
+                    ]
+                    for n, t in propias.items()
+                    if n != "_MLSAS_DIC"
+                ],
+            )
+        columnas = [
+            *texto("nombre", "tipo"),
+            ("largo", "num", 8, "", ""),
+            *texto("formato", "etiqueta"),
+        ]
         elegida = propias.get(tabla[1])
-        return Tabla(columnas, [
-            [n, t, float(a), f, e] for n, t, a, f, e in (elegida.columnas if elegida else [])
-        ])
+        return Tabla(
+            columnas,
+            [[n, t, float(a), f, e] for n, t, a, f, e in (elegida.columnas if elegida else [])],
+        )

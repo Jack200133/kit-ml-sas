@@ -141,8 +141,15 @@ def candidatos_java() -> Iterator[Path]:
         yield Path(encontrado)
     if _EN_WINDOWS:
         bases = [variable("SASHOME")]
-        bases += [f"{b}\\SASHome" for b in (variable("ProgramFiles"), variable("ProgramW6432"),
-                                            variable("ProgramFiles(x86)")) if b]
+        bases += [
+            f"{b}\\SASHome"
+            for b in (
+                variable("ProgramFiles"),
+                variable("ProgramW6432"),
+                variable("ProgramFiles(x86)"),
+            )
+            if b
+        ]
         for base in dict.fromkeys(b for b in bases if b):
             yield from sorted(
                 Path(base).glob("SASPrivateJavaRuntimeEnvironment/*/jre/bin/java.exe"), reverse=True
@@ -153,7 +160,10 @@ def version_java(java: Path) -> int | None:
     """Versión principal (8, 11, 21...), o ``None`` si ese programa no es un Java que sirva."""
     try:
         r = subprocess.run(
-            [str(java), "-version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+            [str(java), "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=15,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -258,7 +268,10 @@ class Trabajador:
         # -P: que un saspy.py o json.py de la carpeta actual no reemplace al verdadero.
         self._proceso = subprocess.Popen(
             [sys.executable, "-P", "-X", "utf8", "-m", "mlsas.sas.trabajador"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=entorno, **aparte,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=entorno,
+            **aparte,
         )
         self._respuestas: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         threading.Thread(target=self._escuchar, daemon=True).start()
@@ -287,8 +300,11 @@ class Trabajador:
             raise SASNoDisponible(
                 f"SAS no contestó en {limite:g} segundos y se cortó la sesión.",
                 "Intenta más tarde. Si siempre pasa, sube "
-                + ("SAS_LIMITE_ABRIR en .env y avisa al administrador de SAS." if abriendo else
-                   "SAS_LIMITE_PASO en .env, o divide el programa en pasos más cortos."),
+                + (
+                    "SAS_LIMITE_ABRIR en .env y avisa al administrador de SAS."
+                    if abriendo
+                    else "SAS_LIMITE_PASO en .env, o divide el programa en pasos más cortos."
+                ),
             ) from None
         except OSError:
             renglon = b""
@@ -333,7 +349,8 @@ class Trabajador:
             if _EN_WINDOWS:
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(self._proceso.pid)],
-                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                    capture_output=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
             else:
                 try:
@@ -404,7 +421,11 @@ class SesionSaspy(Sesion):
 
         with self._archivo() as archivo:
             datos = self._pedir(
-                "leer", libreria=libreria, tabla=tabla, columnas=columnas, donde=donde,
+                "leer",
+                libreria=libreria,
+                tabla=tabla,
+                columnas=columnas,
+                donde=donde,
                 destino=str(archivo),
             )
             df = pd.read_parquet(archivo)
@@ -463,55 +484,143 @@ _JAVA = (
 )
 # El orden importa: saspy agrega al final textos genéricos sobre Java aunque la causa sea otra.
 _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, str]], ...] = (
-    ("0x80070532", (ErrorConexion, "La clave de SAS venció.",
-                    "Cámbiala como siempre y actualiza .env o el archivo authinfo.")),
-    ("-2147023566", (ErrorConexion, "La clave de SAS venció.",
-                     "Cámbiala como siempre y actualiza .env o el archivo authinfo.")),
+    (
+        "0x80070532",
+        (
+            ErrorConexion,
+            "La clave de SAS venció.",
+            "Cámbiala como siempre y actualiza .env o el archivo authinfo.",
+        ),
+    ),
+    (
+        "-2147023566",
+        (
+            ErrorConexion,
+            "La clave de SAS venció.",
+            "Cámbiala como siempre y actualiza .env o el archivo authinfo.",
+        ),
+    ),
     ("password is incorrect", _CLAVE_MALA),
     ("0x8007052E", _CLAVE_MALA),
     ("-2147023570", _CLAVE_MALA),
-    ("0x80070005", (ErrorConexion, "La cuenta no tiene permiso para abrir sesiones de SAS.",
-                    "Pide al administrador permiso para usar el Workspace Server.")),
-    ("-2147024891", (ErrorConexion, "La cuenta no tiene permiso para abrir sesiones de SAS.",
-                     "Pide al administrador permiso para usar el Workspace Server.")),
+    (
+        "0x80070005",
+        (
+            ErrorConexion,
+            "La cuenta no tiene permiso para abrir sesiones de SAS.",
+            "Pide al administrador permiso para usar el Workspace Server.",
+        ),
+    ),
+    (
+        "-2147024891",
+        (
+            ErrorConexion,
+            "La cuenta no tiene permiso para abrir sesiones de SAS.",
+            "Pide al administrador permiso para usar el Workspace Server.",
+        ),
+    ),
     ("No server is available at that port", _SIN_SERVIDOR),
     ("0x8004274D", _SIN_SERVIDOR),
     ("-2147211443", _SIN_SERVIDOR),
-    ("status from the peer", (
-        ErrorConfiguracion, "En ese puerto contesta otro programa, no el Workspace Server de SAS.",
-        "Confirma SAS_PUERTO con el administrador; normalmente es 8591.")),
+    (
+        "status from the peer",
+        (
+            ErrorConfiguracion,
+            "En ese puerto contesta otro programa, no el Workspace Server de SAS.",
+            "Confirma SAS_PUERTO con el administrador; normalmente es 8591.",
+        ),
+    ),
     ("encryption algorithms", _SIN_CIFRADO),
     ("encryption key exchange", _SIN_CIFRADO),
-    ("security package", (ErrorConfiguracion, "Falta sspiauth.dll para entrar con Windows.",
-                          "Usa usuario y clave.")),
-    ("could not create a tunnel", (ErrorConfiguracion, "Una variable de entorno interfiere.",
-                                   "Borra la variable SAS_IOM_PROXYLIST.")),
+    (
+        "security package",
+        (ErrorConfiguracion, "Falta sspiauth.dll para entrar con Windows.", "Usa usuario y clave."),
+    ),
+    (
+        "could not create a tunnel",
+        (
+            ErrorConfiguracion,
+            "Una variable de entorno interfiere.",
+            "Borra la variable SAS_IOM_PROXYLIST.",
+        ),
+    ),
     ("Class not registered", _SIN_CLASE),
     ("Invalid class string", _SIN_CLASE),
     ("Provider cannot be found", _SIN_CLASE),
     ("-2147221005", _SIN_CLASE),
     ("-2147221164", _SIN_CLASE),
-    ("name 'dynamic' is not defined", (ErrorConfiguracion, "Falta el paquete pywin32.",
-                                       "Instálalo con: python -m pip install pywin32")),
-    ("unexpected keyword argument 'file'", (
-        ErrorConfiguracion, "El archivo de SAS_CFGFILE bloquea la conexión por COM.",
-        "Agrégale: SAS_config_options = {'lock_down': False, 'prompt': False}")),
-    ("OMR User id provided", (ErrorConfiguracion, "El archivo de SAS_CFGFILE no trae usuario.",
-                              "Ponle 'authkey' y guarda la clave en el archivo authinfo.")),
-    ("User password provided", (ErrorConfiguracion, "El archivo de SAS_CFGFILE no trae clave.",
-                                "Ponle 'authkey' y guarda la clave en el archivo authinfo.")),
-    ("Did not find key", (ErrorConfiguracion, "El archivo authinfo no tiene la clave pedida.",
-                          "Revisa que la primera palabra de la línea sea el 'authkey'.")),
-    ("SAS Config name provided", (
-        ErrorConfiguracion, "SAS_CFGNAME no está en el archivo de SAS_CFGFILE.",
-        "Escribe uno de los nombres de SAS_config_names.")),
-    ("can only concatenate str", (
-        ErrorConfiguracion, "El archivo de SAS_CFGFILE tiene varias configuraciones.",
-        "Di cuál usar con SAS_CFGNAME.")),
-    ("SASConfigNotValidError", (ErrorConfiguracion, "El archivo de SAS_CFGFILE no es válido.",
-                                "Compáralo con el ejemplo de saspy.")),
-    ("SyntaxError", (ErrorConfiguracion, "El archivo de SAS_CFGFILE tiene un error de Python.",
-                     "Pruébalo con: python ruta\\sascfg_personal.py")),
+    (
+        "name 'dynamic' is not defined",
+        (
+            ErrorConfiguracion,
+            "Falta el paquete pywin32.",
+            "Instálalo con: python -m pip install pywin32",
+        ),
+    ),
+    (
+        "unexpected keyword argument 'file'",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE bloquea la conexión por COM.",
+            "Agrégale: SAS_config_options = {'lock_down': False, 'prompt': False}",
+        ),
+    ),
+    (
+        "OMR User id provided",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE no trae usuario.",
+            "Ponle 'authkey' y guarda la clave en el archivo authinfo.",
+        ),
+    ),
+    (
+        "User password provided",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE no trae clave.",
+            "Ponle 'authkey' y guarda la clave en el archivo authinfo.",
+        ),
+    ),
+    (
+        "Did not find key",
+        (
+            ErrorConfiguracion,
+            "El archivo authinfo no tiene la clave pedida.",
+            "Revisa que la primera palabra de la línea sea el 'authkey'.",
+        ),
+    ),
+    (
+        "SAS Config name provided",
+        (
+            ErrorConfiguracion,
+            "SAS_CFGNAME no está en el archivo de SAS_CFGFILE.",
+            "Escribe uno de los nombres de SAS_config_names.",
+        ),
+    ),
+    (
+        "can only concatenate str",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE tiene varias configuraciones.",
+            "Di cuál usar con SAS_CFGNAME.",
+        ),
+    ),
+    (
+        "SASConfigNotValidError",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE no es válido.",
+            "Compáralo con el ejemplo de saspy.",
+        ),
+    ),
+    (
+        "SyntaxError",
+        (
+            ErrorConfiguracion,
+            "El archivo de SAS_CFGFILE tiene un error de Python.",
+            "Pruébalo con: python ruta\\sascfg_personal.py",
+        ),
+    ),
     ("Attempted to run program", _JAVA),
 )
 

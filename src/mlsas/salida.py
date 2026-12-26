@@ -122,7 +122,7 @@ def numero(valor: Any, decimales: int = 3) -> str:
         return str(valor)
     if not math.isfinite(real):
         return "—"
-    if real == int(real) and abs(real) >= 1000:
+    if real == int(real):
         return f"{int(real):,}"
     return f"{real:,.{decimales}f}"
 

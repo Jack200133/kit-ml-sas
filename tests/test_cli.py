@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mlsas import candado, cli, config, correr
+from mlsas import candado, cli, config, correr, reentrenamiento
 from mlsas.errores import ErrorDatos
 
 
@@ -53,9 +53,9 @@ def _proceso(*argumentos: str, carpeta=None, **entorno: str) -> subprocess.Compl
         ("comparar", 1),
         ("comparar no-existe", 1),
         ("promover", 2),
-        ("promover x", 1),
+        ("promover x", 2),
         ("promover x --aprobado-por Ana", 1),
-        ("promover --regresar --aprobado-por Ana", 1),
+        ("promover --regresar --aprobado-por Ana", 2),
         ("predecir --corte malo", 2),
         ("predecir --corte 2020-01", 4),
         ("entrenar --candidatos otro", 2),
@@ -69,6 +69,47 @@ def test_con_json_hay_un_solo_objeto(con_modelo, sas_falso, mlsas, orden, codigo
     if codigo in (1, 2, 4):
         assert set(r) == {"error", "que_hacer", "codigo"} and r["codigo"] == codigo
         assert r["error"] in avance
+
+
+def test_correr_respeta_sus_opciones(con_modelo, sas_falso, mlsas):
+    p = con_modelo("regresion", produccion={"tabla_sas": "TRABAJO.PRED"})
+    orden = ["correr", "--corte", "2025-06", "--proyecto", str(p.raiz), "--forzar"]
+    for opciones, pasos in (
+        (["--sin-extraer", "--sin-publicar"], []),
+        (["--sin-extraer"], ["abrir", "publicar", "cerrar"]),
+        (["--sin-publicar"], ["abrir", "extraer", "cerrar"]),
+        ([], ["abrir", "extraer", "publicar", "cerrar"]),
+    ):
+        sas_falso.llamadas.clear()
+        assert mlsas(*orden, *opciones)[0] == 0
+        assert sas_falso.llamadas == pasos
+
+
+def test_lo_que_alguien_debe_mirar_sale_con_3(con_modelo, mlsas, monkeypatch):
+    p = con_modelo("regresion", metrica={"alerta": 0.5})
+    orden = ["--corte", "2025-06", "--proyecto", str(p.raiz)]
+    assert mlsas("monitorear", *orden)[0] == 3
+
+    def reentrenar(*_):
+        r = {"reporte_entrenamiento": p.raiz, "comparacion": None, "siguiente": "Decide."}
+        return r | {"recomendacion": "cambiar"}
+
+    (p.raiz / "resumen.md").write_text("Resumen.", encoding="utf-8")
+    monkeypatch.setattr(reentrenamiento, "reentrenar", reentrenar)
+    codigo, texto, _ = mlsas("reentrenar", *orden)
+    assert codigo == 3 and "Decide." in texto
+
+
+def test_entrenar_dice_que_sigue(crear_proyecto, mlsas):
+    p = crear_proyecto("regresion", modelo={"candidatos": ["lineal"]})
+    orden = ["entrenar", "--proyecto", str(p.raiz), "--json"]
+    r = json.loads(mlsas(*orden)[1])
+    assert r["siguiente"].endswith(f"mlsas proponer {r['version']}")
+    assert mlsas("promover", r["version"], "--aprobado-por", "Ana", *orden[1:])[0] == 0
+    r = json.loads(mlsas(*orden)[1])
+    assert r["siguiente"].endswith(f"mlsas comparar {r['version']}")
+    codigo, texto, avance = mlsas("comparar", *orden[1:3])
+    assert codigo in (0, 3) and "1 de " in avance
 
 
 @pytest.mark.parametrize("orden", ["entrnar", "entrenar --corte", "proponer", "", "sas porbar"])

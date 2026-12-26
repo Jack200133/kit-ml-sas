@@ -44,8 +44,20 @@ _RENGLON = 1_048_576
 _FILAS = re.compile(r"(?m)^MLSAS_FILAS=(\d+) MLSAS_FIN")
 _LIMITE_ERRORES = re.compile(r"(?m)^ERROR(?=: Limit set by ERRORS= option)")
 _HORAS = {"TIME", "TOD", "HHMM", "HOUR", "MMSS", "TIMEAMPM", "E8601TM", "B8601TM", "NLTIME"}
-_FECHAS_HORA = {"DATETIME", "DATEAMPM", "DTDATE", "DTMONYY", "DTYEAR", "DTWKDATX", "MDYAMPM",
-                "E8601DT", "B8601DT", "E8601DN", "B8601DN", "NLDATM"}
+_FECHAS_HORA = {
+    "DATETIME",
+    "DATEAMPM",
+    "DTDATE",
+    "DTMONYY",
+    "DTYEAR",
+    "DTWKDATX",
+    "MDYAMPM",
+    "E8601DT",
+    "B8601DT",
+    "E8601DN",
+    "B8601DN",
+    "NLDATM",
+}
 _FECHAS = re.compile(
     r"(?:NL)?DATE[JLSW]?|JULIAN|JULDAY|MON(?:YY|NAME|TH)|YEAR|DAY|QTRR?|WEEK(?:DATE|DATX|DAY|[UVW])"
     r"|DOWNAME|WORDDAT[EX]|(?:DDMMYY|MMDDYY|YYMMDD|YYMM|MMYY|YYQR?)[BCDNPS]?|YYMON"
@@ -103,7 +115,8 @@ def _cfg_propia(p: Proyecto | None) -> tuple[Path, str]:
         ruta = p.raiz / ruta
     if not ruta.is_file() or ruta.suffix != ".py":
         raise ErrorConfiguracion(
-            "SAS_CFGFILE no apunta a un archivo .py que exista." if indicada
+            "SAS_CFGFILE no apunta a un archivo .py que exista."
+            if indicada
             else "SAS_METODO=cfg necesita SAS_CFGFILE.",
             "Pon la ruta completa de tu sascfg_personal.py en .env.",
         )
@@ -464,8 +477,13 @@ class SesionDirecta(Sesion):
             "memlabel as etiqueta, modate as modificada format=datetime20. "
             f"from dictionary.tables where libname='{libreria}' and memtype in ('DATA','VIEW') "
             "and memname ne '_MLSAS_DIC' order by memname",
-            [Campo("nombre", "texto"), Campo("tipo", "texto"), Campo("filas", "numero"),
-             Campo("etiqueta", "texto"), Campo("modificada", "fechahora")],
+            [
+                Campo("nombre", "texto"),
+                Campo("tipo", "texto"),
+                Campo("filas", "numero"),
+                Campo("etiqueta", "texto"),
+                Campo("modificada", "fechahora"),
+            ],
         )
         if not filas and libreria not in self.librerias():
             raise ErrorSAS(
@@ -474,11 +492,13 @@ class SesionDirecta(Sesion):
                 "al entrar; aquí puede hacer falta un LIBNAME o pedirla al administrador.",
             )
         return [
-            f | {
+            f
+            | {
                 "etiqueta": f["etiqueta"] or "",
                 "filas": None if f["filas"] is None or f["filas"] < 0 else int(f["filas"]),
                 "modificada": f["modificada"].isoformat(timespec="seconds")
-                if f["modificada"] else "",
+                if f["modificada"]
+                else "",
             }
             for f in filas
         ]
@@ -489,8 +509,13 @@ class SesionDirecta(Sesion):
             "select name as nombre, type as tipo, length as largo, format as formato, "
             f"label as etiqueta from dictionary.columns where libname='{libreria}' "
             f"and memname='{tabla}' order by varnum",
-            [Campo("nombre", "texto"), Campo("tipo", "texto"), Campo("largo", "numero"),
-             Campo("formato", "texto"), Campo("etiqueta", "texto")],
+            [
+                Campo("nombre", "texto"),
+                Campo("tipo", "texto"),
+                Campo("largo", "numero"),
+                Campo("formato", "texto"),
+                Campo("etiqueta", "texto"),
+            ],
         )
         if not filas:
             raise ErrorSAS(
@@ -498,8 +523,12 @@ class SesionDirecta(Sesion):
                 f"Mira cuáles hay con: mlsas sas tablas {libreria}",
             )
         return [
-            f | {"largo": int(f["largo"]), "formato": f["formato"] or "",
-                 "etiqueta": f["etiqueta"] or ""}
+            f
+            | {
+                "largo": int(f["largo"]),
+                "formato": f["formato"] or "",
+                "etiqueta": f["etiqueta"] or "",
+            }
             for f in filas
         ]
 
@@ -519,9 +548,7 @@ def _sas(texto: str) -> str:
 def _lista(nombres: list[str], sangria: str = "    ") -> str:
     """Nombres como literales de SAS, en renglones cortos: SAS limita el largo de cada uno."""
     literales = [f"'{_sas(n)}'n" for n in nombres]
-    return f"\n{sangria}".join(
-        " ".join(literales[i : i + 6]) for i in range(0, len(literales), 6)
-    )
+    return f"\n{sangria}".join(" ".join(literales[i : i + 6]) for i in range(0, len(literales), 6))
 
 
 def _opciones(campos: list[Campo], donde: str) -> str:
@@ -541,17 +568,19 @@ def programa_leer(tabla: str, campos: list[Campo], remoto: str, donde: str = "")
     if textos:
         pasos.append(f"format {_lista(textos)};")  # sin formato: se quiere el código, no su nombre
         pasos += [f"{_lista([n])} = translate({_lista([n])}, '   ', '090A0D'x);" for n in textos]
-    return "\n".join([
-        "%let _mlsas_n = 0;",
-        "data _null_;",
-        f"  set {tabla}({_opciones(campos, donde)}) end=_mlsas_fin;",
-        f"  file '{_sas(remoto)}' encoding='utf-8' termstr=lf lrecl={_RENGLON} dlm='09'x dsd;",
-        *(f"  {p}" for p in pasos),
-        f"  put {_lista([c.nombre for c in campos])};",
-        "  if _mlsas_fin then call symputx('_mlsas_n', put(_n_, 20. -l));",
-        "run;",
-        "%put MLSAS_FILAS=&_mlsas_n MLSAS_FIN;",
-    ])
+    return "\n".join(
+        [
+            "%let _mlsas_n = 0;",
+            "data _null_;",
+            f"  set {tabla}({_opciones(campos, donde)}) end=_mlsas_fin;",
+            f"  file '{_sas(remoto)}' encoding='utf-8' termstr=lf lrecl={_RENGLON} dlm='09'x dsd;",
+            *(f"  {p}" for p in pasos),
+            f"  put {_lista([c.nombre for c in campos])};",
+            "  if _mlsas_fin then call symputx('_mlsas_n', put(_n_, 20. -l));",
+            "run;",
+            "%put MLSAS_FILAS=&_mlsas_n MLSAS_FIN;",
+        ]
+    )
 
 
 def programa_subir(destino: str, columnas: list[Any], remoto: str, con_filas: bool) -> str:
@@ -577,15 +606,17 @@ def programa_subir(destino: str, columnas: list[Any], remoto: str, con_filas: bo
         f"  input {_lista([c.nombre for c in columnas])};",
         "  if _mlsas_fin then call symputx('_mlsas_n', put(_n_, 20. -l));",
     ]
-    return "\n".join([
-        "%let _mlsas_n = 0;",
-        f"data {destino};",
-        f"  length {largos};",
-        *formatos,
-        *(leer if con_filas else [f"  call missing(of _all_);{chr(10)}  stop;"]),
-        "run;",
-        "%put MLSAS_FILAS=&_mlsas_n MLSAS_FIN;",
-    ])
+    return "\n".join(
+        [
+            "%let _mlsas_n = 0;",
+            f"data {destino};",
+            f"  length {largos};",
+            *formatos,
+            *(leer if con_filas else [f"  call missing(of _all_);{chr(10)}  stop;"]),
+            "run;",
+            "%put MLSAS_FILAS=&_mlsas_n MLSAS_FIN;",
+        ]
+    )
 
 
 # --- del texto a Parquet ------------------------------------------------------------------------
@@ -637,8 +668,10 @@ def _de_pandas(df: pd.DataFrame | None, campos: list[Campo]) -> Iterator[pa.Tabl
             raise ErrorSAS(f"saspy no devolvió la columna {campo.nombre}.", "Repite el comando.")
         serie = df[propias[campo.nombre.upper()]]
         if campo.clase == "texto":
-            valores = [None if pd.isna(v) else re.sub(r"[\t\r\n]", " ", str(v)).strip() or None
-                       for v in serie]
+            valores = [
+                None if pd.isna(v) else re.sub(r"[\t\r\n]", " ", str(v)).strip() or None
+                for v in serie
+            ]
             partes[campo.nombre] = pa.array(valores, pa.string())
         else:
             partes[campo.nombre] = pa.array(
@@ -651,15 +684,18 @@ def _escribir_parquet(bloques: Iterator[pa.Table], campos: list[Campo], destino:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    tipos = {"texto": pa.string(), "hora": pa.string(), "numero": pa.float64(),
-             "fecha": pa.timestamp("us"), "fechahora": pa.timestamp("us")}
+    tipos = {
+        "texto": pa.string(),
+        "hora": pa.string(),
+        "numero": pa.float64(),
+        "fecha": pa.timestamp("us"),
+        "fechahora": pa.timestamp("us"),
+    }
     esquema = pa.schema([(c.nombre, tipos[c.clase]) for c in campos])
     filas = 0
     with pq.ParquetWriter(destino, esquema) as escritor:
         for bloque in bloques:
-            columnas = [
-                _convertir(bloque.column(i), c) for i, c in enumerate(campos)
-            ]
+            columnas = [_convertir(bloque.column(i), c) for i, c in enumerate(campos)]
             escritor.write_table(pa.table(columnas, schema=esquema))
             filas += bloque.num_rows
     return filas

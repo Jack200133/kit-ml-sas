@@ -311,6 +311,7 @@ def comparacion(p: Proyecto, c: dict[str, Any], carpeta: Path) -> None:
     principal = c["metrica"]
     formato = _formato(principal)
     cambiar = c["recomendacion"] == "cambiar"
+    certeza, pedida = c["probabilidad"], c["certeza_pedida"]
     partes = [
         f"<h1>{graficos.escape(p.nombre)}: ¿cambiar el modelo?</h1>",
         _debajo(f"Actual {c['campeon']['version']} contra nuevo {c['retador']['version']}"),
@@ -329,8 +330,10 @@ def comparacion(p: Proyecto, c: dict[str, Any], carpeta: Path) -> None:
                 ),
                 (
                     "Certeza de que mejora",
-                    f"{c['probabilidad']:.0%}",
-                    f"gana en {c['cortes_ganados']} de {len(c['por_corte'])} cortes",
+                    # Si no alcanza, que el redondeo no la haga parecer igual a la pedida.
+                    f"{certeza:.0%}" if certeza >= pedida else f"{int(certeza * 100)}%",
+                    f"se pide {pedida:.0%}; gana en {c['cortes_ganados']} de "
+                    f"{len(c['por_corte'])} cortes",
                 ),
             ]
         ),

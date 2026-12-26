@@ -7,9 +7,11 @@ Un agente de código lee lo que imprime la terminal y lo manda a un modelo de le
 | Llega al modelo de lenguaje | No debe llegar |
 |---|---|
 | nombres de tablas, columnas y etiquetas | filas |
-| conteos, promedios, percentiles redondeados | valores de grupos con menos de 11 casos |
+| conteos, promedios, percentiles redondeados | valores de grupos con menos de 11 casos (\*) |
 | tus programas SAS y el código del proyecto | contraseñas |
 | las fichas del catálogo | el archivo `.env` |
+
+(\*) Un caso es lo que pusiste en `datos.entidad`: un cliente con 24 meses de historia cuenta una vez. En un pronóstico el caso es un producto o una bodega, no una persona, y ahí se cuentan filas. **Si tu pronóstico es por persona, marca en `datos.sensibles` las columnas que la describen.**
 
 Los nombres de tablas también son información de tu empresa. Antes de usar un agente en el trabajo, confirma que esté permitido y con qué contrato.
 
@@ -23,7 +25,7 @@ Los nombres de tablas también son información de tu empresa. Antes de usar un 
 
 **Un gancho para el agente** (opcional: `mlsas instalar --gancho`). Antes de cada acción frena leer `.env`, editar a mano el modelo en producción o los datos crudos, subir directo a la rama principal, aprobar o unir un pull request, abrir saspy por fuera del kit y ejecutar `mlsas promover`.
 
-**Un servidor MCP que sólo lee** (opcional: `mlsas instalar --mcp`). Deja que el agente busque tablas y columnas y pida resúmenes. No ejecuta SAS libre ni devuelve filas, y sólo ve las librerías que tú listas.
+**Un servidor MCP que sólo lee** (opcional: `mlsas instalar --mcp`). Deja que el agente busque tablas y columnas y pida resúmenes. No ejecuta SAS libre ni devuelve filas, y sólo ve las librerías que tú listas. Más en [Servidor MCP](mcp.md).
 
 **Una persona aprueba.** El agente prepara el modelo y su evidencia; no lo pone en uso.
 
@@ -51,4 +53,4 @@ Una etiqueta de SAS, un Excel o un `.egp` pueden traer frases escritas por cualq
 
 1. **Una clave**: cámbiala ya; borrarla del archivo no basta. Si llegó a git, sigue en el historial.
 2. **Filas en una conversación**: avisa a seguridad de tu empresa; ellos saben qué acordaron con el proveedor.
-3. **Una falla del kit**: repórtala en privado, con «Report a vulnerability» en la pestaña Security del repositorio.
+3. **Una falla del kit**: en la pestaña Security del repositorio, usa «Report a vulnerability». Si no aparece, abre un issue que sólo diga que encontraste una falla de seguridad, sin contar cuál ni cómo, y pide por dónde seguir en privado.

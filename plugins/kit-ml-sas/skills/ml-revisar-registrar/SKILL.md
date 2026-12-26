@@ -25,6 +25,8 @@ mlsas datos validar
 
 Pide más certeza mientras más candidatos compitieron (90% con uno, 95% con dos): el mejor de varios siempre parece un poco mejor de lo que es. No repitas entrenamientos hasta que diga «cambiar»: cada intento extra es otra oportunidad de ganar por azar, y el comando no puede contarlos.
 
+Si dice que no se pueden comparar (cambió la llave, falta una columna, otra versión de scikit-learn), lee el motivo. Si no tiene arreglo, la persona decide con el reporte de entrenamiento y `proponer` le pide escribir por qué.
+
 Si el reporte de entrenamiento avisa que el modelo usa datos sensibles, dilo en la propuesta: aceptarlo es parte de lo que se aprueba.
 
 ## 2. Pide una revisión independiente

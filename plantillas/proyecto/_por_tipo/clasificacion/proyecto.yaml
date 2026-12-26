@@ -82,7 +82,7 @@ produccion:
 monitoreo:
   psi_alerta: 0.25                # cuánto cambió una columna: menos de 0.10 es normal
   faltantes_alerta: 0.10          # aumento de datos vacíos
-  filas_alerta: 0.30              # cambio en la cantidad de filas
+  filas_alerta: 0.20              # cambio en la cantidad de filas
   periodos_evaluacion: 4          # períodos recientes con que se mide el error real
 
 # Si el equipo ya documenta sus tablas en otra carpeta, se lee también:

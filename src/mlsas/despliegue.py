@@ -39,6 +39,7 @@ from .sas.sesion import metodo_configurado
 DESTINOS = ("pc", "docker", "posit", "actions")
 REGISTRO = "despliegue/generados.json"
 PUBLICAR = "despliegue/posit/publicar"
+REQUISITOS = "requisitos.txt"
 _HORA, _MINUTO = 6, 37
 _MARCADOR = re.compile(r"\{\{(\w+)\}\}")
 
@@ -89,6 +90,16 @@ def revisar(p: Proyecto, destino: str) -> list[Hallazgo]:
         campeon.cargar(p)
     except ErrorMLSAS as error:
         h.append(Hallazgo("error", "modelo", error.mensaje, error.que_hacer))
+    if destino == "pc" and sys.platform == "win32" and re.search(r"[\[\]]", str(p.raiz)):
+        h.append(
+            Hallazgo(
+                "error",
+                "carpeta",
+                f"la ruta {p.raiz} tiene corchetes, y PowerShell los lee como un comodín",
+                "Cambia el nombre de esa carpeta. Si el entorno de Python está adentro, vuelve a "
+                "crearlo.",
+            )
+        )
     h += _revisar_git(p, destino)
     h += _revisar_sas(destino)
     if destino == "posit" and not p.produccion.tabla_sas:
@@ -122,37 +133,34 @@ def revisar(p: Proyecto, destino: str) -> list[Hallazgo]:
 
 
 def _revisar_git(p: Proyecto, destino: str) -> list[Hallazgo]:
-    try:
-        r = subprocess.run(
-            [
-                "git",
-                "status",
-                "--porcelain",
-                "--ignored",
-                "--",
-                "modelos/campeon",
-                "modelos/campeon.yaml",
-            ],
-            cwd=p.raiz,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except OSError:
-        r = None
-    if r is None or r.returncode:
+    actions = destino == "actions"
+    carpeta = _git(p, "rev-parse", "--show-prefix")
+    if carpeta is None:
         return [
             Hallazgo(
-                "error" if destino == "actions" else "aviso",
+                "error" if actions else "aviso",
                 "git",
                 "el proyecto no está en git",
                 "GitHub Actions corre lo que está en GitHub: git init, y súbelo a un repositorio "
                 "privado."
-                if destino == "actions"
+                if actions
                 else "Con git se puede volver atrás si un cambio sale mal: git init",
             )
         ]
-    if r.stdout.strip() and destino == "actions":
+    if not actions:
+        return []
+    if carpeta:
+        return [
+            Hallazgo(
+                "error",
+                "git",
+                f"el proyecto está en la carpeta {carpeta} de otro repositorio, y GitHub sólo lee "
+                "los flujos de la raíz",
+                "Pásalo a un repositorio propio y privado.",
+            )
+        ]
+    modelo = ("modelos/campeon", "modelos/campeon.yaml")
+    if _git(p, "status", "--porcelain", "--ignored", "--", *modelo):
         return [
             Hallazgo(
                 "aviso",
@@ -162,6 +170,21 @@ def _revisar_git(p: Proyecto, destino: str) -> list[Hallazgo]:
             )
         ]
     return []
+
+
+def _git(p: Proyecto, *argumentos: str) -> str | None:
+    """Lo que contesta git, o ``None`` si no está instalado o el proyecto no está en git."""
+    try:
+        r = subprocess.run(
+            ["git", *argumentos],
+            cwd=p.raiz,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
+    return None if r.returncode else r.stdout.strip()
 
 
 def _revisar_sas(destino: str) -> list[Hallazgo]:
@@ -239,13 +262,15 @@ def _archivos(p: Proyecto, destino: str, sistema: str = sys.platform) -> dict[st
         archivos = {
             f"{aqui}/{x.relative_to(plantillas).as_posix()}": _llenar(x, valores)
             for x in plantillas.rglob("*")
-            if x.is_file() and x.name != "gitignore"
+            if x.is_file()
+            # Al instalar el kit, pip compila los .py: también los que son plantillas.
+            and not {"gitignore", *empaque.SOBRAN} & set(x.relative_to(plantillas).parts)
         }
         ignorado = {"docker": "claves/.gitignore", "posit": ".gitignore"}[destino]
         archivos[f"{aqui}/{ignorado}"] = (plantillas / "gitignore").read_bytes()
     if destino != "posit":
         archivos[f"{aqui}/{kit}"] = contenido
-        archivos[f"{aqui}/requisitos.txt"] = empaque.requisitos(p, kit).encode()
+        archivos[f"{aqui}/{REQUISITOS}"] = empaque.requisitos(p, kit).encode()
     return dict(sorted(archivos.items()))
 
 
@@ -315,10 +340,20 @@ def _escribir(p: Proyecto, r: Resultado, archivos: dict[str, bytes], forzar: boo
     )
     antes = todos.get(r.destino, {})
     ahora = {}
+    actuales = {x: _huella(p.ruta(x).read_bytes()) for x in archivos if p.ruta(x).is_file()}
+    cambiados = {x for x, h in actuales.items() if h not in (_huella(archivos[x]), antes.get(x))}
+    if forzar:
+        cambiados.clear()
+    if requisitos := next((x for x in cambiados if x.endswith(f"/{REQUISITOS}")), None):
+        # Si se respetara, pediría la rueda anterior, que se borra, y las versiones de otro modelo.
+        raise ErrorConfiguracion(
+            f"Alguien cambió {requisitos}, y ahí van las versiones que abren el modelo aprobado.",
+            "Pasa los paquetes que agregó al requirements.txt del proyecto, borra ese archivo y "
+            "repite el comando. No se escribió nada.",
+        )
     for nombre, datos in archivos.items():
-        ruta, nueva = p.ruta(nombre), _huella(datos)
-        actual = _huella(ruta.read_bytes()) if ruta.is_file() else None
-        if actual not in (None, nueva, antes.get(nombre)) and not forzar:
+        ruta, nueva, actual = p.ruta(nombre), _huella(datos), actuales.get(nombre)
+        if nombre in cambiados:
             r.respetados.append(nombre)
             ahora |= {nombre: antes[nombre]} if nombre in antes else {}
             continue

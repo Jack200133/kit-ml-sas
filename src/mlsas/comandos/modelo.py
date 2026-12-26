@@ -51,7 +51,7 @@ def agregar(sub: Any) -> None:
         "proponer",
         _proponer,
         "Prepara el cambio de modelo como pull request",
-        "Crea la rama modelo/VERSION con el modelo y su evidencia, y vuelve a la rama actual.\n"
+        "Crea la rama modelo/VERSION con el modelo y su evidencia, sin tocar tu carpeta.\n"
         "Aprobar y unir ese cambio es lo que pone el modelo en producción.",
     )
     c.add_argument("version", help="candidato que se propone")
@@ -88,7 +88,7 @@ def _version(p: Any, args: argparse.Namespace) -> str:
 
 
 def _entrenar(args: argparse.Namespace) -> int:
-    from .. import entrenamiento
+    from .. import campeon, entrenamiento
     from ..config import CANDIDATOS
 
     p = cargar(args)
@@ -96,11 +96,25 @@ def _entrenar(args: argparse.Namespace) -> int:
         if nombre not in CANDIDATOS:
             raise ErrorConfiguracion(f"No existe el candidato '{nombre}'.", ", ".join(CANDIDATOS))
     r = entrenamiento.entrenar(p, _corte(p, args), args.candidatos, anotar(args))
+    if not r.apto:
+        siguiente = "mejora las variables o los datos y entrena otra vez."
+    elif campeon.ruta(p).is_file():
+        siguiente = f"compáralo con el modelo en producción: mlsas comparar {r.version}"
+    else:
+        siguiente = (
+            f"enseña el reporte a quien aprueba. Si está de acuerdo: mlsas proponer {r.version}"
+        )
     texto = (r.carpeta_reporte / "resumen.md").read_text(encoding="utf-8")
     texto += (
         f"\nReporte: {r.carpeta_reporte / 'reporte.html'}\nCandidato guardado: {r.carpeta_modelo}"
+        f"\nSigue: {siguiente}"
     )
-    datos = {**r.datos, "reporte": r.carpeta_reporte, "modelo": r.carpeta_modelo}
+    datos = {
+        **r.datos,
+        "reporte": r.carpeta_reporte,
+        "modelo": r.carpeta_modelo,
+        "siguiente": siguiente,
+    }
     emitir(args, datos, texto)
     return 0 if r.apto else SALIDA_ATENCION
 

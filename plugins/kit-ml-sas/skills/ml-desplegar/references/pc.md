@@ -81,6 +81,7 @@ Si el proceso no llega a arrancar, el kit no puede avisar. Pídele a la persona 
 | Se ve | Pasa | Haz esto |
 |---|---|---|
 | código 2 y «no existe …python» | se borró o movió el entorno | créalo otra vez y repite `mlsas desplegar pc` |
+| código 2 y «no dejó arrancar Python» | una regla de la empresa bloquea ese programa | que sistemas lo permita; en el registro está la ruta |
 | a mano funciona y programada no | otra cuenta, otra red u otras variables | compara los dos registros; las variables van en `.env`, no en la sesión |
 | `la ejecución de scripts está deshabilitada` | una regla de la empresa manda sobre `Bypass` | usa `schtasks` como arriba, o pide permiso para el guion |
 | 0x8007052E en el resultado de la tarea | cambió la contraseña de Windows | registra la tarea otra vez |

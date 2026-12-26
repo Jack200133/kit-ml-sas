@@ -126,9 +126,7 @@ def _columnas(args: argparse.Namespace) -> int:
         )
     p = cargar(args)
     with sesion.abrir(p) as s:
-        columnas = [
-            x | {"etiqueta": una_linea(x["etiqueta"])} for x in s.columnas(libreria, tabla)
-        ]
+        columnas = [x | {"etiqueta": una_linea(x["etiqueta"])} for x in s.columnas(libreria, tabla)]
     campos = ("nombre", "tipo", "largo", "formato", "etiqueta")
     filas = [["" if x[c] is None else x[c] for c in campos] for x in columnas]
     emitir(args, columnas, salida.tabla(campos, filas))

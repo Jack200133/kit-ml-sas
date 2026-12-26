@@ -32,73 +32,67 @@ _LUGAR = 1 << 30
 
 @contextmanager
 def tomar(ruta: Path, que: str) -> Iterator[None]:
-    """Reserva ``ruta`` mientras dure el bloque; si otro proceso la tiene, :class:`EnMarcha`."""
+    """Reserva ``ruta`` mientras dure el bloque; si otro proceso la tiene, :class:`EnMarcha`.
+
+    Al terminar el archivo queda, vacío. Borrarlo le daría a otro proceso que lo esté abriendo un
+    error de permiso (Windows) o una reserva sobre un archivo que ya no existe (los demás).
+    """
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = _reservar(ruta)
+    descriptor = os.open(ruta, os.O_RDWR | os.O_CREAT, 0o666)
     try:
+        _reservar(ruta, descriptor)
         ficha = {
             "que": que,
             "proceso": os.getpid(),
             "equipo": socket.gethostname(),
             "inicio": time.strftime("%Y-%m-%d %H:%M"),
         }
-        os.ftruncate(descriptor, 0)
-        os.lseek(descriptor, 0, os.SEEK_SET)
-        os.write(descriptor, json.dumps(ficha, ensure_ascii=False).encode("utf-8"))
-        yield
+        try:
+            _escribir(descriptor, json.dumps(ficha, ensure_ascii=False))
+            yield
+        finally:
+            _escribir(descriptor, "")
+            if msvcrt is not None:  # al cerrarlo también lo suelta, pero a veces tarda
+                _reserva_windows(descriptor, msvcrt.LK_UNLCK)
     finally:
-        _soltar(ruta, descriptor)
-
-
-def _reservar(ruta: Path) -> int:
-    while True:
-        descriptor = os.open(ruta, os.O_RDWR | os.O_CREAT, 0o666)
-        try:
-            _bloquear(descriptor)
-        except (BlockingIOError, PermissionError):
-            os.close(descriptor)
-            raise EnMarcha(*_quien(ruta)) from None
-        except OSError as error:
-            os.close(descriptor)
-            raise ErrorMLSAS(
-                f"La carpeta {ruta.parent} no permite reservar archivos (error {error.errno}).",
-                "Suele pasar en algunas carpetas de red. Define MLSAS_TRABAJO con una carpeta "
-                "del disco local.",
-            ) from error
-        # Quien lo tenía pudo borrarlo entre que se abrió y se reservó: esa reserva no vale.
-        try:
-            if os.path.samestat(os.fstat(descriptor), ruta.stat()):
-                return descriptor
-        except FileNotFoundError:
-            pass
         os.close(descriptor)
+
+
+def _escribir(descriptor: int, texto: str) -> None:
+    os.ftruncate(descriptor, 0)
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    os.write(descriptor, texto.encode("utf-8"))
+
+
+def _reservar(ruta: Path, descriptor: int) -> None:
+    try:
+        _bloquear(descriptor)
+    except (BlockingIOError, PermissionError):
+        raise EnMarcha(*_quien(ruta)) from None
+    except OSError as error:
+        raise ErrorMLSAS(
+            f"La carpeta {ruta.parent} no permite reservar archivos (error {error.errno}).",
+            "Suele pasar en algunas carpetas de red. Define MLSAS_TRABAJO con una carpeta "
+            "del disco local.",
+        ) from error
 
 
 def _bloquear(descriptor: int) -> None:
     if msvcrt is None:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     else:
-        os.lseek(descriptor, _LUGAR, os.SEEK_SET)
-        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        _reserva_windows(descriptor, msvcrt.LK_NBLCK)
 
 
-def _soltar(ruta: Path, descriptor: int) -> None:
-    if msvcrt is None:
-        # Se borra antes de soltarlo: después podría ser ya el archivo de otra corrida.
-        ruta.unlink(missing_ok=True)
-        os.close(descriptor)
-        return
+def _reserva_windows(descriptor: int, modo: int) -> None:
     os.lseek(descriptor, _LUGAR, os.SEEK_SET)
-    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-    os.close(descriptor)
-    try:
-        ruta.unlink(missing_ok=True)
-    except PermissionError:  # Windows no borra un archivo abierto: ya lo tomó otra corrida
-        pass
+    msvcrt.locking(descriptor, modo, 1)
 
 
 def _quien(ruta: Path) -> tuple[str, str]:
     dueno: dict[str, Any] = leer_json(ruta) or {}
+    if "proceso" not in dueno:  # la otra apenas está empezando o terminando
+        return "Ya hay una corrida en marcha.", "Espera a que termine y repite."
     return (
         f"Ya hay una corrida en marcha ({dueno.get('que', 'desconocida')}, "
         f"desde {dueno.get('inicio', '?')}).",

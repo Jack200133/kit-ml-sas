@@ -36,7 +36,9 @@ def carpeta(tmp_path, monkeypatch):
 def _proyecto(raiz: Path, trabajo: str = "TRABAJO") -> None:
     (raiz / "proyecto.yaml").write_text(
         f"caso:\n  nombre: p\nsas:\n  libreria_trabajo: {trabajo}\n"
-        "  librerias_lectura: [MILIB, SASHELP]\n", encoding="utf-8")
+        "  librerias_lectura: [MILIB, SASHELP]\n",
+        encoding="utf-8",
+    )
 
 
 @pytest.mark.parametrize("metodo", ["falso", "com", "iom"])
@@ -83,8 +85,9 @@ def test_clave_mala_y_servidor_apagado(entorno, carpeta, capsys):
 
 def test_sin_sesion_y_env_fuera_de_un_proyecto(entorno, carpeta, capsys, monkeypatch):
     entorno("falso", SAS_HOST="", SAS_CLAVE="")
-    (carpeta / ".env").write_text(f"SAS_HOST=127.0.0.1\nSAS_CLAVE={CLAVE}\nSAS_APPSERVER=\n",
-                                  encoding="utf-8")
+    (carpeta / ".env").write_text(
+        f"SAS_HOST=127.0.0.1\nSAS_CLAVE={CLAVE}\nSAS_APPSERVER=\n", encoding="utf-8"
+    )
     monkeypatch.setattr(diagnostico, "abrir", lambda _: pytest.fail("no debía abrir"))
     assert principal(["diagnostico", "--sin-sesion"]) == 0
     salida = capsys.readouterr().out

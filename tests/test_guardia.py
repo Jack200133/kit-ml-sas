@@ -109,8 +109,7 @@ ESCONDIDOS = {
     "let en do": "%let D=NEGOCIO; %if 0 %then %do; %let D=WORK; %end; data &D..x; run;",
     "macro antes": "%macro m; %mend;\n%m()\ndata NEGOCIO.x; set a; run;",
     "macro antes + comentario": (
-        "%macro m; %mend;\n%m()\n* it's viejo;\nproc sql; drop table NEGOCIO.x; quit; "
-        "%let a='b';"
+        "%macro m; %mend;\n%m()\n* it's viejo;\nproc sql; drop table NEGOCIO.x; quit; %let a='b';"
     ),
     "macro servidor": "%borra_tabla(NEGOCIO.X);",
     "destino macro 1 parte": "%macro t; NEGOCIO.X %mend; data %t; set a; run;",
