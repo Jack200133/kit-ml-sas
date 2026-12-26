@@ -1,0 +1,46 @@
+"""Paso 8: entrena de nuevo, compara contra el modelo en producción y propone.
+
+Termina siempre en una recomendación con su evidencia. Cambiar el modelo es otro paso, y lo da
+una persona (ver :mod:`mlsas.promocion`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from . import campeon, comparacion, entrenamiento
+from .config import Proyecto
+from .periodos import Periodo
+
+
+def reentrenar(
+    p: Proyecto, corte: Periodo | None = None, anotar: Callable[[str], None] = lambda _: None
+) -> dict[str, Any]:
+    """Entrena un candidato con los datos más recientes y lo enfrenta al campeón."""
+    nuevo = entrenamiento.entrenar(p, corte, anotar=anotar)
+    resultado: dict[str, Any] = {
+        "version": nuevo.version,
+        "veredicto": nuevo.datos["veredicto"],
+        "ganador": nuevo.datos["ganador"],
+        "reporte_entrenamiento": nuevo.carpeta_reporte,
+        "comparacion": None,
+    }
+    if campeon.leer(p) is None:
+        cambiar = nuevo.apto
+        motivos = nuevo.datos["motivos"] or ["No hay un modelo en producción contra el cual medir."]
+    else:
+        comparado = comparacion.comparar(p, nuevo.version, corte, anotar)
+        resultado["comparacion"] = comparado
+        cambiar, motivos = comparado["recomendacion"] == "cambiar", comparado["motivos"]
+    resultado |= {
+        "recomendacion": "cambiar" if cambiar else "mantener",
+        "motivos": motivos,
+        "siguiente": (
+            f"Muestra la evidencia a quien aprueba y prepara el cambio: "
+            f"mlsas proponer {nuevo.version}"
+            if cambiar
+            else "Se mantiene el modelo actual."
+        ),
+    }
+    return resultado

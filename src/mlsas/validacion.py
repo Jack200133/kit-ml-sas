@@ -1,0 +1,161 @@
+"""Cómo se separa el pasado del futuro para medir sin engañarse.
+
+Un modelo se evalúa siempre con períodos que no vio, en el mismo orden en que ocurriría en
+producción. Los cortes de *validación* sirven para elegir; los de *prueba*, los más recientes,
+se miran una sola vez y son los que se reportan.
+"""
+
+from __future__ import annotations
+
+import zlib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from .config import Proyecto
+from .errores import ErrorDatos
+from .periodos import Periodo
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+_CUBETAS = 100
+_COMPARACION = 8
+
+
+@dataclass(frozen=True)
+class Corte:
+    """Una prueba en el tiempo: se entrena hasta ``origen`` y se evalúa en ``periodos``."""
+
+    nombre: str
+    uso: str  # validacion | prueba | comparacion | monitoreo
+    origen: Periodo | None = None
+    periodos: tuple[Periodo, ...] = ()
+    cubetas: tuple[int, ...] = ()  # sólo por_entidad: grupos de casos que se evalúan
+    reservadas: tuple[int, ...] = ()  # grupos que no se usan ni para entrenar
+
+    @property
+    def descripcion(self) -> str:
+        if self.origen is None:
+            return f"{len(self.cubetas)}% de los casos"
+        ultimo = self.periodos[-1]
+        hasta = f" a {ultimo}" if len(self.periodos) > 1 else ""
+        return f"entrena hasta {self.origen}, evalúa {self.periodos[0]}{hasta}"
+
+
+def cortes(p: Proyecto, ultimo: Periodo) -> list[Corte]:
+    """Cortes de validación y prueba, del más antiguo al más reciente.
+
+    ``ultimo`` es el último período con el objetivo ya conocido.
+    """
+    v = p.validacion
+    if v.esquema == "por_entidad":
+        return _por_entidad(v.cortes)
+    lista = _en_el_tiempo(p, ultimo, v.cortes + v.prueba)
+    salida = []
+    for i, (origen, periodos) in enumerate(lista):
+        es_prueba = i >= v.cortes
+        numero = i - v.cortes + 1 if es_prueba else i + 1
+        uso = "prueba" if es_prueba else "validacion"
+        salida.append(Corte(f"{uso}_{numero}", uso, origen, periodos))
+    return salida
+
+
+def cortes_de_comparacion(p: Proyecto, primero: Periodo, ultimo: Periodo) -> list[Corte]:
+    """Todos los cortes que la historia permite, hasta ocho, para comparar dos modelos.
+
+    Con tres cortes no se distingue una mejora de 5% de la casualidad; con ocho, casi siempre.
+    El más antiguo conserva al menos la mitad de la historia para entrenar.
+    """
+    minimos = cortes(p, ultimo)
+    if p.validacion.esquema == "por_entidad":
+        return minimos
+    mitad = primero.distancia(ultimo) // 2
+    lista = [
+        (origen, periodos)
+        for origen, periodos in _en_el_tiempo(p, ultimo, max(_COMPARACION, len(minimos)))
+        if primero.distancia(origen) >= mitad
+    ]
+    if len(lista) <= len(minimos):
+        return minimos
+    return [
+        Corte(f"corte_{i}", "comparacion", origen, periodos)
+        for i, (origen, periodos) in enumerate(lista, 1)
+    ]
+
+
+def _en_el_tiempo(
+    p: Proyecto, ultimo: Periodo, total: int
+) -> list[tuple[Periodo, tuple[Periodo, ...]]]:
+    """``total`` pares (origen, períodos evaluados), del más antiguo al más reciente."""
+    v = p.validacion
+    lista: list[tuple[Periodo, tuple[Periodo, ...]]] = []
+    if p.es_pronostico:
+        paso = v.paso or v.horizonte
+        for i in range(total):
+            origen = ultimo.mas(-v.horizonte - i * paso)
+            lista.append((origen, tuple(origen.mas(h) for h in range(1, v.horizonte + 1))))
+    else:
+        # En el momento de predecir el corte s sólo se conocen los objetivos que ya maduraron.
+        hueco = max(1, p.datos.maduracion)
+        for i in range(total):
+            evaluado = ultimo.mas(-i * (v.paso or 1))
+            lista.append((evaluado.mas(-hueco), (evaluado,)))
+    lista.reverse()
+    return lista
+
+
+def _por_entidad(cortes_validacion: int) -> list[Corte]:
+    prueba = tuple(range(80, _CUBETAS))
+    ancho = 80 // max(2, cortes_validacion)
+    salida = [
+        Corte(
+            f"validacion_{i + 1}",
+            "validacion",
+            cubetas=tuple(range(i * ancho, (i + 1) * ancho)),
+            reservadas=prueba,
+        )
+        for i in range(max(2, cortes_validacion))
+    ]
+    return [*salida, Corte("prueba_1", "prueba", cubetas=prueba)]
+
+
+def cubeta(df: pd.DataFrame, entidad: list[str]) -> pd.Series:
+    """Grupo fijo (0 a 99) de cada caso. No depende del orden ni de la corrida."""
+    import pandas as pd
+
+    texto = df[entidad[0]].astype(str)
+    for columna in entidad[1:]:
+        texto = texto + "|" + df[columna].astype(str)
+    codigos, unicos = pd.factorize(texto)
+    grupos = [zlib.crc32(str(u).encode("utf-8")) % _CUBETAS for u in unicos]
+    return pd.Series([grupos[c] for c in codigos], index=df.index)
+
+
+def separar(p: Proyecto, df: pd.DataFrame, corte: Corte) -> tuple[pd.Series, pd.Series]:
+    """Máscaras (entrenamiento, evaluación) para datos tabulares ya normalizados."""
+    if corte.origen is None:
+        grupo = cubeta(df, p.datos.entidad)
+        evalua = grupo.isin(corte.cubetas)
+        return ~evalua & ~grupo.isin(corte.reservadas), evalua
+    import pandas as pd
+
+    fecha = df[p.datos.fecha]
+    evalua = fecha.isin([pd.Timestamp(x.inicio) for x in corte.periodos])
+    return fecha <= pd.Timestamp(corte.origen.inicio), evalua
+
+
+def exigir_historia(p: Proyecto, disponibles: list[Periodo], pruebas: list[Corte]) -> None:
+    """Revisa que haya historia para el corte más antiguo, y dice cuánta falta."""
+    if not pruebas or pruebas[0].origen is None:
+        return
+    if not disponibles:
+        raise ErrorDatos("No hay ningún período con el objetivo conocido.")
+    primero, origen = min(disponibles), pruebas[0].origen
+    minimo = 2 if not p.es_pronostico else max(4, p.validacion.horizonte + 2)
+    tiene = primero.distancia(origen) + 1
+    if tiene < minimo:
+        raise ErrorDatos(
+            f"El corte más antiguo entrena hasta {origen}, pero los datos empiezan en {primero}: "
+            f"quedan {max(0, tiene)} períodos y hacen falta al menos {minimo}.",
+            "Pide más historia (sas.historia) o baja validacion.cortes.",
+        )

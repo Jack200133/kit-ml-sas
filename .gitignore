@@ -1,0 +1,28 @@
+# Entornos y artefactos de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secretos
+.env
+.env.*
+!.env.example
+sascfg_personal.py
+_authinfo
+.authinfo
+
+# Estado local
+.mlsas/
+mlruns/
+mlflow.db
+mlflow.db-*
+.DS_Store
+Thumbs.db

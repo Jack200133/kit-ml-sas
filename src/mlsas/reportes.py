@@ -1,0 +1,497 @@
+"""Reportes de entrenamiento, comparación y monitoreo.
+
+De cada uno salen dos archivos: ``reporte.html`` (autocontenido, para abrir con doble clic o
+publicar) y ``resumen.md`` (texto corto, para el pull request, el correo o el chat). Ninguno
+lleva filas de datos: sólo agregados.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from . import graficos, metricas, salida
+from .config import Proyecto
+
+NOMBRE_CANDIDATO = {
+    "hgb": "Árboles (scikit-learn)",
+    "lightgbm": "Árboles (LightGBM)",
+    "lineal": "Modelo lineal",
+}
+NOMBRE_BASE = {
+    "ultimo": "repetir el último período",
+    "estacional": "repetir el mismo período del ciclo anterior",
+    "media_movil": "promedio de los últimos períodos",
+    "columna": "la estimación que se usa hoy",
+    "mediana": "la mediana de siempre",
+    "media": "el promedio de siempre",
+    "tasa": "la tasa promedio",
+}
+
+
+def _formato(nombre: str) -> Callable[[float], str]:
+    return lambda v: metricas.texto(nombre, v)
+
+
+def _compacto(valor: float) -> str:
+    if not math.isfinite(valor):
+        return "—"
+    absoluto = abs(valor)
+    for limite, letra in ((1e9, "MM"), (1e6, "M"), (1e4, "K")):
+        if absoluto >= limite:
+            divisor = {"MM": 1e9, "M": 1e6, "K": 1e3}[letra]
+            return f"{valor / divisor:,.1f}".rstrip("0").rstrip(".") + letra
+    if absoluto >= 100 or valor == round(valor):
+        return f"{valor:,.0f}"
+    return f"{valor:,.2f}" if absoluto < 10 else f"{valor:,.1f}"
+
+
+def _avisos(avisos: list[Any]) -> list[str]:
+    textos = []
+    for a in avisos:
+        donde, mensaje = (a["donde"], a["mensaje"]) if isinstance(a, dict) else (a.donde, a.mensaje)
+        textos.append(f"{donde}: {mensaje}")
+    return textos
+
+
+def _escribir(carpeta: Path, titulo: str, cuerpo: str, resumen: str) -> None:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / "reporte.html").write_text(graficos.pagina(titulo, cuerpo), encoding="utf-8")
+    (carpeta / "resumen.md").write_text(resumen, encoding="utf-8", newline="\n")
+
+
+# --- entrenamiento --------------------------------------------------------------------------
+
+
+def entrenamiento(
+    p: Proyecto, r: dict[str, Any], predicciones: pd.DataFrame, carpeta: Path
+) -> None:
+    """Reporte de un entrenamiento, a partir de ``resultados.json``."""
+    principal = r["metrica"]["principal"]
+    formato = _formato(principal)
+    valor, base = r["prueba"].get(principal), r["linea_base"]["prueba"].get(principal)
+    apto = r["veredicto"] == "apto"
+    ganador = NOMBRE_CANDIDATO.get(r["ganador"], r["ganador"])
+    titulo = f"{p.nombre}: entrenamiento {r['version']}"
+    aceptable = r["metrica"]["aceptable"]
+
+    partes = [
+        f"<h1>{graficos.escape(p.nombre)}</h1>",
+        f'<p class="tenue">Entrenamiento {r["version"]}, datos hasta {r["entrenado_hasta"]}</p>',
+        graficos.estado(
+            "bien" if apto else "mal", "Cumple lo acordado" if apto else "No cumple lo acordado"
+        ),
+        graficos.cifras(
+            [
+                (f"{principal.upper()} en prueba", formato(valor), "con períodos que no vio"),
+                ("Línea base", formato(base), NOMBRE_BASE.get(r["linea_base"]["metodo"], "")),
+                (
+                    "Contra la línea base",
+                    metricas.texto_mejora(principal, valor, base),
+                    "mismos períodos y casos",
+                ),
+                ("Valor aceptable", metricas.texto(principal, aceptable), "acordado antes"),
+            ]
+        ),
+        f'<p class="tenue">{graficos.escape(metricas.EXPLICACION[principal])}</p>',
+        graficos.lista(r["motivos"]),
+        "<h2>Candidatos</h2>",
+        graficos.barras(
+            f"{principal.upper()} en validación, por candidato",
+            [NOMBRE_CANDIDATO.get(c["nombre"], c["nombre"]) for c in r["candidatos"]],
+            [_num(c["validacion"].get(principal)) for c in r["candidatos"]],
+            formato,
+            f"Ganó: {ganador}. "
+            + ("Menos es mejor." if principal in metricas.MENOR_ES_MEJOR else "Más es mejor."),
+            principal.upper(),
+            ("Línea base", _num(r["linea_base"]["validacion"].get(principal))),
+        ),
+    ]
+    partes.append(_grafico_tiempo(p, predicciones))
+    if r["por_horizonte"]:
+        partes.append(
+            graficos.lineas(
+                f"{principal.upper()} según qué tan lejos se pronostica",
+                [str(x["horizonte"]) for x in r["por_horizonte"]],
+                [
+                    ("Modelo", "modelo", [_num(x["modelo"]) for x in r["por_horizonte"]]),
+                    ("Línea base", "base", [_num(x["base"]) for x in r["por_horizonte"]]),
+                ],
+                formato,
+                "Períodos hacia adelante, en los cortes de prueba.",
+                encabezado="Períodos adelante",
+            )
+        )
+    if r["por_nivel"] and not p.es_pronostico:
+        fmt = _formato("wape") if p.tipo == "clasificacion" else _compacto
+        partes.append(
+            graficos.lineas(
+                "Predicción contra realidad, en diez grupos",
+                [str(x["grupo"]) for x in r["por_nivel"]],
+                [
+                    ("Predicción", "modelo", [_num(x["prediccion"]) for x in r["por_nivel"]]),
+                    ("Real", "real", [_num(x["real"]) for x in r["por_nivel"]]),
+                ],
+                fmt,
+                "Del grupo con menor predicción (1) al de mayor (10). Las líneas deben ir juntas.",
+                encabezado="Grupo",
+            )
+        )
+    importancias = [(n, v) for n, v in r["importancias"].items() if v > 0][:12]
+    if importancias:
+        en_puntos = principal in metricas.EN_PORCENTAJE
+        partes += [
+            "<h2>Qué usa el modelo</h2>",
+            graficos.barras(
+                "Cuánto empeora al desordenar cada variable",
+                [n for n, _ in importancias],
+                [v for _, v in importancias],
+                (lambda v: f"{v * 100:.1f} pts") if en_puntos else _compacto,
+                "No dice que la variable cause el resultado, sólo que el modelo se apoya en ella.",
+                "Pérdida",
+            ),
+        ]
+    if r["por_segmento"]:
+        peor = sorted(
+            r["por_segmento"],
+            key=lambda x: (
+                -metricas.mejora(principal, _num(x["base"]), _num(x["modelo"]))
+                if math.isfinite(_num(x["modelo"]))
+                else 0
+            ),
+        )
+        partes += [
+            "<h2>Dónde acierta y dónde falla</h2>",
+            '<div class="tarjeta">',
+            graficos.tabla_html(
+                ["Segmento", "Filas", "Modelo", "Línea base"],
+                [
+                    [
+                        f"{x['columna']}: {x['valor']}",
+                        f"{x['filas']:,}",
+                        formato(_num(x["modelo"])),
+                        formato(_num(x["base"])),
+                    ]
+                    for x in peor
+                ],
+                [1, 2, 3],
+            ),
+            "</div>",
+        ]
+    if r["avisos"]:
+        partes += ["<h2>Para revisar</h2>", graficos.lista(_avisos(r["avisos"]))]
+    d = r["datos"]
+    partes += [
+        "<h2>Cómo se midió</h2>",
+        '<div class="tarjeta">',
+        graficos.tabla_html(
+            ["Corte", "Para qué", "Períodos"],
+            [
+                [
+                    c["nombre"],
+                    "elegir" if c["uso"] == "validacion" else "reportar",
+                    c["descripcion"],
+                ]
+                for c in r["cortes"]
+            ],
+        ),
+        "</div>",
+        "<h2>Para repetirlo</h2>",
+        graficos.lista(
+            [
+                f"Datos: {d['filas']:,} filas, {d['casos']:,} casos, de {d['desde']} a "
+                f"{d['hasta']} (huella {d['sha256'][:12]}).",
+                f"Variables: huella {r['variables_sha256'][:12]}. Semilla {p.modelo.semilla}.",
+                "Versiones: " + ", ".join(f"{k} {v}" for k, v in r["versiones"].items()) + ".",
+            ]
+        ),
+    ]
+    _escribir(carpeta, titulo, "".join(partes), resumen_entrenamiento(p, r))
+
+
+def _num(valor: Any) -> float:
+    return float(valor) if valor is not None else math.nan
+
+
+def _grafico_tiempo(p: Proyecto, t: pd.DataFrame) -> str:
+    """Total real, del modelo y de la línea base por período evaluado."""
+    fecha = p.datos.fecha
+    # Si dos cortes pronostican el mismo período, vale el que se hizo desde más cerca.
+    if p.es_pronostico:
+        cerca = t.groupby(fecha)["horizonte"].transform("min")
+        t = t[t["horizonte"] == cerca]
+    columnas = ["prediccion", "real", "linea_base"]
+    como = "mean" if p.tipo == "clasificacion" else "sum"
+    por_fecha = t.groupby(fecha)[columnas].agg(como)
+    if len(por_fecha) < 2:
+        return ""
+    formato = _formato("wape") if p.tipo == "clasificacion" else _compacto
+    unidad = f" ({p.datos.unidad})" if p.datos.unidad and p.tipo != "clasificacion" else ""
+    que = "Promedio" if p.tipo == "clasificacion" else "Total"
+    patron = "%Y-%m" if p.datos.frecuencia == "mensual" else "%Y-%m-%d"
+    return "<h2>Contra lo que pasó</h2>" + graficos.lineas(
+        f"{que} por período{unidad}",
+        [f.strftime(patron) for f in por_fecha.index],
+        [
+            ("Modelo", "modelo", list(por_fecha["prediccion"])),
+            ("Real", "real", list(por_fecha["real"])),
+            ("Línea base", "base", list(por_fecha["linea_base"])),
+        ],
+        formato,
+        "Sólo períodos que el modelo no había visto.",
+    )
+
+
+def resumen_entrenamiento(p: Proyecto, r: dict[str, Any]) -> str:
+    """Texto corto con el resultado, en Markdown."""
+    principal = r["metrica"]["principal"]
+    valor, base = r["prueba"].get(principal), r["linea_base"]["prueba"].get(principal)
+    lineas = [
+        f"# {p.nombre}: entrenamiento {r['version']}",
+        "",
+        f"**{'Cumple' if r['veredicto'] == 'apto' else 'No cumple'} lo acordado.** "
+        f"{principal.upper()} {metricas.texto(principal, valor)} en prueba, contra "
+        f"{metricas.texto(principal, base)} de la línea base "
+        f"({NOMBRE_BASE.get(r['linea_base']['metodo'], '')}): "
+        f"{metricas.texto_mejora(principal, valor, base)}. "
+        f"Valor aceptable: {metricas.texto(principal, r['metrica']['aceptable'])}.",
+    ]
+    if r["motivos"]:
+        lineas += ["", *(f"- {m}" for m in r["motivos"])]
+    filas = [
+        [
+            c["nombre"] + (" (ganador)" if c["nombre"] == r["ganador"] else ""),
+            *(metricas.texto(m, c["validacion"].get(m)) for m in r["candidatos"][0]["validacion"]),
+        ]
+        for c in r["candidatos"]
+    ]
+    filas.append(
+        [
+            "línea base",
+            *(
+                metricas.texto(m, r["linea_base"]["validacion"].get(m))
+                for m in r["candidatos"][0]["validacion"]
+            ),
+        ]
+    )
+    lineas += [
+        "",
+        "Error en validación:",
+        "",
+        salida.tabla(["candidato", *r["candidatos"][0]["validacion"]], filas),
+        "",
+    ]
+    if r["avisos"]:
+        lineas += ["Para revisar:", "", *(f"- {x}" for x in _avisos(r["avisos"])), ""]
+    lineas.append(
+        f"Datos hasta {r['entrenado_hasta']}: {r['datos']['filas']:,} filas, "
+        f"{r['datos']['casos']:,} casos."
+    )
+    return "\n".join(lineas) + "\n"
+
+
+# --- comparación ----------------------------------------------------------------------------
+
+
+def comparacion(p: Proyecto, c: dict[str, Any], carpeta: Path) -> None:
+    """Reporte de campeón contra retador."""
+    principal = c["metrica"]
+    formato = _formato(principal)
+    cambiar = c["recomendacion"] == "cambiar"
+    partes = [
+        f"<h1>{graficos.escape(p.nombre)}: ¿cambiar el modelo?</h1>",
+        f'<p class="tenue">Actual {c["campeon"]["version"]} contra nuevo '
+        f"{c['retador']['version']}</p>",
+        graficos.estado(
+            "bien" if cambiar else "aviso",
+            "Se recomienda cambiar" if cambiar else "Se recomienda mantener el actual",
+        ),
+        graficos.cifras(
+            [
+                ("Modelo actual", formato(_num(c["campeon"]["valor"])), c["campeon"]["candidato"]),
+                ("Modelo nuevo", formato(_num(c["retador"]["valor"])), c["retador"]["candidato"]),
+                (
+                    "El nuevo tiene",
+                    metricas.texto_mejora(principal, c["retador"]["valor"], c["campeon"]["valor"]),
+                    f"se pide mejorar {c['mejora_minima']:.0%}",
+                ),
+                (
+                    "Certeza de que mejora",
+                    f"{c['probabilidad']:.0%}",
+                    f"gana en {c['cortes_ganados']} de {len(c['por_corte'])} cortes",
+                ),
+            ]
+        ),
+        graficos.lista(c["motivos"]),
+        graficos.lineas(
+            f"{principal.upper()} por corte",
+            [x["periodos"] for x in c["por_corte"]],
+            [
+                ("Modelo nuevo", "modelo", [_num(x["retador"]) for x in c["por_corte"]]),
+                ("Modelo actual", "real", [_num(x["campeon"]) for x in c["por_corte"]]),
+                ("Línea base", "base", [_num(x["base"]) for x in c["por_corte"]]),
+            ],
+            formato,
+            "Los tres se miden en los mismos períodos y casos.",
+            encabezado="Corte",
+        ),
+        _segmentos_comparados(c, formato),
+        f'<p class="tenue">{graficos.escape(c["explicacion"])}</p>',
+        "<p><strong>La decisión es de una persona.</strong> Este reporte sólo recomienda.</p>",
+    ]
+    _escribir(
+        carpeta, f"{p.nombre}: comparación de modelos", "".join(partes), resumen_comparacion(p, c)
+    )
+
+
+def _segmentos_comparados(c: dict[str, Any], formato: Any) -> str:
+    """Los grupos donde el nuevo más pierde van primero: son los que hay que discutir."""
+    segmentos = sorted(c.get("por_segmento") or [], key=lambda x: x["mejora"])
+    if not segmentos:
+        return ""
+    filas = [
+        [
+            f"{x['columna']}: {x['valor']}",
+            f"{x['filas']:,}",
+            formato(_num(x["campeon"])),
+            formato(_num(x["retador"])),
+            f"{x['mejora']:+.1%}",
+        ]
+        for x in segmentos[:20]
+    ]
+    return "<h2>Por grupo, del que más empeora al que más mejora</h2>" + graficos.tabla_html(
+        ["Grupo", "Filas", "Actual", "Nuevo", "Mejora"], filas, numericas=(1, 2, 3, 4)
+    )
+
+
+def resumen_comparacion(p: Proyecto, c: dict[str, Any]) -> str:
+    principal = c["metrica"]
+    filas = [
+        [
+            x["periodos"],
+            metricas.texto(principal, x["campeon"]),
+            metricas.texto(principal, x["retador"]),
+            metricas.texto(principal, x["base"]),
+        ]
+        for x in c["por_corte"]
+    ]
+    recomendacion = "cambiar al nuevo" if c["recomendacion"] == "cambiar" else "mantener el actual"
+    lineas = [
+        f"# {p.nombre}: modelo actual contra nuevo",
+        "",
+        f"**Recomendación: {recomendacion}.** {principal.upper()} "
+        f"{metricas.texto(principal, c['retador']['valor'])} el nuevo "
+        f"({c['retador']['version']}, {c['retador']['candidato']}) contra "
+        f"{metricas.texto(principal, c['campeon']['valor'])} el actual "
+        f"({c['campeon']['version']}, {c['campeon']['candidato']}): "
+        f"{metricas.texto_mejora(principal, c['retador']['valor'], c['campeon']['valor'])}.",
+        "",
+        *(f"- {m}" for m in c["motivos"]),
+        "",
+        salida.tabla(["períodos", "actual", "nuevo", "línea base"], filas),
+        "",
+        c["explicacion"],
+        "",
+        "La decisión es de una persona.",
+    ]
+    return "\n".join(lineas) + "\n"
+
+
+# --- monitoreo ------------------------------------------------------------------------------
+
+_ESTADOS = {
+    "bien": ("bien", "Sin novedades"),
+    "atencion": ("mal", "Necesita atención"),
+    "sin_evaluar": ("aviso", "Todavía no se puede evaluar"),
+}
+
+
+def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
+    """Reporte de cómo va el modelo en producción."""
+    d = m["desempeno"]
+    principal = d["metrica"]
+    formato = _formato(principal)
+    tipo, texto = _ESTADOS[m["estado"]]
+    partes = [
+        f"<h1>{graficos.escape(p.nombre)}: cómo va el modelo</h1>",
+        f'<p class="tenue">Corte {m["corte"]}, modelo {m["campeon"]["version"]} '
+        f"entrenado hasta {m['campeon']['entrenado_hasta']}</p>",
+        graficos.estado(tipo, texto),
+    ]
+    if d["periodos"]:
+        partes.append(
+            graficos.cifras(
+                [
+                    (f"{principal.upper()} reciente", formato(_num(d["valor"])), d["ventana"]),
+                    ("Línea base", formato(_num(d["base"])), "mismos períodos y casos"),
+                    ("Límite de alerta", formato(_num(d["limite"])), "definido en proyecto.yaml"),
+                    ("Filas evaluadas", f"{d['filas']:,}", ""),
+                ]
+            )
+        )
+    if m["alertas"]:
+        partes += ["<h2>Alertas</h2>", graficos.lista(m["alertas"])]
+    partes.append(f"<p><strong>{graficos.escape(m['recomendacion_texto'])}</strong></p>")
+    if len(d["periodos"]) > 1:
+        partes.append(
+            graficos.lineas(
+                f"{principal.upper()} por período",
+                [x["periodo"] for x in d["periodos"]],
+                [
+                    ("Modelo", "modelo", [_num(x["modelo"]) for x in d["periodos"]]),
+                    ("Línea base", "base", [_num(x["base"]) for x in d["periodos"]]),
+                ],
+                formato,
+                "Predicción contra lo que ocurrió, después de entrenar el modelo.",
+                ("Límite", d["limite"]) if d["limite"] is not None else None,
+            )
+        )
+    if m["entradas"]:
+        partes += [
+            "<h2>Datos de entrada</h2>",
+            '<p class="tenue">El cambio (PSI) compara los datos nuevos con los del entrenamiento: '
+            "menos de 0.10 es normal, más de 0.25 es un cambio grande.</p>",
+            '<div class="tarjeta">',
+            graficos.tabla_html(
+                ["Columna", "Cambio (PSI)", "Vacíos ahora", "Vacíos antes", "Estado"],
+                [
+                    [
+                        x["columna"],
+                        "—" if x["psi"] is None else f"{x['psi']:.2f}",
+                        f"{x['vacios']:.1%}",
+                        f"{x['vacios_antes']:.1%}",
+                        x["estado"],
+                    ]
+                    for x in m["entradas"]
+                ],
+                [1, 2, 3],
+            ),
+            "</div>",
+        ]
+    if m["avisos"]:
+        partes += ["<h2>Para revisar</h2>", graficos.lista(m["avisos"])]
+    _escribir(carpeta, f"{p.nombre}: monitoreo", "".join(partes), resumen_monitoreo(p, m))
+
+
+def resumen_monitoreo(p: Proyecto, m: dict[str, Any]) -> str:
+    d = m["desempeno"]
+    lineas = [
+        f"# {p.nombre}: monitoreo del corte {m['corte']}",
+        "",
+        f"**{_ESTADOS[m['estado']][1]}.** {m['recomendacion_texto']}",
+        "",
+    ]
+    if d["periodos"]:
+        lineas.append(
+            f"- {d['metrica'].upper()} {metricas.texto(d['metrica'], d['valor'])} "
+            f"({d['ventana']}); línea base {metricas.texto(d['metrica'], d['base'])}; "
+            f"límite {metricas.texto(d['metrica'], d['limite'])}."
+        )
+    lineas += [f"- ALERTA: {a}" for a in m["alertas"]]
+    lineas += [f"- {a}" for a in m["avisos"]]
+    lineas += ["", f"Modelo {m['campeon']['version']}."]
+    return "\n".join(lineas) + "\n"
