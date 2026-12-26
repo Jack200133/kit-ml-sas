@@ -65,7 +65,7 @@ def _pytest(carpeta: Path) -> str:
     entorno = {**os.environ, "PYTHONPATH": str(Path(config.__file__).parents[1])}
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"],
-        cwd=carpeta, env=entorno, capture_output=True, text=True, encoding="utf-8",
+        cwd=carpeta, env=entorno, capture_output=True, text=True, errors="replace",
     )  # fmt: skip
     return r.stdout + r.stderr
 

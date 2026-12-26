@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 from pathlib import Path
@@ -44,8 +45,9 @@ def test_todo_bien(entorno, carpeta, capsys, metodo):
     _proyecto(carpeta)
     codigo = principal(["diagnostico"])
     salida = "".join(capsys.readouterr())
-    if metodo == "com":  # fuera de Windows el diagnóstico no deja pasar de aquí
-        assert codigo == 2 and "sólo existe en Windows" in salida
+    if metodo == "com":  # sin los componentes de SAS el diagnóstico no deja pasar de aquí
+        falta = "no están registrados" if os.name == "nt" else "sólo existe en Windows"
+        assert codigo == 2 and falta in salida
         return
     assert codigo == 0, salida
     assert "SAS 9.04.01M7P08062020, codificación wlatin1" in salida
