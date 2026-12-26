@@ -6,8 +6,11 @@ import argparse
 import importlib
 import importlib.util
 import os
+import signal
 import sys
+import threading
 import traceback
+from types import FrameType
 
 from . import __version__, salida
 from .errores import SALIDA_ERROR, ErrorMLSAS
@@ -36,7 +39,7 @@ Empieza con:  mlsas demo demanda prueba      (sin SAS, con datos inventados)
               mlsas nuevo mi-proyecto        (proyecto propio)
               mlsas estado                   (en qué paso vas y qué sigue)
 
-Códigos de salida: 0 bien, 1 error, 2 configuración, 3 atención, 4 datos no listos.
+Códigos de salida: 0 bien, 1 error, 2 hay que corregir algo, 3 atención, 4 todavía no.
 """
 
 
@@ -54,9 +57,16 @@ def construir() -> argparse.ArgumentParser:
     return parser
 
 
+def _terminar(numero: int, _: FrameType | None) -> None:
+    raise SystemExit(128 + numero)
+
+
 def principal(argumentos: list[str] | None = None) -> int:
     """Ejecuta un comando y devuelve el código de salida."""
     salida.preparar_consola()
+    if threading.current_thread() is threading.main_thread():
+        # Docker y systemd detienen con SIGTERM: así se cierran la sesión de SAS y el candado.
+        signal.signal(signal.SIGTERM, _terminar)
     parser = construir()
     args = parser.parse_args(argumentos)
     funcion = getattr(args, "funcion", None)

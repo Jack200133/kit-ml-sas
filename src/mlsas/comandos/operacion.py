@@ -39,7 +39,8 @@ def agregar(sub: Any) -> None:
         _correr,
         "La corrida periódica completa: extrae, predice, monitorea y avisa",
         "Es el comando que se programa. Se puede repetir: cada corte reemplaza su propia salida.\n"
-        "Códigos de salida: 0 bien, 1 error, 3 terminó con alertas, 4 la fuente no está lista.",
+        "Códigos de salida: 0 bien, 1 error, 2 hay que corregir algo, 3 terminó con alertas,\n"
+        "4 todavía no (la fuente no tiene el corte, SAS no responde o hay otra corrida en marcha).",
     )
     c.add_argument("--corte", help="corte (por defecto, el último período ya cerrado)")
     c.add_argument("--forzar", action="store_true", help="repite aunque ya se haya corrido")
@@ -62,9 +63,9 @@ def _predecir(args: argparse.Namespace) -> int:
     filas = []
     for clave, valor in r.items():
         if isinstance(valor, dict):
-            filas += [[f"total {k}", v] for k, v in valor.items()]
+            filas += [[f"total {k}", salida.numero(v, 0)] for k, v in valor.items()]
         else:
-            filas.append([clave, valor])
+            filas.append([clave, salida.numero(valor)])
     emitir(args, r, salida.tabla(["predicción", ""], filas))
     return 0
 

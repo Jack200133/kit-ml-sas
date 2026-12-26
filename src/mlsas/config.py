@@ -218,24 +218,36 @@ class Proyecto:
 
     # --- rutas ------------------------------------------------------------------------
 
+    @property
+    def trabajo(self) -> Path:
+        """Dónde vive lo que no va a git: datos, reportes, candidatos y estado local.
+
+        Es la misma raíz, salvo que ``MLSAS_TRABAJO`` diga otra carpeta. Hace falta donde el
+        código se copia de cero en cada corrida (Docker, GitHub Actions) y lo demás debe quedar.
+        """
+        fuera = os.environ.get("MLSAS_TRABAJO", "").strip()
+        return Path(fuera).expanduser().resolve() if fuera else self.raiz
+
     def ruta(self, *partes: str | Path) -> Path:
-        """Ruta absoluta a partir de la raíz del proyecto."""
+        """Ruta absoluta dentro del proyecto; lo que no va a git sale de :attr:`trabajo`."""
         ruta = Path(*partes)
-        return ruta if ruta.is_absolute() else self.raiz / ruta
+        if ruta.is_absolute():
+            return ruta
+        return (self.trabajo if _no_va_a_git(ruta) else self.raiz) / ruta
 
     @property
     def estado(self) -> Path:
-        """Carpeta local de trabajo del kit (bitácoras, candados, base de MLflow). No va a git."""
-        return self.raiz / ".mlsas"
+        """Carpeta local del kit (bitácoras, candados, base de MLflow)."""
+        return self.ruta(".mlsas")
 
     def carpeta_datos(self, conjunto: str, corte: Periodo) -> Path:
-        return self.raiz / "datos" / "crudo" / conjunto / corte.etiqueta
+        return self.ruta("datos", "crudo", conjunto, corte.etiqueta)
 
     def carpeta_salida(self, corte: Periodo) -> Path:
-        return self.raiz / "datos" / "salida" / corte.etiqueta
+        return self.ruta("datos", "salida", corte.etiqueta)
 
     def carpeta_reporte(self, tipo: str, nombre: str) -> Path:
-        return self.raiz / "reportes" / tipo / nombre
+        return self.ruta("reportes", tipo, nombre)
 
     # --- atajos -----------------------------------------------------------------------
 
@@ -286,6 +298,15 @@ class Proyecto:
             self.sas.libreria_trabajo.upper(),
             *(lib.upper() for lib in self.sas.librerias_escritura),
         }
+
+
+def _no_va_a_git(ruta: Path) -> bool:
+    """Lo mismo que ignora el ``.gitignore`` del proyecto."""
+    partes = ruta.parts
+    return partes[:1] in ((".mlsas",), ("datos",), ("reportes",)) or partes[:2] in (
+        ("modelos", "candidatos"),
+        ("modelos", "anteriores"),
+    )
 
 
 # --- lectura --------------------------------------------------------------------------------
@@ -429,10 +450,13 @@ def leer_env(ruta: Path) -> dict[str, str]:
 
 
 def cargar_env(raiz: Path) -> None:
-    """Pasa ``.env`` al entorno sin pisar lo que ya esté definido (el servidor manda)."""
+    """Pasa ``.env`` al entorno sin pisar lo que ya esté definido (el servidor manda).
+
+    Una variable vacía cuenta como no definida: así llega un secreto que no existe en GitHub.
+    """
     for clave, valor in leer_env(raiz / ".env").items():
-        if valor != "":
-            os.environ.setdefault(clave, valor)
+        if valor != "" and not os.environ.get(clave):
+            os.environ[clave] = valor
 
 
 # --- revisión -------------------------------------------------------------------------------

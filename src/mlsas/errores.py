@@ -8,9 +8,10 @@ Códigos de salida (los usan los programadores de tareas para decidir):
 ====  =========================================================================
 0     Todo bien.
 1     Error: algo falló y no hay resultado confiable.
-2     Uso o configuración: falta un dato en ``proyecto.yaml``, en ``.env`` o en el comando.
+2     Uso, configuración o credenciales: hay que corregir algo; reintentar no sirve.
 3     Atención: el proceso terminó, pero una persona debe revisar (alerta del monitoreo).
-4     Datos no listos: la fuente todavía no tiene el corte pedido; reintentar más tarde.
+4     Todavía no: la fuente no tiene el corte, SAS no responde u otra corrida sigue en
+      marcha. No hay nada que corregir; se reintenta más tarde.
 ====  =========================================================================
 """
 
@@ -20,7 +21,7 @@ SALIDA_OK = 0
 SALIDA_ERROR = 1
 SALIDA_CONFIGURACION = 2
 SALIDA_ATENCION = 3
-SALIDA_DATOS_NO_LISTOS = 4
+SALIDA_TODAVIA_NO = 4
 
 
 class ErrorMLSAS(Exception):
@@ -45,8 +46,29 @@ class ErrorConfiguracion(ErrorMLSAS):
     codigo_salida = SALIDA_CONFIGURACION
 
 
+class EnMarcha(ErrorMLSAS):
+    """Otra corrida del mismo proyecto todavía no termina."""
+
+    codigo_salida = SALIDA_TODAVIA_NO
+
+
 class ErrorSAS(ErrorMLSAS):
-    """No se pudo abrir la sesión de SAS o el programa terminó con ``ERROR``."""
+    """El programa terminó con ``ERROR`` o la sesión se cortó."""
+
+
+class ErrorConexion(ErrorSAS):
+    """SAS rechazó la conexión: usuario, clave, permisos o configuración.
+
+    No se reintenta: repetir una clave equivocada puede bloquear la cuenta.
+    """
+
+    codigo_salida = SALIDA_CONFIGURACION
+
+
+class SASNoDisponible(ErrorSAS):
+    """No se llega al servidor o no respondió a tiempo (VPN, red, servidor caído)."""
+
+    codigo_salida = SALIDA_TODAVIA_NO
 
 
 class ErrorGuardia(ErrorSAS):
@@ -60,7 +82,7 @@ class ErrorDatos(ErrorMLSAS):
 class DatosNoListos(ErrorDatos):
     """La fuente todavía no tiene el corte pedido."""
 
-    codigo_salida = SALIDA_DATOS_NO_LISTOS
+    codigo_salida = SALIDA_TODAVIA_NO
 
 
 class ErrorModelo(ErrorMLSAS):

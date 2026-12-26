@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .errores import ErrorMLSAS
+from .errores import EnMarcha
 
 _HORAS = 12
 
@@ -32,7 +32,7 @@ def tomar(ruta: Path, que: str) -> Iterator[None]:
             if intento == 1 and _abandonado(ruta, dueno):
                 ruta.unlink(missing_ok=True)
                 continue
-            raise ErrorMLSAS(
+            raise EnMarcha(
                 f"Ya hay una corrida en marcha ({dueno.get('que', 'desconocida')}, "
                 f"desde {dueno.get('inicio', '?')}).",
                 f"Espera a que termine. Si estás seguro de que se cayó, borra {ruta}.",

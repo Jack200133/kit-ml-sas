@@ -43,7 +43,7 @@ class Base:
 
 def cortes_disponibles(p: Proyecto, conjunto: str) -> list[Periodo]:
     """Cortes ya extraídos de un conjunto, del más antiguo al más reciente."""
-    carpeta = p.raiz / "datos" / "crudo" / conjunto
+    carpeta = p.ruta("datos", "crudo", conjunto)
     salida = []
     for hija in sorted(carpeta.glob("*")) if carpeta.is_dir() else []:
         if (hija / "base.parquet").is_file():
