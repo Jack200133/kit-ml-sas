@@ -513,6 +513,10 @@ _JAVA = (
     "Java no arrancó o se cerró antes de conectar.",
     "Pon en SAS_JAVA la ruta completa del programa java (versión 8 o más nueva).",
 )
+_SIN_CREDENCIALES = (
+    "Escribe SAS_USUARIO y SAS_CLAVE en .env, o guárdalos en el archivo authinfo y pon "
+    "SAS_AUTHKEY=default."
+)
 # El orden importa: saspy agrega al final textos genéricos sobre Java aunque la causa sea otra.
 _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, str]], ...] = (
     (
@@ -594,7 +598,7 @@ _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, 
         (
             ErrorConfiguracion,
             "El archivo de SAS_CFGFILE no trae usuario.",
-            "Ponle 'authkey' y guarda la clave en el archivo authinfo.",
+            _SIN_CREDENCIALES,
         ),
     ),
     (
@@ -602,7 +606,7 @@ _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, 
         (
             ErrorConfiguracion,
             "El archivo de SAS_CFGFILE no trae clave.",
-            "Ponle 'authkey' y guarda la clave en el archivo authinfo.",
+            _SIN_CREDENCIALES,
         ),
     ),
     (

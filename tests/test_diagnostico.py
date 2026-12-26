@@ -43,6 +43,23 @@ def _proyecto(raiz: Path, trabajo: str = "TRABAJO") -> None:
     )
 
 
+def test_quien_ya_usa_saspy(entorno, carpeta, capsys):
+    """Con ``cfg``, que el archivo no esté se dice antes de abrir la sesión."""
+    entorno("falso", SAS_METODO="cfg", SAS_HOST="", SAS_CFGFILE="sascfg_personal.py")
+    _proyecto(carpeta)
+    assert principal(["diagnostico", "--sin-sesion"]) == 2
+    assert "print(saspy.SAScfg)" in "".join(capsys.readouterr())
+    (carpeta / "sascfg_personal.py").write_text(
+        "SAS_config_names = ['mia']\nmia = {'iomhost': 'x'}\n", encoding="utf-8"
+    )
+    assert principal(["diagnostico", "--sin-sesion"]) == 0
+    capsys.readouterr()
+    codigo = principal(["diagnostico"])
+    salida = "".join(capsys.readouterr())
+    assert codigo == 0, salida
+    assert "abrió con 'iom'" in salida and CLAVE not in salida and USUARIO not in salida
+
+
 @pytest.mark.parametrize("metodo", ["falso", "com", "iom"])
 def test_todo_bien(entorno, carpeta, capsys, metodo):
     entorno(metodo)

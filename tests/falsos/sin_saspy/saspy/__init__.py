@@ -22,9 +22,12 @@ class SASsession:
             texto = archivo.read()
         exec(texto, espacio)
         cfg = espacio[cfgname or espacio["SAS_config_names"][0]]
-        usuario = credenciales.get("omruser") or cfg.get("omruser", "")
-        clave = credenciales.get("omrpw") or cfg.get("omrpw", "")
+        if espacio.get("SAS_config_options", {}).get("lock_down", True):
+            credenciales = {k: v for k, v in credenciales.items() if not cfg.get(k)}
+        usuario, clave = ((cfg | credenciales).get(k, "") for k in ("omruser", "omrpw"))
         assert prompt is False
+        if not usuario:
+            raise RuntimeError("No SAS OMR User id provided.")
         assert not clave or clave not in texto or "omrpw" in cfg, "clave en la configuración"
         assert "SAS_CLAVE" not in os.environ or "omrpw" in cfg, "clave en el entorno de Java"
         print(f"conectando a {cfg.get('iomhost')} como {usuario} con {clave}")

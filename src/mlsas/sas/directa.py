@@ -108,7 +108,8 @@ def _archivo_cfg(contenido: dict[str, Any], carpeta: Path) -> Path:
     return ruta
 
 
-def _cfg_propia(p: Proyecto | None) -> tuple[Path, str]:
+def cfg_propia(p: Proyecto | None) -> tuple[Path, str]:
+    """El ``sascfg_personal.py`` de la persona y el nombre de la configuración que usa."""
     indicada = variable("SAS_CFGFILE")
     ruta = Path(indicada or "~/.config/saspy/sascfg_personal.py").expanduser()
     if p is not None:
@@ -118,7 +119,8 @@ def _cfg_propia(p: Proyecto | None) -> tuple[Path, str]:
             "SAS_CFGFILE no apunta a un archivo .py que exista."
             if indicada
             else "SAS_METODO=cfg necesita SAS_CFGFILE.",
-            "Pon la ruta completa de tu sascfg_personal.py en .env.",
+            "Pon en .env la ruta completa de tu sascfg_personal.py. Te la dice el Python donde ya "
+            'funciona: python -c "import saspy; print(saspy.SAScfg)"',
         )
     return ruta.absolute(), variable("SAS_CFGNAME")
 
@@ -177,8 +179,17 @@ def _iniciar(datos: dict[str, Any], secretos: list[str], **credenciales: str) ->
 
 
 def _abrir_cfg(p: Proyecto | None) -> SesionDirecta:
-    ruta, nombre = _cfg_propia(p)
-    return SesionDirecta([], cfgfile=str(ruta), **({"cfgname": nombre} if nombre else {}))
+    ruta, nombre = cfg_propia(p)
+    datos, secretos = {"cfgname": nombre} if nombre else {}, []
+    if variable("SAS_AUTHKEY") or (variable("SAS_USUARIO") and os.environ.get("SAS_CLAVE")):
+        # Si el archivo no trae la clave, saspy la pide por el teclado, y aquí nadie contesta.
+        # IOM la recibe con unos nombres y COM con otros; cada uno pasa por alto los del otro.
+        usuario, clave = conexion.credenciales()
+        datos |= {"omruser": usuario, "omrpw": clave, "user": usuario, "pw": clave}
+        secretos = [usuario, usuario.rpartition("\\")[2], clave]
+    if "SAS_CLAVE" not in ruta.read_text("utf-8", "replace"):  # hay quien la lee desde ahí
+        os.environ.pop("SAS_CLAVE", None)
+    return SesionDirecta(secretos, cfgfile=str(ruta), **datos)
 
 
 # --- la sesión ----------------------------------------------------------------------------------

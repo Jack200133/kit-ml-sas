@@ -31,7 +31,7 @@ Dice qué método se usaría y qué falta: Java, pywin32, componentes de SAS, va
 | `cfg` | ya hay un `sascfg_personal.py` que funciona | ese archivo |
 | `simulado` | practicar sin SAS | nada |
 
-`SAS_METODO=auto` elige solo. Para la corrida programada en Docker, Posit Connect o un servidor Linux tiene que ser `iom`; conviene probarlo desde ahora.
+Pregunta primero si ya se conecta desde Python con saspy: con `cfg` y ese archivo se ahorra casi todo ([cómo](references/datos-de-conexion.md#ya-tengo-un-sascfg_personalpy)). Si no, `SAS_METODO=auto` elige solo. Para la corrida programada en Docker, Posit Connect o un servidor Linux tiene que ser `iom`; conviene probarlo desde ahora.
 
 ## 2. Llena `.env`
 

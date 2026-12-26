@@ -25,7 +25,7 @@ from .errores import (
     SASNoDisponible,
 )
 from .salida import Hallazgo
-from .sas import conexion
+from .sas import conexion, directa
 from .sas.sesion import Sesion, abrir
 
 if TYPE_CHECKING:
@@ -111,7 +111,7 @@ def revisar(p: Proyecto | None, carpeta: Path, sin_sesion: bool = False) -> Diag
     if d.metodo == "simulado":
         d.nota("método", "es el modo de práctica: datos inventados, sin conexión con SAS")
     else:
-        _requisitos(d, sin_sesion)
+        _requisitos(d, p, sin_sesion)
     if sin_sesion:
         d.nota("sesión", "no se abrió (--sin-sesion)")
     elif d.codigo != SALIDA_OK:
@@ -197,13 +197,18 @@ def _git(carpeta: Path, *orden: str) -> bool:
         return False
 
 
-def _requisitos(d: Diagnostico, sin_sesion: bool) -> None:
+def _requisitos(d: Diagnostico, p: Proyecto | None, sin_sesion: bool) -> None:
     try:
         d.bien("paquete", f"saspy {metadata.version('saspy')}")
     except metadata.PackageNotFoundError:
         d.error("paquete", "falta saspy", 'python -m pip install "kit-ml-sas[sas]"')
     if d.metodo == "cfg":
-        d.nota("servidor", "lo define tu sascfg_personal.py; se comprueba al abrir la sesión")
+        try:
+            directa.cfg_propia(p)
+        except ErrorMLSAS as error:
+            d.fallo("servidor", error)
+        else:
+            d.nota("servidor", "lo define tu sascfg_personal.py; se comprueba al abrir la sesión")
         return
     if d.metodo == "com":
         falta = conexion.falta_para_com()

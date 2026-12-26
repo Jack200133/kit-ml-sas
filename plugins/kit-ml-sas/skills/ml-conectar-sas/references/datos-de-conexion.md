@@ -71,7 +71,7 @@ Si el puerto atiende a varios servidores lógicos, SAS responde que el usuario o
 
 ## Ya tengo un sascfg_personal.py
 
-Si ya funciona con otros programas, no lo rehagas:
+Si ya le funciona `saspy.SASsession(cfgname="...")` en otro proyecto, no lo rehagas. Es el camino más corto en ese equipo:
 
 ```text
 SAS_METODO=cfg
@@ -79,7 +79,10 @@ SAS_CFGFILE=C:\ruta\sascfg_personal.py
 SAS_CFGNAME=nombre_de_la_configuracion
 ```
 
-Si ese archivo tiene la clave escrita, muévela a `_authinfo`.
+- El Python donde ya funciona dice dónde está: `python -c "import saspy; print(saspy.SAScfg)"`.
+- Si saspy pide usuario y clave al conectar, aquí nadie contesta: la persona los escribe en `SAS_USUARIO` y `SAS_CLAVE`, o usa authinfo con `SAS_AUTHKEY`. Si el archivo ya los trae, se dejan vacíos.
+- Si tiene la clave escrita, sugiere moverla a `_authinfo`. No abras el archivo para comprobarlo: pregunta.
+- Sólo sirve en ese equipo. Para Docker, Posit Connect o el de otra persona, llena `SAS_HOST` y usa `iom`.
 
 ## Qué pedir a tecnología
 

@@ -13,6 +13,22 @@ Si dice que falta saspy: `python -m pip install "saspy>=5.110"`.
 
 Cada renglón del diagnóstico dice qué pasa y qué hacer. No muestra tu clave, tu usuario ni el servidor. La segunda orden crea y borra una tabla de dos filas en tu librería de trabajo (`WORK` si no has elegido otra).
 
+## Si ya usas saspy
+
+Si en otro proyecto ya te funciona `saspy.SASsession(cfgname="...")`, no configures nada nuevo. En `.env`:
+
+```text
+SAS_METODO=cfg
+SAS_CFGFILE=C:\ruta\sascfg_personal.py
+SAS_CFGNAME=el_nombre_que_ya_usas
+```
+
+- **¿Dónde está ese archivo?** Pregúntaselo al Python donde ya te funciona: `python -c "import saspy; print(saspy.SAScfg)"`.
+- **¿Te pide usuario y clave al conectar?** El kit no pregunta por el teclado: escríbelos en `SAS_USUARIO` y `SAS_CLAVE`, o usa [authinfo](#mejor-la-clave-fuera-del-proyecto). Si el archivo ya los trae, déjalos vacíos.
+- **Vale para tu equipo.** Para Docker, Posit Connect o el equipo de otra persona, usa `SAS_HOST` y lo que sigue.
+
+Con eso, `mlsas diagnostico` ya puede abrir la sesión y puedes saltar a [Problemas comunes](#problemas-comunes).
+
 ## Servidor y puerto
 
 Enterprise Guide ya los conoce. Abre un programa nuevo, conectado como siempre, y corre:

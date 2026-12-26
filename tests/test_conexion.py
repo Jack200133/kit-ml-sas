@@ -433,6 +433,31 @@ def test_cfg_de_la_persona(entorno, proyecto):
         del os.environ["SAS_CFGNAME"]
 
 
+@pytest.mark.parametrize("metodo", METODOS)
+def test_cfg_sin_clave_usa_la_de_env(monkeypatch, entorno, proyecto, puerto, metodo):
+    """Muchos escriben su clave cuando saspy la pide; el kit no puede preguntar."""
+    sin_nada = {"SAS_USUARIO": "", "SAS_CLAVE": "", "SAS_HOST": ""}
+    entorno(metodo, SAS_METODO="cfg", SAS_CFGFILE="sascfg_personal.py", **sin_nada)
+    suya = {"iomhost": "127.0.0.1", "iomport": puerto}
+    suya |= {"provider": "x"} if metodo == "com" else {"java": os.environ["SAS_JAVA"]}
+    (proyecto.raiz / "sascfg_personal.py").write_text(
+        f"SAS_config_names = ['mia']\nSAS_config_options = {{'lock_down': False}}\nmia = {suya}\n",
+        encoding="utf-8",
+    )
+    if metodo != "com":  # COM no avisa que faltan: los manda vacíos
+        with pytest.raises(ErrorConfiguracion, match="no trae usuario") as error:
+            SesionSaspy(proyecto)
+        assert "SAS_USUARIO y SAS_CLAVE" in str(error.value)
+    monkeypatch.setenv("SAS_USUARIO", USUARIO)
+    monkeypatch.setenv("SAS_CLAVE", CLAVE)
+    with SesionSaspy(proyecto) as s:
+        assert s.metodo == ("com" if metodo == "com" else "iom")
+    monkeypatch.setenv("SAS_CLAVE", "mala")
+    with pytest.raises(ErrorConexion, match="^SAS rechazó") as error:
+        SesionSaspy(proyecto)
+    assert "persona" not in str(error.value)
+
+
 def test_metodo_automatico(monkeypatch):
     monkeypatch.setenv("SAS_METODO", "auto")
     monkeypatch.setattr(conexion, "falta_para_com", lambda: "")

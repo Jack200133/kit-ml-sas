@@ -1,7 +1,5 @@
 # kit-ml-sas
 
-> **En construcción.** Faltan partes y los comandos pueden cambiar. Espera a la versión 0.1.0 para instalarlo.
-
 Un modelo de machine learning con datos de **SAS**, de punta a punta, con la ayuda de un agente de código: **Claude Code, Codex o GitHub Copilot**. El que uses.
 
 Tú explicas el negocio y tomas las decisiones. El agente escribe los programas SAS, prepara las variables, compara modelos, deja la corrida programada y avisa cuando algo se mueve. Un comando, `mlsas`, hace el trabajo de forma repetible; por eso el resultado no depende del agente ni de la conversación.
@@ -48,7 +46,7 @@ flowchart TB
 
 ## Pruébalo sin SAS
 
-Con Python 3.11 o más. Son datos inventados y un SAS simulado, en tu computadora:
+Con Python 3.11 o más y git ([sin git también se puede](docs/instalacion.md#sin-git-sin-internet-o-con-la-red-restringida)). Son datos inventados y un SAS simulado, en tu computadora:
 
 ```bash
 python -m pip install "kit-ml-sas @ git+https://github.com/Jack200133/kit-ml-sas"
@@ -98,7 +96,7 @@ Con [saspy](https://github.com/sassoftware/saspy), desde SAS 9.4 y Enterprise Gu
 | **COM** | Windows con Enterprise Guide instalado | lo mismo que Enterprise Guide; no hace falta Java |
 | **IOM** | Windows, Linux o Mac | Java, y el servidor y el puerto del Workspace Server de SAS (casi siempre 8591) |
 
-`SAS_METODO=auto` escoge. La clave vive en `.env`, que no va a git, o en el archivo `authinfo` de SAS. `mlsas diagnostico` revisa cada pieza y dice cuál falla. Más en [docs/conexion-sas.md](docs/conexion-sas.md).
+`SAS_METODO=auto` escoge. Si ya usas saspy, `SAS_METODO=cfg` aprovecha tu `sascfg_personal.py`. La clave vive en `.env`, que no va a git, o en el archivo `authinfo` de SAS. `mlsas diagnostico` revisa cada pieza y dice cuál falla. Más en [docs/conexion-sas.md](docs/conexion-sas.md).
 
 ### La documentación de tus tablas
 
@@ -136,13 +134,17 @@ Son ayudas, no una barrera: la protección de verdad es una cuenta de SAS con s�
 
 ## Qué se ha probado y qué no
 
-| | Hoy |
+| | Estado |
 |---|---|
-| Entrenar, comparar, aprobar, predecir y monitorear | recorrido completo con datos inventados |
-| Extracción, catálogo, instalador y proyecto nuevo | con un SAS simulado; el instalador, con los tres agentes reales |
-| Servidor MCP | en Linux con los tres agentes reales, sobre datos inventados |
-| Despliegue | PC y Docker con el SAS simulado; Posit Connect y GitHub Actions, sin un servidor real |
-| Conexión con un servidor SAS real, por IOM o COM | **sin probar** |
+| Entrenar, comparar, aprobar, predecir y monitorear | pruebas automáticas en Windows, macOS y Linux, y dos proyectos de práctica completos |
+| Skills y subagentes | cargados en Claude Code, Codex y Copilot CLI; el proceso completo, seguido por agentes que no conocían el kit, sólo con Claude |
+| Servidor MCP | en Linux, con los tres agentes y datos inventados |
+| Correr solo en una PC | el Programador de tareas, en un Windows real con SAS simulado. systemd y launchd, sin activar |
+| Docker | en Linux, con SAS simulado |
+| Conexión con SAS por IOM y COM | con dobles de prueba. **Todavía no contra un servidor SAS real** |
+| Posit Connect y un runner propio de GitHub Actions | **todavía no en un servidor real** |
+
+Si lo pruebas en alguno de los pendientes, cuenta cómo te fue en un issue, sin nombres de servidores ni de tablas.
 
 ## Documentos
 
