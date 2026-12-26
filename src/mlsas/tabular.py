@@ -9,7 +9,7 @@ import pandas as pd
 
 from . import estimadores, metricas
 from .config import Datos
-from .datos import SIN_DATO, texto_clave
+from .datos import SIN_DATO, numeros, texto_clave
 from .errores import ErrorDatos, ErrorModelo
 
 OTROS = "(otros)"
@@ -83,9 +83,7 @@ class EstimadorTabular:
                 f"Faltan columnas que el modelo necesita: {', '.join(faltan)}.",
                 "La extracción cambió desde que se entrenó. No se rellenan solas a propósito.",
             )
-        partes = [
-            pd.to_numeric(df[c], errors="coerce").to_numpy(dtype=float) for c in self.numericas
-        ]
+        partes = [numeros(df[c]).to_numpy(dtype=float, na_value=np.nan) for c in self.numericas]
         for columna in self.categoricas:
             mapa = self.codigos[columna]
             otros = mapa[OTROS]
@@ -119,11 +117,13 @@ class EstimadorTabular:
         y = df[self.d.objetivo].to_numpy(dtype=float)
         if self.tipo == "clasificacion" and len(np.unique(y)) < 2:
             raise ErrorModelo("En el entrenamiento todas las filas tienen el mismo objetivo.")
+        if self.transformacion == "log1p" and (y < 0).any():
+            raise ErrorModelo(*estimadores.LOG_CON_NEGATIVOS)
         self._elegir_columnas(df)
         self._aprender_codigos(df)
         self.no_negativo = self.tipo == "regresion" and bool((y >= 0).all())
         X = self.matriz(df)
-        objetivo = np.log1p(np.maximum(y, 0)) if self.transformacion == "log1p" else y
+        objetivo = np.log1p(y) if self.transformacion == "log1p" else y
         categorica = [False] * len(self.numericas) + [True] * len(self.categoricas)
         self.estimador = estimadores.crear(
             self.algoritmo,
@@ -146,6 +146,11 @@ class EstimadorTabular:
         """Una fila por caso: entidad, fecha, horizonte (0) y predicción."""
         if self.estimador is None:
             raise ErrorModelo("El modelo todavía no se ha entrenado.")
+        if df.empty:
+            raise ErrorDatos(
+                "No hay ninguna fila que predecir.",
+                "Falta un período completo en la base: compruébalo con mlsas datos perfil.",
+            )
         salida = df[[*self.d.entidad, self.d.fecha]].reset_index(drop=True)
         salida["horizonte"] = 0
         salida["prediccion"] = self._predecir_matriz(self.matriz(df))
@@ -212,7 +217,7 @@ def linea_base(
     if metodo == "columna":
         if columna not in df:
             raise ErrorDatos(f"La línea base usa la columna '{columna}', que no viene en la base.")
-        salida["prediccion"] = pd.to_numeric(df[columna], errors="coerce").to_numpy(dtype=float)
+        salida["prediccion"] = numeros(df[columna]).to_numpy(dtype=float)
     elif metodo == "mediana":
         salida["prediccion"] = float(y.median())
     elif metodo in ("media", "tasa"):

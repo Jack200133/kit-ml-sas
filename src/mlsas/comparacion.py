@@ -12,13 +12,24 @@ La diferencia se pone a prueba de dos maneras, y cuenta la más exigente:
   clientes o productos, la certeza baja;
 - entre cortes: si gana mucho en un período y pierde en los demás, también baja.
 
-Sin esto, elegir «el de menor error» cambiaría un modelo por otro igual la mitad de las veces.
+Dos cosas harían ver mejoras donde no las hay, y se corrigen:
+
+- El nuevo ya es el mejor de varios candidatos, elegido con parte de estos mismos períodos. El
+  mejor de varios iguales siempre parece un poco mejor, así que se pide más certeza mientras más
+  candidatos compitieron: 90% con uno, 95% con dos, 97% con tres.
+- Dos cortes que comparten períodos cuentan dos veces la misma suerte. Los cortes se separan
+  para que no compartan ninguno, aunque ``validacion.paso`` diga otra cosa.
+
+Con dos modelos iguales, así se recomienda cambiar cerca de una vez de cada diez o menos. Elegir
+«el de menor error» lo haría la mitad de las veces.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -31,15 +42,16 @@ from .entrenamiento import (
     con_real,
     evaluar_base,
     evaluar_receta,
+    grupo_chico,
     medir,
     preparar,
     promedio,
 )
-from .errores import ErrorModelo
+from .errores import ErrorMLSAS, ErrorModelo
 from .modelo import Modelo
 from .periodos import Periodo
 
-CERTEZA = 0.90
+CERTEZA = 0.90  # con un solo candidato; ver certeza_pedida
 _EMPEORA = 0.05
 _REPETICIONES = 1000
 _REPETICIONES_LENTAS = 200
@@ -68,20 +80,26 @@ def comparar(
     """Compara el candidato ``version`` contra el campeón y recomienda. No cambia nada."""
     from . import reportes
 
-    actual, ficha_actual = campeon.cargar(p)
+    ficha_actual = campeon.exigir(p)
     nuevo, ficha_nueva, _ = campeon.abrir_candidato(p, version)
     if ficha_actual["version"] == version:
         raise ErrorModelo(f"El candidato {version} ya es el modelo en producción.")
-    if nuevo.receta.tipo != actual.receta.tipo or nuevo.receta.llave != actual.receta.llave:
-        raise ErrorModelo(
-            "Los dos modelos predicen cosas distintas (tipo o llave): no se pueden comparar.",
-        )
     listos = preparar(p, corte)
     base, ultimo = listos.base.df, listos.ultimo
+    with _si_no_se_puede(p, version, ficha_actual):
+        actual, _ = campeon.cargar(p)
+        if nuevo.receta.llave != actual.receta.llave:
+            raise ErrorModelo(
+                f"el actual predice por {', '.join(actual.receta.llave)} y el nuevo por "
+                f"{', '.join(nuevo.receta.llave)}."
+            )
+        prep_actual = actual.receta.preparar(base)
     con_objetivo = base.loc[base[p.datos.objetivo].notna(), p.datos.fecha]
     primero = datos.periodo_de(p.datos, con_objetivo.min())
-    cortes = validacion.cortes_de_comparacion(p, primero, ultimo)
-    sin_ver = [c for c in cortes if c.periodos and c.periodos[0] > actual.entrenado_hasta]
+    cortes = cortes_separados(p, primero, ultimo)
+    # Se mira el origen y no el período evaluado: con maduración, lo que pasó con un corte recién
+    # posterior al entrenamiento ya estaba, en parte, en lo que el modelo actual aprendió.
+    sin_ver = [c for c in cortes if c.origen and c.origen >= actual.entrenado_hasta]
     congelado = len(sin_ver) >= min(2, len(cortes))
     usados = sin_ver if congelado else cortes
     anotar(
@@ -89,14 +107,14 @@ def comparar(
         + ("compite tal como está." if congelado else "se vuelve a entrenar en cada corte.")
     )
 
-    prep_actual = actual.receta.preparar(base)
     prep_nueva = nuevo.receta.preparar(base)
     tablas = []
     for c in usados:
-        if congelado:
-            del_actual = _predecir_congelado(p, actual, prep_actual, c, ultimo)
-        else:
-            del_actual, _ = evaluar_receta(p, actual.receta, prep_actual, c, ultimo)
+        with _si_no_se_puede(p, version, ficha_actual):
+            if congelado:
+                del_actual = _predecir_congelado(p, actual, prep_actual, c, ultimo)
+            else:
+                del_actual, _ = evaluar_receta(p, actual.receta, prep_actual, c, ultimo)
         del_nuevo, _ = evaluar_receta(p, nuevo.receta, prep_nueva, c, ultimo)
         de_base = evaluar_base(p, nuevo.receta, prep_nueva, c, ultimo)
         tablas.append(_unir(p, c, del_actual, del_nuevo, de_base))
@@ -105,7 +123,14 @@ def comparar(
     if unida.empty:
         raise ErrorModelo("Los dos modelos no tienen ninguna fila en común para comparar.")
 
-    resultado = _resumir(p, unida, usados, congelado)
+    probados = int(ficha_nueva.get("candidatos_probados") or len(set(p.modelo.candidatos)))
+    resultado = _resumir(p, unida, usados, congelado, probados)
+    if not congelado and nuevo.receta == actual.receta:
+        resultado["motivos"].append(
+            "Los dos modelos son la misma receta y todavía no hay períodos nuevos suficientes "
+            "para ver si al actual ya le hace falta actualizarse: repite la comparación más "
+            "adelante."
+        )
     resultado["por_segmento"] = _por_segmento(p, base, unida)
     for x in resultado["por_segmento"]:
         if x["filas"] >= 0.1 * len(unida) and x["mejora"] < -_EMPEORA:
@@ -135,6 +160,60 @@ def comparar(
     reportes.comparacion(p, resultado, carpeta)
     resultado["carpeta"] = carpeta
     return resultado
+
+
+@contextmanager
+def _si_no_se_puede(p: Proyecto, version: str, actual: dict[str, Any]) -> Iterator[None]:
+    """Deja constancia de que el modelo actual ya no se puede medir, y por qué.
+
+    Pasa cuando cambió la llave, una columna de SAS o la versión de scikit-learn. Justo entonces
+    hace falta cambiar de modelo: sin esta constancia, ``proponer`` pediría para siempre una
+    comparación imposible.
+    """
+    try:
+        yield
+    except ErrorMLSAS as error:
+        carpeta = p.carpeta_reporte("comparacion", version)
+        salida.volcar_json(
+            {
+                "caso": p.nombre,
+                "campeon": {"version": actual["version"]},
+                "retador": {"version": version},
+                "recomendacion": campeon.SIN_COMPARACION,
+                "motivos": [error.mensaje],
+            },
+            carpeta / "comparacion.json",
+        )
+        salida.escribir_texto(
+            carpeta / "resumen.md",
+            f"# {p.nombre}: modelo actual contra nuevo\n\n"
+            f"**No se pudieron comparar** el nuevo ({version}) y el actual "
+            f"({actual['version']}): {error.mensaje}\n\n"
+            "Quien aprueba decide con el reporte de entrenamiento, que mide el nuevo contra la "
+            "línea base.\n",
+        )
+        (carpeta / "reporte.html").unlink(missing_ok=True)
+        que_hacer = (
+            f"{error.que_hacer}\nSi no tiene arreglo, quien aprueba puede decidir con el reporte "
+            f'de entrenamiento y escribir por qué: mlsas proponer {version} --motivo "..."'
+        )
+        raise ErrorModelo(
+            f"No se puede comparar con el modelo en producción: {error.mensaje}",
+            que_hacer.lstrip(),
+        ) from error
+
+
+def cortes_separados(p: Proyecto, primero: Periodo, ultimo: Periodo) -> list[validacion.Corte]:
+    """Cortes de comparación que no comparten ningún período con resultado."""
+    if p.validacion.esquema == "por_entidad":
+        return validacion.cortes_de_comparacion(p, primero, ultimo)
+    ventana = p.validacion.horizonte if p.es_pronostico else max(1, p.datos.maduracion)
+    paso = max(p.validacion.paso or 1, ventana)
+    separada = replace(p.validacion, paso=paso, cortes=1, prueba=1)
+    cortes = validacion.cortes_de_comparacion(replace(p, validacion=separada), primero, ultimo)
+    # Al separarlos, el más antiguo puede quedar sin historia con qué entrenar.
+    minimo = max(4, ventana + 2) if p.es_pronostico else 2
+    return [c for c in cortes if primero.distancia(c.origen) + 1 >= minimo] or cortes[-1:]
 
 
 def _predecir_congelado(
@@ -182,7 +261,7 @@ def _por_segmento(p: Proyecto, base: pd.DataFrame, unida: pd.DataFrame) -> list[
         if columna not in unida:
             unida = unida.merge(ultimas[[*d.entidad, columna]], on=d.entidad, how="left")
         for valor, filas in unida.groupby(columna):
-            if len(filas) < 2 * datos.MINIMO_GRUPO:
+            if grupo_chico(p, filas):
                 continue
             medidas = {
                 q: medir(filas.assign(prediccion=filas[q]), [principal], filas)[principal]
@@ -198,7 +277,11 @@ def _por_segmento(p: Proyecto, base: pd.DataFrame, unida: pd.DataFrame) -> list[
 
 
 def _resumir(
-    p: Proyecto, unida: pd.DataFrame, cortes: list[validacion.Corte], congelado: bool
+    p: Proyecto,
+    unida: pd.DataFrame,
+    cortes: list[validacion.Corte],
+    congelado: bool,
+    probados: int = 1,
 ) -> dict[str, Any]:
     principal, m = p.metrica.principal, p.metrica
     quienes = ("campeon", "retador", "base")
@@ -236,39 +319,47 @@ def _resumir(
     )
     certeza = min(entre_cortes, probabilidad(unida, principal, p.datos.entidad, p.datos.fecha))
 
+    pedida = certeza_pedida(probados)
+
     motivos = []
     alcanza = math.isfinite(mejora) and mejora >= m.mejora_minima
     if not math.isfinite(mejora):
         motivos.append("No se pudo medir la diferencia.")
+    elif mejora <= 0:
+        motivos.append(f"El nuevo no es mejor que el actual ({mejora:+.1%}).")
     elif not alcanza:
         motivos.append(
-            f"La diferencia ({mejora:+.1%}) no llega a la mejora mínima acordada "
-            f"({m.mejora_minima:.0%})."
+            # Se redondea hacia abajo: 1.96% no debe leerse como «2.0% no llega a 2%».
+            f"La diferencia ({math.floor(mejora * 1000) / 10:+.1f}%) no llega a la mejora mínima "
+            f"acordada ({m.mejora_minima * 100:g}%)."
         )
-    if certeza < CERTEZA:
+    if certeza < pedida and mejora > 0:
         motivos.append(
-            f"La certeza de que mejora es {certeza:.0%} y se pide {CERTEZA:.0%}: "
-            "puede ser casualidad."
+            f"La certeza de que mejora es {math.floor(certeza * 100)}% y se pide "
+            f"{math.ceil(round(pedida * 100, 6))}%: puede ser casualidad."
         )
         if alcanza and len(por_corte) < 5:
+            cuantos = "un solo corte" if len(por_corte) == 1 else f"sólo {len(por_corte)} cortes"
             motivos.append(
-                f"Con sólo {len(por_corte)} cortes es difícil distinguir una mejora real: repite "
-                "la comparación cuando haya más períodos."
+                f"Con {cuantos} es difícil distinguir una mejora real: repite la comparación "
+                "cuando haya más períodos."
             )
     mayoria = ganados * 2 > len(por_corte)
     if not mayoria:
-        motivos.append(f"Sólo gana en {ganados} de {len(por_corte)} cortes.")
-    cambiar = alcanza and certeza >= CERTEZA and mayoria
+        motivos.append(f"El nuevo gana en {ganados} de {len(por_corte)} cortes: no es la mayoría.")
+    cambiar = alcanza and certeza >= pedida and mayoria
     if cambiar:
         motivos.append(
-            f"Mejora {mejora:.1%}, con una certeza de {certeza:.0%}, y gana en {ganados} de "
-            f"{len(por_corte)} cortes."
+            f"Mejora {mejora:.1%}, con una certeza de {certeza:.0%} (se pide {pedida:.0%}), y gana "
+            f"en {ganados} de {len(por_corte)} cortes."
         )
     if metricas.cumple(principal, medias["retador"], m.aceptable) is False:
         motivos.append(
             f"El nuevo no alcanza el valor aceptable en estos períodos "
             f"({metricas.texto(principal, m.aceptable)})."
         )
+    if metricas.es_mejor(principal, medias["base"], medias["retador"]):
+        motivos.append("Ojo: la línea base acierta más que el modelo nuevo en estos períodos.")
     explicacion = (
         "El modelo actual compite tal como está en producción, en períodos posteriores a su "
         "entrenamiento. El nuevo se entrena en cada corte sólo con lo que se sabía entonces."
@@ -276,6 +367,12 @@ def _resumir(
         else "Desde que se entrenó el modelo actual no han pasado suficientes períodos para "
         "probarlo tal como está. Se comparan las dos recetas, entrenadas igual en cada corte."
     )
+    if probados > 1:
+        explicacion += (
+            f" El nuevo es el mejor de {probados} candidatos, y el mejor de varios siempre parece "
+            f"un poco mejor de lo que es: por eso se pide una certeza de {pedida:.0%} y no de "
+            f"{CERTEZA:.0%}."
+        )
     return {
         "metrica": principal,
         "modo": "congelado" if congelado else "receta",
@@ -286,12 +383,19 @@ def _resumir(
         "mejora": mejora,
         "mejora_minima": m.mejora_minima,
         "probabilidad": certeza,
+        "certeza_pedida": pedida,
+        "candidatos_probados": probados,
         "cortes_ganados": int(ganados),
         "por_corte": por_corte,
         "filas": len(unida),
         "recomendacion": "cambiar" if cambiar else "mantener",
         "motivos": motivos,
     }
+
+
+def certeza_pedida(probados: int) -> float:
+    """Certeza que se exige para cambiar cuando el nuevo ganó entre ``probados`` candidatos."""
+    return 1 - (1 - CERTEZA) / max(1, probados)
 
 
 def certeza_entre_cortes(diferencias: list[float]) -> float:

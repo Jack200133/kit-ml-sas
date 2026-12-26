@@ -30,11 +30,12 @@ from .errores import ErrorDatos
 from .modelo import Modelo
 from .periodos import Periodo
 
-_MINIMO_PSI = 30
+_MINIMO = 30  # con menos filas, un cambio de porcentajes es puro azar
 
 RECOMENDACIONES = {
     "nada": "No hay que hacer nada: el modelo sigue dentro de lo acordado.",
-    "esperar": "Todavía no hay resultados reales posteriores al entrenamiento para comparar.",
+    "esperar": "Faltan resultados reales posteriores al entrenamiento: habrá una primera medición "
+    "cuando lleguen.",
     "revisar_datos": "Revisa los datos de entrada antes de tocar el modelo.",
     "reentrenar": "Conviene reentrenar y comparar: mlsas reentrenar",
 }
@@ -59,9 +60,10 @@ def monitorear(
     avisos += [f"{x.donde}: {x.mensaje}" for x in hallazgos if x.gravedad == "aviso"]
 
     alertas = [*de_desempeno, *de_entradas]
-    if de_desempeno:
+    malos = _periodos_malos(p, desempeno) if de_desempeno else []
+    if de_desempeno and len(malos) != 1:
         recomendacion = "reentrenar"
-    elif de_entradas:
+    elif de_desempeno or de_entradas:
         recomendacion = "revisar_datos"
     elif not desempeno["periodos"]:
         recomendacion = "esperar"
@@ -72,6 +74,11 @@ def monitorear(
         texto = (
             "El error pasó el límite y además cambiaron los datos de entrada: revisa primero la "
             "extracción. Si los datos están bien, reentrena: mlsas reentrenar"
+        )
+    elif malos and recomendacion == "revisar_datos":
+        texto = (
+            f"El problema viene de un solo período, {malos[0]}: confirma que sus datos llegaron "
+            "completos y si hubo algo fuera de lo común. Reentrena sólo si se repite."
         )
     resultado = {
         "caso": p.nombre,
@@ -124,7 +131,7 @@ def _desempeno(
     except ErrorDatos:
         return vacio, []
     preparada = modelo.receta.preparar(base.df)
-    tabla, fuente = _evaluadas(p, modelo, ficha, preparada, ultimo)
+    tabla = _evaluadas(p, modelo, ficha, preparada, ultimo)
     if tabla.empty:
         return vacio, []
 
@@ -169,14 +176,33 @@ def _desempeno(
         "ventana": texto,
         "filas": len(ventana),
         "periodos": periodos[-26:],
-        "fuente": fuente,
+        "fuente": _fuente(ventana["entregada"]),
     }
     return vacio, alertas
 
 
+def _periodos_malos(p: Proyecto, d: dict[str, Any]) -> list[str]:
+    """Períodos de la ventana que por sí solos pasan el límite o pierden contra la línea base.
+
+    Una carga a medias arruina un período y con él el promedio. Reentrenar con eso le enseñaría
+    el error al modelo, así que un solo período malo se investiga y dos ya son una tendencia.
+    """
+    cuantos = p.monitoreo.periodos_evaluacion
+    if cuantos <= 1:  # el proyecto pidió decidir con un solo período
+        return []
+    return [
+        x["periodo"]
+        for x in d["periodos"][-cuantos:]
+        # Con todo el período en cero, el WAPE ni siquiera se puede calcular.
+        if not math.isfinite(x["modelo"])
+        or metricas.cumple(d["metrica"], x["modelo"], d["limite"]) is False
+        or metricas.es_mejor(d["metrica"], x["base"], x["modelo"])
+    ]
+
+
 def _evaluadas(
     p: Proyecto, modelo: Modelo, ficha: dict[str, Any], df: pd.DataFrame, ultimo: Periodo
-) -> tuple[pd.DataFrame, str]:
+) -> pd.DataFrame:
     """Predicción, real y línea base de los períodos que el campeón no vio al entrenar."""
     receta = modelo.receta
     desde = modelo.entrenado_hasta
@@ -201,10 +227,10 @@ def _evaluadas(
             calculadas.append(validacion.Corte(str(periodo), "monitoreo", origen, (periodo,)))
             periodo = periodo.mas(-1)
     if not calculadas:
-        return pd.DataFrame(), ""
+        return pd.DataFrame()
 
     llave = [*p.llave, "horizonte"]
-    partes, reemplazadas = [], 0
+    partes = []
     for corte in reversed(calculadas):
         if receta.es_pronostico:
             tabla = modelo.predecir(df, corte.origen)
@@ -213,7 +239,7 @@ def _evaluadas(
             if not evalua.any():
                 continue
             tabla = modelo.estimador.predecir(df[evalua])
-        tabla = con_real(receta, df, ultimo, tabla, corte)
+        tabla = con_real(receta, df, ultimo, prediccion.en_rango(p.datos, tabla), corte)
         if tabla.empty:
             continue
         de_base = evaluar_base(p, receta, df, corte, ultimo)
@@ -221,36 +247,36 @@ def _evaluadas(
         tabla = tabla.merge(
             de_base[columnas].rename(columns={"prediccion": "base"}), on=llave, how="inner"
         )
-        if not emitidas.empty:
-            tabla, cuantas = _usar_emitidas(p, tabla, emitidas, corte)
-            reemplazadas += cuantas
-        partes.append(tabla)
-    if not partes:
-        return pd.DataFrame(), ""
-    total = sum(len(x) for x in partes)
-    fuente = "recalculada"
-    if reemplazadas:
-        fuente = "entregada" if reemplazadas == total else "entregada y recalculada"
-    return pd.concat(partes, ignore_index=True), fuente
+        partes.append(_usar_emitidas(p, tabla, emitidas, corte))
+    return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()
+
+
+def _fuente(entregada: pd.Series) -> str:
+    if entregada.all():
+        return "entregada"
+    return "entregada y recalculada" if entregada.any() else "recalculada"
 
 
 def _usar_emitidas(
     p: Proyecto, tabla: pd.DataFrame, emitidas: pd.DataFrame, corte: validacion.Corte
-) -> tuple[pd.DataFrame, int]:
+) -> pd.DataFrame:
     """Prefiere el número que de verdad se entregó, si se guardó para ese mismo origen."""
+    tabla = tabla.assign(entregada=False)
+    if emitidas.empty:
+        return tabla
     llave = [*p.llave, "horizonte"]
     cuando = corte.origen if p.es_pronostico else corte.periodos[0]
     propias = emitidas[pd.to_datetime(emitidas["corte"]) == pd.Timestamp(cuando.inicio)]
     if propias.empty or any(c not in propias for c in llave):
-        return tabla, 0
-    propias = propias[[*llave, "prediccion"]].rename(columns={"prediccion": "entregada"}).copy()
+        return tabla
+    propias = propias[[*llave, "prediccion"]].rename(columns={"prediccion": "salio"}).copy()
     for columna in p.datos.entidad:
         propias[columna] = texto_clave(propias[columna])
     propias = propias.drop_duplicates(llave)
     unida = tabla.merge(propias, on=llave, how="left")
-    hay = unida["entregada"].notna()
-    unida.loc[hay, "prediccion"] = unida.loc[hay, "entregada"]
-    return unida.drop(columns="entregada"), int(hay.sum())
+    unida["entregada"] = unida["salio"].notna()
+    unida["prediccion"] = unida["salio"].fillna(unida["prediccion"])
+    return unida.drop(columns="salio")
 
 
 # --- 2. ¿los datos se parecen? --------------------------------------------------------------
@@ -285,14 +311,14 @@ def _entradas(
             continue
         serie = recientes[columna]
         cambio, nuevas = comparar_columna(antes, serie, ref.get("filas"))
-        vacios = _vacios(serie)
+        vacios = _vacios(antes, serie)
         problemas = []
         if cambio is not None and cambio > m.psi_alerta:
             problemas.append(f"cambió su distribución (PSI {cambio:.2f})")
-        if vacios - antes["vacios"] > m.faltantes_alerta:
+        if len(serie) >= _MINIMO and vacios - antes["vacios"] > m.faltantes_alerta:
             problemas.append(f"vacíos: {antes['vacios']:.0%} antes, {vacios:.0%} ahora")
         if nuevas > 0.05:
-            problemas.append(f"{nuevas:.0%} de las filas trae categorías que no existían")
+            problemas.append(f"{nuevas:.0%} más de filas con categorías nuevas o antes muy raras")
         alertas += [f"{columna}: {x}." for x in problemas]
         fichas.append(
             {
@@ -308,7 +334,10 @@ def _entradas(
     return fichas, alertas, avisos
 
 
-def _vacios(serie: pd.Series) -> float:
+def _vacios(antes: dict[str, Any], serie: pd.Series) -> float:
+    if antes["tipo"] in ("número", "valores"):
+        # Un texto que no se entiende como número le llega vacío al modelo.
+        return float(pd.to_numeric(serie, errors="coerce").isna().mean())
     if pd.api.types.is_numeric_dtype(serie) or pd.api.types.is_datetime64_any_dtype(serie):
         return float(serie.isna().mean())
     return float((texto_clave(serie) == SIN_DATO).mean())
@@ -320,16 +349,15 @@ def comparar_columna(
     """PSI contra el entrenamiento y parte de filas con categorías nuevas.
 
     Con pocas filas el PSI sale alto por puro azar: con 50 filas pasa de 0.10 ocho de cada diez
-    veces sin que nada haya cambiado. Por eso vale 0 mientras no supere lo que el azar explica
-    en 99 de cada 100 casos.
+    veces sin que nada haya cambiado. Por eso vale 0 mientras el azar baste para explicarlo.
     """
-    if antes["tipo"] == "calendario":
+    if antes["tipo"] in ("calendario", "pocos"):
         return None, 0.0
     nuevas = 0.0
     if antes["tipo"] == "número":
         limpio = pd.to_numeric(serie, errors="coerce").dropna().to_numpy(dtype=float)
         filas = len(limpio)
-        if filas < _MINIMO_PSI:
+        if filas < _MINIMO:
             return None, 0.0
         lugar = np.searchsorted(np.asarray(antes["bordes"]), limpio, side="right")
         ahora = np.bincount(lugar, minlength=len(antes["partes"])) / filas
@@ -340,7 +368,7 @@ def comparar_columna(
         else:
             valores = texto_clave(serie)
         filas = len(valores)
-        if filas < _MINIMO_PSI:
+        if filas < _MINIMO:
             return None, 0.0
         conteo = valores.value_counts(normalize=True)
         nombres = list(antes["partes"])
@@ -351,16 +379,22 @@ def comparar_columna(
         nuevas = max(0.0, resto_ahora - resto_antes)
         ahora = np.append(conocidas, resto_ahora)
         esperado = np.append(previas, resto_antes)
-    psi = indice_estabilidad(esperado, ahora, filas)
-    return (psi if psi > _ruido(esperado, filas, filas_antes) else 0.0), nuevas
+    azar = _es_azar(esperado, ahora, filas, filas_antes)
+    return (0.0 if azar else indice_estabilidad(esperado, ahora, filas)), nuevas
 
 
-def _ruido(esperado: np.ndarray, filas: int, filas_antes: int | None) -> float:
-    """PSI que se vería por azar, sin ningún cambio, en 99 de cada 100 casos."""
+def _es_azar(antes: np.ndarray, ahora: np.ndarray, filas: int, filas_antes: int | None) -> bool:
+    """¿Una diferencia así saldría sin ningún cambio? (prueba ji cuadrada)
+
+    Se exige 999 de cada 1,000: cada corrida mira muchas columnas, y con 99 de cada 100 habría
+    una alarma falsa cada pocas semanas.
+    """
     from scipy.stats import chi2
 
-    libres = max(1, int(np.count_nonzero(esperado)) - 1)
-    return float(chi2.ppf(0.99, libres)) * (1 / filas + (1 / filas_antes if filas_antes else 0.0))
+    libres = max(1, int(np.count_nonzero(antes)) - 1)
+    equivalentes = 1 / (1 / filas + (1 / filas_antes if filas_antes else 0.0))
+    distancia = ((ahora - antes) ** 2 / np.maximum(antes, 0.5 / filas)).sum()
+    return bool(equivalentes * distancia < chi2.ppf(0.999, libres))
 
 
 def indice_estabilidad(antes: np.ndarray, ahora: np.ndarray, filas: int) -> float:

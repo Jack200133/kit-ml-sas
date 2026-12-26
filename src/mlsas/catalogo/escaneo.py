@@ -24,7 +24,7 @@ from ..sas.sesion import Sesion, abrir
 from . import automatico, carpetas, codigos
 from .almacen import Catalogo
 from .nombres import agrupar, es_familia, nombre_archivo, separar
-from .texto import contar
+from .texto import contar, una_linea
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -101,7 +101,7 @@ def escanear(
 
 def como_texto(d: dict[str, Any]) -> str:
     hechos = [
-        f"{contar(d['tablas'], 'tabla')} de {d['libreria']}, guardadas en {d['carpeta']}/auto"
+        f"{contar(d['tablas'], 'tabla')} de {d['libreria']}. Quedó en {d['carpeta']}/auto"
     ]
     for titulo, nombres in (
         ("Nuevas", d["altas"]),
@@ -356,7 +356,7 @@ def texto(valor: Any) -> str:
         return str(valor.isoformat())[:19]
     if isinstance(valor, float) and valor.is_integer():
         return str(int(valor))
-    return " ".join(str(valor).split())
+    return una_linea(valor)
 
 
 def entero(valor: Any) -> int | None:

@@ -96,6 +96,7 @@ caso:
   nombre: cancelacion-clientes
   tipo: clasificacion
   descripcion: "Clientes que cancelarán en los 3 meses siguientes."
+  poblacion: "Clientes activos al cierre del mes, sin cuentas de empleados."
   decision: "A qué 500 clientes llama retención cada mes."
 
 datos:

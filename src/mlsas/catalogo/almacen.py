@@ -238,9 +238,18 @@ class Catalogo:
             f"No hay ninguna tabla {buscada} en el catálogo.", self.sugerir(buscada)
         )
 
+    def como_empezar(self) -> str:
+        """Qué hacer cuando todavía no hay ninguna tabla."""
+        if self._diccionarios:
+            return (
+                "Lo importado se usa cuando SAS confirma qué tablas existen. Sigue con: "
+                "mlsas catalogo escanear LIBRERIA"
+            )
+        return "El catálogo está vacío. Empieza con: mlsas catalogo escanear LIBRERIA"
+
     def sugerir(self, buscada: str) -> str:
         if not self.tablas:
-            return "El catálogo está vacío. Empieza con: mlsas catalogo escanear LIBRERIA"
+            return self.como_empezar()
         cortos: dict[str, str] = {}
         for tabla in self.tablas:
             cortos.setdefault(separar(tabla)[1], tabla)

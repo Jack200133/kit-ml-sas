@@ -7,17 +7,19 @@ producción, y cambiarlo pasa por la misma revisión que cualquier otro cambio.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
+from . import salida
 from .config import Proyecto
 from .errores import ErrorModelo
+from .modelo import ARCHIVO as MODELO
 from .modelo import Modelo, leer_ficha
 from .modelo import cargar as _abrir
 
 ARCHIVO = "campeon.yaml"
 CARPETA = "campeon"
+SIN_COMPARACION = "sin_comparacion"  # recomendación cuando el campeón ya no se puede medir
 _CABECERA = (
     "# Modelo en producción. Lo escriben 'mlsas proponer' y 'mlsas promover'; no lo edites.\n"
     "# Cambiarlo necesita la aprobación de una persona.\n"
@@ -35,15 +37,25 @@ def leer(p: Proyecto) -> dict[str, Any] | None:
     archivo = ruta(p)
     if not archivo.is_file():
         return None
-    ficha = yaml.safe_load(archivo.read_text(encoding="utf-8-sig"))
+    que_hacer = (
+        "Recupéralo con git. Si no usas git, borra ese archivo y vuelve a aprobar un candidato "
+        "con mlsas promover."
+    )
+    try:
+        ficha = yaml.safe_load(archivo.read_text(encoding="utf-8-sig"))
+    except (yaml.YAMLError, UnicodeDecodeError) as error:
+        raise ErrorModelo(
+            f"{ARCHIVO} no se puede leer: está dañado o quedó a medias al unir dos ramas.",
+            que_hacer,
+        ) from error
     if not ficha:
         return None
     if not isinstance(ficha, dict) or not ficha.get("version") or not ficha.get("sha256"):
-        raise ErrorModelo(
-            f"{ARCHIVO} no tiene la versión o la huella del modelo.",
-            "Recupéralo con git, o vuelve a aprobar un candidato: mlsas promover",
-        )
-    return ficha
+        raise ErrorModelo(f"{ARCHIVO} no tiene la versión o la huella del modelo.", que_hacer)
+    if not isinstance(ficha.get("aprobacion") or {}, dict):
+        raise ErrorModelo(f"{ARCHIVO} no dice bien quién aprobó el modelo.", que_hacer)
+    # Sin comillas, YAML lee 20260112 como número.
+    return ficha | {"version": str(ficha["version"]), "sha256": str(ficha["sha256"])}
 
 
 def exigir(p: Proyecto) -> dict[str, Any]:
@@ -60,7 +72,19 @@ def exigir(p: Proyecto) -> dict[str, Any]:
 def cargar(p: Proyecto) -> tuple[Modelo, dict[str, Any]]:
     """Abre el campeón, sólo si su huella es la aprobada."""
     ficha = exigir(p)
-    modelo = _abrir(carpeta(p, ficha), str(ficha["sha256"]))
+    donde = carpeta(p, ficha)
+    if not (donde / MODELO).is_file():
+        raise ErrorModelo(
+            f"Falta el archivo del modelo en producción ({donde / MODELO}).",
+            "Recupéralo con git. Si se cortó 'mlsas promover' a la mitad, repite ese comando.",
+        )
+    modelo = _abrir(donde, ficha["sha256"])
+    if modelo.version != ficha["version"]:
+        raise ErrorModelo(
+            f"{ARCHIVO} dice que está en producción {ficha['version']}, pero el archivo es de "
+            f"{modelo.version}.",
+            "Alguien lo editó a mano. Recupéralo con git, o repite la aprobación.",
+        )
     if modelo.receta.tipo != p.tipo:
         raise ErrorModelo(
             f"El modelo en producción es de {modelo.receta.tipo} y el proyecto es de {p.tipo}.",
@@ -77,12 +101,8 @@ def escribir(p: Proyecto, ficha: dict[str, Any]) -> None:
     """Reemplaza ``campeon.yaml`` de una sola vez."""
     import yaml
 
-    destino = ruta(p)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    temporal = destino.with_suffix(".tmp")
-    texto = _CABECERA + yaml.safe_dump(ficha, allow_unicode=True, sort_keys=False)
-    temporal.write_text(texto, encoding="utf-8", newline="\n")
-    os.replace(temporal, destino)
+    texto = _CABECERA + yaml.safe_dump(salida.a_json(ficha), allow_unicode=True, sort_keys=False)
+    salida.escribir_texto(ruta(p), texto)
 
 
 def abrir_candidato(p: Proyecto, version: str) -> tuple[Modelo, dict[str, Any], Path]:
@@ -92,4 +112,15 @@ def abrir_candidato(p: Proyecto, version: str) -> tuple[Modelo, dict[str, Any], 
         raise ErrorModelo(
             f"No existe el candidato {version}.", "Mira los que hay con: mlsas modelos"
         )
-    return _abrir(donde), leer_ficha(donde), donde
+    return abrir_guardado(donde, version)
+
+
+def abrir_guardado(donde: Path, version: str) -> tuple[Modelo, dict[str, Any], Path]:
+    """Abre el modelo de una carpeta y comprueba que sea de verdad el de ``version``."""
+    modelo = _abrir(donde)
+    if modelo.version != version:
+        raise ErrorModelo(
+            f"La carpeta {donde} se llama {version}, pero guarda el modelo {modelo.version}.",
+            "Alguien la copió o le cambió el nombre. Usa el candidato original: mlsas modelos",
+        )
+    return modelo, leer_ficha(donde), donde

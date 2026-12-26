@@ -33,12 +33,14 @@ def reentrenar(
         comparado = comparacion.comparar(p, nuevo.version, corte, anotar)
         resultado["comparacion"] = comparado
         cambiar, motivos = comparado["recomendacion"] == "cambiar", comparado["motivos"]
+    # 'proponer' no acepta sin un motivo un candidato que no cumple lo acordado.
+    por_que = "" if nuevo.apto else ' --motivo "..."'
     resultado |= {
         "recomendacion": "cambiar" if cambiar else "mantener",
         "motivos": motivos,
         "siguiente": (
             f"Muestra la evidencia a quien aprueba y prepara el cambio: "
-            f"mlsas proponer {nuevo.version}"
+            f"mlsas proponer {nuevo.version}{por_que}"
             if cambiar
             else "Se mantiene el modelo actual."
         ),

@@ -15,103 +15,140 @@ absolutas: sirve a una persona en una PC. Para un equipo hace falta un servidor.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
 from . import __version__, campeon, salida
 from .config import Proyecto
-from .errores import DependenciaFaltante, ErrorMLSAS, ErrorModelo
+from .errores import DependenciaFaltante, ErrorMLSAS
 from .modelo import Modelo, cargar, leer_ficha
 
 _MARCA = "mlsas_version"
+VERSION_MLFLOW = ">=3.9,<4"  # la misma del extra 'mlflow' en pyproject.toml
 
 
-def _mlflow(p: Proyecto) -> Any:
-    """Importa MLflow sin telemetría y lo apunta al servidor o a la base local."""
+def _importar() -> Any:
+    """MLflow sin telemetría ni mensajes que no le sirven a la persona."""
     os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
     os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
     os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
     try:
         import mlflow
+        import sqlalchemy  # noqa: F401  mlflow-skinny no lo trae y la base local lo necesita
     except ImportError as error:
-        raise DependenciaFaltante("mlflow", "anotar modelos", "kit-ml-sas[mlflow]") from error
+        raise DependenciaFaltante(
+            "mlflow",
+            "anotar modelos",
+            f'Instálalo con: python -m pip install "mlflow{VERSION_MLFLOW}"',
+        ) from error
     import logging
 
     logging.getLogger("mlflow").setLevel(logging.ERROR)
     logging.getLogger("alembic").setLevel(logging.ERROR)
-    local = not os.environ.get("MLFLOW_TRACKING_URI")
+    return mlflow
+
+
+def _conectar(p: Proyecto, mlflow: Any) -> None:
+    """Apunta MLflow al servidor, o a la base local, y elige el experimento del proyecto."""
     artefactos = None
-    if local:
+    servidor = os.environ.get("MLFLOW_TRACKING_URI")
+    if not servidor:
         from sqlalchemy.engine import URL
 
         carpeta = p.estado / "mlflow"
         carpeta.mkdir(parents=True, exist_ok=True)
         base = URL.create("sqlite", database=(carpeta / "mlflow.db").as_posix())
-        mlflow.set_tracking_uri(base.render_as_string())
+        servidor = base.render_as_string()
         artefactos = (carpeta / "artefactos").as_uri()
-    if mlflow.get_experiment_by_name(p.experimento) is None:
+    mlflow.set_tracking_uri(servidor)
+    # Sin esto, un servidor caído tarda más de diez minutos en fallar. Sólo vale para el primer
+    # contacto: subir el modelo sí puede tardar.
+    paciencia = {"MLFLOW_HTTP_REQUEST_TIMEOUT": "10", "MLFLOW_HTTP_REQUEST_MAX_RETRIES": "1"}
+    propias = {k: v for k, v in paciencia.items() if k not in os.environ}
+    os.environ.update(propias)
+    try:
+        existe = mlflow.get_experiment_by_name(p.experimento)
+    finally:
+        for clave in propias:
+            del os.environ[clave]
+    if existe is None:
         mlflow.create_experiment(p.experimento, artifact_location=artefactos)
     mlflow.set_experiment(p.experimento)
-    return mlflow
-
-
-def _carpeta(p: Proyecto, version: str) -> Path:
-    candidato = p.ruta("modelos", "candidatos", version)
-    if (candidato / "ficha.json").is_file():
-        return candidato
-    actual = campeon.leer(p)
-    if actual and actual["version"] == version:
-        return campeon.carpeta(p, actual)
-    raise ErrorModelo(f"No existe el modelo {version}.", "Mira los que hay con: mlsas modelos")
 
 
 def registrar(p: Proyecto, version: str) -> dict[str, Any]:
     """Anota ``version`` y le pone el alias que le toca. Repetirlo no crea duplicados."""
-    carpeta = _carpeta(p, version)
-    ficha = leer_ficha(carpeta)
     actual = campeon.leer(p)
     es_campeon = bool(actual and actual["version"] == version)
-    mlflow = _mlflow(p)
+    if actual and es_campeon:
+        campeon.cargar(p)  # sólo se anota como aprobado el archivo que se aprobó
+        carpeta = campeon.carpeta(p, actual)
+    else:
+        _, _, carpeta = campeon.abrir_candidato(p, version)
+    ficha = leer_ficha(carpeta)
+    mlflow = _importar()
+    try:
+        # MLflow escribe avisos en la salida estándar, donde --json sólo admite el resultado.
+        with contextlib.redirect_stdout(sys.stderr):
+            return _registrar(p, mlflow, version, carpeta, ficha, actual if es_campeon else None)
+    except mlflow.exceptions.MlflowException as error:
+        detalle = re.sub(r"://[^/@\s]+@", "://", str(error).splitlines()[0])
+        if len(detalle) > 300:
+            detalle = detalle[:300] + "..."
+        raise ErrorMLSAS(
+            f"MLflow no aceptó el registro: {detalle}",
+            "Revisa que MLFLOW_TRACKING_URI sea la dirección correcta, que el servidor esté "
+            "encendido y que tu usuario pueda escribir en él. Los nombres de la sección registro "
+            "de proyecto.yaml no pueden llevar / ni :",
+        ) from error
+
+
+def _registrar(
+    p: Proyecto,
+    mlflow: Any,
+    version: str,
+    carpeta: Path,
+    ficha: dict[str, Any],
+    aprobado: dict[str, Any] | None,
+) -> dict[str, Any]:
+    _conectar(p, mlflow)
     cliente = mlflow.MlflowClient()
     nombre = p.nombre_registro
-    try:
-        previa = _buscar(cliente, nombre, version)
-        numero = previa or _crear(p, mlflow, carpeta, ficha, nombre, version)
-        etiquetas = {
-            _MARCA: version,
-            "veredicto": ficha.get("veredicto") or "",
-            "entrenado_hasta": ficha.get("entrenado_hasta") or "",
-            "sha256": ficha.get("sha256") or "",
+    previa = _buscar(cliente, nombre, version)
+    numero = previa or _crear(p, mlflow, carpeta, ficha, nombre, version)
+    etiquetas = {
+        _MARCA: version,
+        "veredicto": ficha.get("veredicto") or "",
+        "entrenado_hasta": ficha.get("entrenado_hasta") or "",
+        "sha256": ficha.get("sha256") or "",
+    }
+    if aprobado:
+        aprobacion = aprobado.get("aprobacion") or {}
+        etiquetas |= {
+            "aprobado_por": aprobacion.get("por") or aprobacion.get("medio") or "",
+            "aprobado_el": aprobacion.get("fecha") or "",
         }
-        if es_campeon and actual:
-            aprobacion = actual.get("aprobacion") or {}
-            etiquetas |= {
-                "aprobado_por": aprobacion.get("por") or aprobacion.get("medio") or "",
-                "aprobado_el": aprobacion.get("fecha") or "",
-            }
-        for clave, valor in etiquetas.items():
-            cliente.set_model_version_tag(nombre, numero, clave, str(valor))
-        alias = _poner_alias(cliente, nombre, numero, es_campeon)
-    except mlflow.exceptions.MlflowException as error:
-        raise ErrorMLSAS(
-            f"MLflow no aceptó el registro: {str(error).splitlines()[0]}",
-            "Revisa MLFLOW_TRACKING_URI y que tu usuario pueda escribir en ese servidor.",
-        ) from error
+    for clave, valor in etiquetas.items():
+        cliente.set_model_version_tag(nombre, numero, clave, str(valor))
     return {
         "version": version,
         "modelo": nombre,
         "numero": int(numero),
-        "alias": alias,
+        "alias": _poner_alias(cliente, nombre, numero, aprobado is not None),
         "nuevo": previa is None,
         "servidor": _sin_clave(mlflow.get_tracking_uri()),
     }
 
 
 def _buscar(cliente: Any, nombre: str, version: str) -> str | None:
-    for encontrada in cliente.search_model_versions(f"name='{nombre}'"):
+    comilla = '"' if "'" in nombre else "'"
+    for encontrada in cliente.search_model_versions(f"name={comilla}{nombre}{comilla}"):
         if (encontrada.tags or {}).get(_MARCA) == version:
             return str(encontrada.version)
     return None

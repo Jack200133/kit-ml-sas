@@ -75,15 +75,19 @@ def probar_cruces(
             continue
         con = texto(cruce.get("con")).upper()
         try:
-            pares = columnas_del_cruce(texto(cruce.get("por")))
-            otra = _otra_tabla(catalogo, con, pares, rango)
+            nombre = catalogo.resolver(con)
+            comunes = _columnas(catalogo, ficha.tabla) & _columnas(catalogo, nombre)
+            pares, del_corte = columnas_del_cruce(texto(cruce.get("por")), comunes)
+            otra = _otra_tabla(catalogo, nombre, pares, rango)
+            if del_corte and otra == (nombre, "1=1"):
+                raise ErrorConfiguracion("la ficha de esa tabla no dice cómo se filtra el corte")
         except ErrorConfiguracion as error:
             avisos.append(f"No se probó el cruce con {con}: {error.mensaje}")
             continue
         filas, con_pareja, maximo, total = fuente.fila(
             consultas.cobertura((fuente.tabla, fuente.donde), otra, pares)
         )
-        resultado = f"{porcentaje(con_pareja, filas)} de las filas encuentra pareja"
+        resultado = f"filas que encuentran pareja: {porcentaje(con_pareja, filas)}"
         if maximo > 1:
             promedio = total / max(con_pareja, 1)
             resultado += f"; DUPLICA: hasta {maximo:,} por llave, {promedio:.1f} en promedio"
@@ -92,16 +96,20 @@ def probar_cruces(
         else:
             resultado += "; no duplica"
         detalle = ", ".join(a if a == b else f"{a}={b}" for a, b in pares)
+        detalle += " en el mismo corte" if otra[1] != "1=1" else ""
         salida.append({"prueba": f"cruce {con}", "detalle": detalle, "resultado": resultado})
     return salida
 
 
+def _columnas(catalogo: Catalogo, tabla: str) -> set[str]:
+    return {c["columna"] for c in catalogo.leer(tabla, "columnas")}
+
+
 def _otra_tabla(
-    catalogo: Catalogo, con: str, pares: list[tuple[str, str]], rango: Rango | None
+    catalogo: Catalogo, nombre: str, pares: list[tuple[str, str]], rango: Rango | None
 ) -> tuple[str, str]:
     """Tabla y filtro del otro lado del cruce, en el mismo corte si guarda historia."""
-    nombre = catalogo.resolver(con)
-    existentes = {c["columna"] for c in catalogo.leer(nombre, "columnas")}
+    existentes = _columnas(catalogo, nombre)
     faltan = [b for _, b in pares if existentes and b not in existentes]
     if faltan:
         raise ErrorConfiguracion(f"{nombre} no tiene {', '.join(faltan)}")

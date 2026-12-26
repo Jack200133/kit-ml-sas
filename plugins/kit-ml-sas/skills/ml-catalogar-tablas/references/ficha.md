@@ -34,6 +34,8 @@ En este orden, porque es el orden en que evitan errores:
 
 `cardinalidad` se lee desde esta tabla hacia la otra: `n:1` es buscar un dato en un maestro (seguro); `1:n` y `n:n` multiplican filas, y entonces `antes` debe decir cómo resumir primero.
 
+En `por` van las columnas; si no se llaman igual, `COD = COD_PRODUCTO`. Si además hay que unir por fecha y cada tabla la guarda distinto, escribe `ID_CLIENTE y mes`, en minúsculas: el kit entiende «el mismo corte» y no busca una columna con ese nombre.
+
 `reescribe_historia: si` es una advertencia para modelos: si los meses viejos se corrigen después, el modelo entrena con valores que en su momento nadie tenía.
 
 ## Tipos de corte

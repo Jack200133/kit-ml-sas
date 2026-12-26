@@ -25,7 +25,7 @@ no la supera, no vale la pena.
 
 La medida es el **WAPE**: la suma de los errores dividida entre la venta total. Un WAPE de 0.20
 significa que, por cada 100 unidades vendidas, el pronóstico se equivocó en 20. Compras acepta
-hasta 0.24; desde 0.30 hay que avisar.
+hasta 0.28; desde 0.32 hay que avisar.
 
 ## Lo que hay que saber de los datos
 

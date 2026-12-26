@@ -1,0 +1,74 @@
+# La corrida periódica en Docker. Los comandos se escriben en la carpeta del proyecto:
+#   Construir:       docker compose -f despliegue/docker/compose.yaml build correr
+#   Correr una vez:  docker compose -f despliegue/docker/compose.yaml run --rm correr
+#   Otro comando:    docker compose -f despliegue/docker/compose.yaml run --rm correr estado
+# El horario lo pone el servidor (cron, systemd o el Programador de tareas).
+
+name: {{nombre}}
+
+services:
+  correr:
+    image: ${MLSAS_IMAGEN:-mlsas-{{nombre}}:local}
+    build:
+      context: ../..
+      dockerfile: despliegue/docker/Dockerfile
+      args:
+        # Si la red sale por un proxy. El Dockerfile no necesita declararlos.
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+        ESPEJO_APT: ${ESPEJO_APT:-http://deb.debian.org}
+    profiles: [manual]  # para que "docker compose up" no lo arranque sin querer
+    user: "${MLSAS_UID:-10001}:${MLSAS_GID:-10001}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      SAS_CLAVE_ARCHIVO: /run/secrets/sas_clave
+    secrets: [sas_clave]
+    volumes:
+      # Datos, reportes y el registro de lo que ya se corrió. Para verlos sin entrar a Docker,
+      # pon en MLSAS_DATOS una carpeta del servidor.
+      - ${MLSAS_DATOS:-datos}:/datos
+      # Servidor, usuario y avisos. Se monta en vez de usar env_file porque Compose cambia los
+      # valores que tienen $ o comillas. La clave no va aquí, sino en claves/sas_clave.txt.
+      - type: bind
+        source: ../../.env
+        target: /proyecto/.env
+        read_only: true
+        bind: {create_host_path: false}  # si falta .env, que falle; no que cree una carpeta
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 60s
+
+  # Opcional: servidor de MLflow para el equipo.
+  #   docker compose -f despliegue/docker/compose.yaml up -d mlflow     http://localhost:5000
+  # Quien registra modelos pone MLFLOW_TRACKING_URI=http://localhost:5000 en su .env. No pide
+  # clave: por eso sólo se ve desde este equipo. Para abrirlo, ponlo detrás de algo que sí la pida.
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.19.0
+    profiles: [panel]
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --artifacts-destination=/mlflow/artefactos
+      - --allowed-hosts=localhost:*,127.0.0.1:*
+    ports: ["127.0.0.1:5000:5000"]
+    volumes:
+      - mlflow:/mlflow
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+secrets:
+  sas_clave:
+    file: ./claves/sas_clave.txt
+
+volumes:
+  # "docker compose down -v" los borra.
+  datos:
+  mlflow:

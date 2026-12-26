@@ -1,7 +1,8 @@
 """Impide que dos corridas del mismo proyecto se pisen.
 
-Es un archivo con el proceso y la hora. Si la corrida que lo dejó ya no existe, o es muy vieja,
-se ignora: un apagón no debe dejar el proyecto bloqueado.
+La reserva la lleva el sistema operativo sobre un archivo abierto, no el archivo en sí: si la
+corrida muere por un apagón o alguien termina el proceso, el sistema la suelta solo y el proyecto
+nunca queda bloqueado. Lo que hay escrito dentro es para que una persona sepa quién lo tiene.
 """
 
 from __future__ import annotations
@@ -13,82 +14,94 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
-from .errores import EnMarcha
+from .errores import EnMarcha, ErrorMLSAS
+from .salida import leer_json
 
-_HORAS = 12
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+    import fcntl
+
+# En Windows los bytes reservados no se pueden leer desde otro proceso. Se reserva uno muy lejos
+# del contenido para que quien espera pueda leer quién está corriendo.
+_LUGAR = 1 << 30
 
 
 @contextmanager
 def tomar(ruta: Path, que: str) -> Iterator[None]:
-    """Reserva ``ruta`` mientras dure el bloque."""
+    """Reserva ``ruta`` mientras dure el bloque; si otro proceso la tiene, :class:`EnMarcha`."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    for intento in (1, 2):
-        try:
-            descriptor = os.open(ruta, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            dueno = _leer(ruta)
-            if intento == 1 and _abandonado(ruta, dueno):
-                ruta.unlink(missing_ok=True)
-                continue
-            raise EnMarcha(
-                f"Ya hay una corrida en marcha ({dueno.get('que', 'desconocida')}, "
-                f"desde {dueno.get('inicio', '?')}).",
-                f"Espera a que termine. Si estás seguro de que se cayó, borra {ruta}.",
-            ) from None
-    with os.fdopen(descriptor, "w", encoding="utf-8") as archivo:
-        json.dump(
-            {
-                "que": que,
-                "proceso": os.getpid(),
-                "equipo": socket.gethostname(),
-                "inicio": time.strftime("%Y-%m-%d %H:%M"),
-            },
-            archivo,
-            ensure_ascii=False,
-        )
+    descriptor = _reservar(ruta)
     try:
+        ficha = {
+            "que": que,
+            "proceso": os.getpid(),
+            "equipo": socket.gethostname(),
+            "inicio": time.strftime("%Y-%m-%d %H:%M"),
+        }
+        os.ftruncate(descriptor, 0)
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        os.write(descriptor, json.dumps(ficha, ensure_ascii=False).encode("utf-8"))
         yield
     finally:
+        _soltar(ruta, descriptor)
+
+
+def _reservar(ruta: Path) -> int:
+    while True:
+        descriptor = os.open(ruta, os.O_RDWR | os.O_CREAT, 0o666)
+        try:
+            _bloquear(descriptor)
+        except (BlockingIOError, PermissionError):
+            os.close(descriptor)
+            raise EnMarcha(*_quien(ruta)) from None
+        except OSError as error:
+            os.close(descriptor)
+            raise ErrorMLSAS(
+                f"La carpeta {ruta.parent} no permite reservar archivos (error {error.errno}).",
+                "Suele pasar en algunas carpetas de red. Define MLSAS_TRABAJO con una carpeta "
+                "del disco local.",
+            ) from error
+        # Quien lo tenía pudo borrarlo entre que se abrió y se reservó: esa reserva no vale.
+        try:
+            if os.path.samestat(os.fstat(descriptor), ruta.stat()):
+                return descriptor
+        except FileNotFoundError:
+            pass
+        os.close(descriptor)
+
+
+def _bloquear(descriptor: int) -> None:
+    if msvcrt is None:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        os.lseek(descriptor, _LUGAR, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+
+
+def _soltar(ruta: Path, descriptor: int) -> None:
+    if msvcrt is None:
+        # Se borra antes de soltarlo: después podría ser ya el archivo de otra corrida.
         ruta.unlink(missing_ok=True)
-
-
-def _leer(ruta: Path) -> dict:
+        os.close(descriptor)
+        return
+    os.lseek(descriptor, _LUGAR, os.SEEK_SET)
+    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    os.close(descriptor)
     try:
-        return json.loads(ruta.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+        ruta.unlink(missing_ok=True)
+    except PermissionError:  # Windows no borra un archivo abierto: ya lo tomó otra corrida
+        pass
 
 
-def _abandonado(ruta: Path, dueno: dict) -> bool:
-    try:
-        if time.time() - ruta.stat().st_mtime > _HORAS * 3600:
-            return True
-    except OSError:
-        return True
-    if dueno.get("equipo") != socket.gethostname() or not dueno.get("proceso"):
-        return False
-    return not _vive(int(dueno["proceso"]))
-
-
-def _vive(proceso: int) -> bool:
-    if os.name == "nt":
-        # En Windows os.kill(pid, 0) termina el proceso en vez de preguntar por él.
-        import ctypes
-
-        nucleo = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        abierto = nucleo.OpenProcess(0x1000, False, proceso)
-        if not abierto:
-            return False
-        codigo = ctypes.c_ulong()
-        nucleo.GetExitCodeProcess(abierto, ctypes.byref(codigo))
-        nucleo.CloseHandle(abierto)
-        return codigo.value == 259
-    try:
-        os.kill(proceso, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def _quien(ruta: Path) -> tuple[str, str]:
+    dueno: dict[str, Any] = leer_json(ruta) or {}
+    return (
+        f"Ya hay una corrida en marcha ({dueno.get('que', 'desconocida')}, "
+        f"desde {dueno.get('inicio', '?')}).",
+        "Espera a que termine. Si se quedó colgada, termina el proceso "
+        f"{dueno.get('proceso', '?')} del equipo {dueno.get('equipo', '?')}.",
+    )

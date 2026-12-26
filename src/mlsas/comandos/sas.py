@@ -92,11 +92,12 @@ def _librerias(args: argparse.Namespace) -> int:
 
 def _tablas(args: argparse.Namespace) -> int:
     from .. import salida
+    from ..catalogo.texto import una_linea
     from ..sas import sesion
 
     p = cargar(args)
     with sesion.abrir(p) as s:
-        tablas = s.tablas(args.libreria)
+        tablas = [x | {"etiqueta": una_linea(x["etiqueta"])} for x in s.tablas(args.libreria)]
     resto = ("etiqueta", "modificada")
     if args.contiene:
         buscado = args.contiene.lower()
@@ -113,6 +114,7 @@ def _tablas(args: argparse.Namespace) -> int:
 
 def _columnas(args: argparse.Namespace) -> int:
     from .. import salida
+    from ..catalogo.texto import una_linea
     from ..errores import ErrorConfiguracion
     from ..sas import sesion
 
@@ -124,7 +126,9 @@ def _columnas(args: argparse.Namespace) -> int:
         )
     p = cargar(args)
     with sesion.abrir(p) as s:
-        columnas = s.columnas(libreria, tabla)
+        columnas = [
+            x | {"etiqueta": una_linea(x["etiqueta"])} for x in s.columnas(libreria, tabla)
+        ]
     campos = ("nombre", "tipo", "largo", "formato", "etiqueta")
     filas = [["" if x[c] is None else x[c] for c in campos] for x in columnas]
     emitir(args, columnas, salida.tabla(campos, filas))
@@ -142,7 +146,11 @@ def _revisar(args: argparse.Namespace) -> int:
         conjunto = carpetas.get(archivo.resolve().parent, p.sas.entrenamiento)
         codigo = extraccion.leer_codigo(archivo)
         valores = extraccion.macros(p, conjunto, corte)
-        hallazgos[str(archivo)] = extraccion.revisar_codigo(p, codigo, archivo.name, valores)
+        # Fuera de las carpetas del proyecto no se exige encabezado: el programa puede ser de EG.
+        propio = archivo.resolve().parent in carpetas
+        encabezado = extraccion.revisar_encabezado(archivo) if propio else []
+        revisado = extraccion.revisar_codigo(p, codigo, archivo.name, valores)
+        hallazgos[str(archivo)] = encabezado + revisado
     malo = any(salida.hay_errores(x) for x in hallazgos.values())
     partes = []
     for archivo, lista in hallazgos.items():
@@ -161,7 +169,11 @@ def _programas(rutas: list[str]) -> list[Path]:
         elif ruta.is_file():
             archivos.append(ruta)
         else:
-            raise ErrorConfiguracion(f"No existe {ruta}.")
+            raise ErrorConfiguracion(
+                f"No existe {ruta}.",
+                "Revisa el nombre. Los programas del proyecto están en sas/, por ejemplo: "
+                "mlsas sas revisar sas/historia",
+            )
     if not archivos:
         raise ErrorConfiguracion("No hay programas .sas en esa carpeta.")
     return archivos
@@ -186,7 +198,7 @@ def _egp(args: argparse.Namespace) -> int:
         # Una carpeta por .egp: dos proyectos tienen tareas con el mismo número y nombre.
         nombre = re.sub(r"[^\w-]+", "_", archivo.stem).strip("_").lower() or "proyecto"
         carpeta = p.ruta("sas", "referencia", nombre)
-        egp.guardar(tareas, carpeta, archivo.name)
+        egp.guardar(tareas, carpeta, archivo.name, anotar(args))
         anotar(args)(f"{len(tareas)} programas en {carpeta}. Empieza por INDICE.md.")
     datos = [
         {"orden": t.orden, "nombre": t.nombre, "tipo": t.tipo, "estado": t.estado,

@@ -20,6 +20,12 @@ from ..errores import ErrorMLSAS
 
 _UTF16 = (b"\xff\xfe", b"\xfe\xff")  # así guarda Excel el «texto Unicode»
 _ACENTOS = dict.fromkeys(range(0x0300, 0x0370))
+# Una etiqueta la escribe cualquiera: los controles descomponen la pantalla y los invisibles
+# esconden frases que una persona no ve y un agente sí lee.
+_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_INVISIBLES = re.compile(
+    "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e0fff]"
+)
 
 
 def plano(valor: object) -> str:
@@ -35,8 +41,15 @@ def normal(valor: object) -> str:
 
 
 def una_linea(valor: object) -> str:
-    """Sin saltos de línea ni espacios repetidos."""
-    return "" if valor is None else " ".join(str(valor).split())
+    """Sin saltos de línea, espacios repetidos, caracteres de control ni invisibles."""
+    if valor is None:
+        return ""
+    return " ".join(sin_invisibles(str(valor)).split())
+
+
+def sin_invisibles(texto: str) -> str:
+    """Quita lo que una persona no vería; deja los saltos de línea y los tabuladores."""
+    return _INVISIBLES.sub("", _CONTROL.sub(" ", texto))
 
 
 def recortar(texto: str, largo: int) -> str:

@@ -67,16 +67,6 @@ def _comentario_abierto(codigo: str) -> Iterable[int]:
     return [i for i in [codigo.rfind("/*")] if i >= 0]
 
 
-def _comilla_abierta(codigo: str) -> Iterable[int]:
-    abierta, donde = "", 0
-    for i, c in enumerate(codigo):
-        if abierta:
-            abierta = "" if c == abierta else abierta
-        elif c in "'\"":
-            abierta, donde = c, i
-    return [donde] if abierta else []
-
-
 def _macro_entre_comillas(codigo: str) -> Iterable[int]:
     # Se recorren los textos en orden: en intnx('week.2', &HASTA, 1, 'b') la macro va entre dos
     # textos, no dentro de uno.
@@ -211,11 +201,11 @@ REGLAS: tuple[Regla, ...] = (
         "Ciérralo con */.",
     ),
     Regla(
-        "comilla_abierta",
+        "mensaje_con_datos",
         "error",
-        _comilla_abierta,
-        "una comilla no se cierra: SAS toma como texto el resto del programa",
-        "Busca la comilla que falta en esa línea o en la siguiente.",
+        _patron(r"\bput(?:log)?\s+[\"'](?:error|warning|note)\b[^\"']*[\"']\s*[^\s;]"),
+        "escribe valores de una fila como mensaje de SAS, y los mensajes se muestran en pantalla",
+        "Cuenta los casos y escribe sólo el número al final, con %PUT.",
     ),
     Regla(
         "fecha_a_mano",

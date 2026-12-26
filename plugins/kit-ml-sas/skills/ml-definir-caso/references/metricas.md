@@ -33,7 +33,7 @@
 | `mape` | error porcentual promedio | sólo si no hay valores cercanos a cero |
 | `sesgo` | de más o de menos en total | siempre como secundaria |
 
-Con valores muy desiguales (montos, ingresos), `modelo.transformacion: log1p` suele bajar el error típico y a la vez dejar los totales por debajo. El kit no lo compensa, pero muestra el sesgo: si los totales importan, mídelo sin transformación también.
+Con valores muy desiguales (montos, ingresos), `modelo.transformacion: log1p` suele bajar el error típico y a la vez dejar los totales por debajo. El kit no lo compensa, pero muestra el sesgo: si los totales importan, mídelo sin transformación también. No admite objetivos negativos.
 
 ## Clasificación
 
@@ -65,6 +65,7 @@ Es lo que se haría sin modelo. La mejor es el método que usan hoy, si quedó g
 ## Umbrales
 
 - `aceptable`: desde aquí se puede usar. Se deduce de lo que cuesta equivocarse, no de lo que el modelo logra.
+- Los porcentajes se escriben de 0 a 1 y con punto: `0.35`, no `35`, `35%` ni `0,35`. `mlsas caso` lo avisa.
 - `alerta`: en producción, a partir de aquí se avisa y se piensa en reentrenar. Es igual o peor que `aceptable`; si están muy cerca habrá avisos por variaciones normales.
 
 Una forma de llegar a la cifra con la persona:

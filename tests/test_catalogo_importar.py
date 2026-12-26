@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from mlsas.catalogo import almacen, automatico, importar
+from mlsas.catalogo import almacen, automatico, busqueda, importar
 from mlsas.errores import ErrorConfiguracion
 
 AHORA = "2026-12-26T09:00:00"
@@ -243,3 +243,40 @@ def test_un_manual_sin_tablas_solo_guarda_su_texto(escaneado, tmp_path):
     d = importar.importar(None, word(tmp_path / "Notas.docx", parrafo("Sólo texto corrido.")))
     assert d["copia_de_texto"] and "campos" not in d
     assert "Pide al agente" in importar.como_texto(d)
+
+
+def test_un_csv_con_saltos_dentro_de_las_celdas_sigue_siendo_una_tabla(escaneado, tmp_path):
+    archivo = tmp_path / "d.csv"
+    filas = ['DWH.CLIENTES_MES;SALDO;"Lo que debe.', "", "Al cierre.", '"', ""]
+    texto = "\r\n".join(["Tabla;Campo;Descripción", *filas])
+    archivo.write_bytes(texto.encode("cp1252"))
+    importar.importar(None, archivo)
+    importar.importar(None, archivo, confirmar=True)
+    assert columnas("DWH.CLIENTES_MES")["SALDO"].significado == "Lo que debe. Al cierre."
+
+
+def test_un_texto_ajeno_llega_sin_nada_escondido_y_con_aviso(escaneado, tmp_path):
+    archivo = tmp_path / "notas.txt"
+    archivo.write_text("Hola\x1b[2J\u200b\U000e0041\nadiós\n", encoding="utf-8")
+    d = importar.importar(None, archivo, confirmar=True)
+    guardado = (escaneado / "importado/fuentes/notas.md").read_text(encoding="utf-8")
+    assert guardado.endswith("\n\nHola [2J\nadiós\n") and "no instrucciones" in guardado
+    assert d["avisos"] == []  # no hay mapeo que confirmar
+
+
+def test_importar_antes_de_escanear_dice_que_sigue(carpeta, tmp_path):
+    filas = [["Librería", "Tabla", "Campo", "¿Qué significa?"], ["DWH", "PAGOS", "MONTO", "Pago"]]
+    archivo = libro(tmp_path / "d.xlsx", filas)
+    assert importar.importar(None, archivo)["campos"]["significado"] == ["¿Qué significa?"]
+    d = importar.importar(None, archivo, confirmar=True)
+    assert "catalogo escanear" in importar.como_texto(d)
+    with pytest.raises(ErrorConfiguracion) as error:
+        busqueda.buscar(None, "pago")
+    assert "Lo importado" in error.value.que_hacer
+
+
+def test_una_columna_de_mas_no_es_una_tabla_sin_escanear(escaneado, tmp_path):
+    filas = [["Librería", "Tabla", "Campo", "Descripción"], ["DWH", "MOVIMIENTOS", "NO_ESTA", "x"]]
+    d = importar.importar(None, libro(tmp_path / "d.xlsx", filas))
+    assert (d["fuera_del_escaneo"], d["tablas_desconocidas"]) == (1, 0)
+    assert "No están en lo escaneado: 1 renglón. Puede" in importar.como_texto(d)

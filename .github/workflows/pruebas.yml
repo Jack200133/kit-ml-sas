@@ -1,4 +1,6 @@
-name: Pruebas
+# Lo que se comprueba en cada cambio. Todo corre en equipos de GitHub, sin secretos y con un SAS
+# simulado, así que el pull request de cualquiera se puede revisar.
+name: pruebas
 
 on:
   push:
@@ -6,24 +8,29 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: pruebas-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  MLSAS_HILOS: "1"
+
 jobs:
   pruebas:
+    name: Pruebas (${{ matrix.sistema }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         sistema: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.11", "3.13"]
-    runs-on: ${{ matrix.sistema }}
-    timeout-minutes: 25
-    env:
-      MLSAS_HILOS: "1"
+        python: ["3.11", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -31,9 +38,174 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: python -m pip install -e ".[dev,sas]"
-      - run: python -m pytest -q -ra --durations=10
+      - name: LightGBM necesita libomp en macOS
+        if: runner.os == 'macOS'
+        run: brew install libomp
+      - run: python -m pip install --quiet -e ".[dev,sas]"
+      - run: python -m pytest --durations=10
+
+  estilo:
+    name: Estilo y coherencia
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --quiet -e ".[dev]"
       - run: ruff check src tests herramientas
-        if: matrix.sistema == 'ubuntu-latest'
+      - run: python herramientas/generar.py --check
+      - run: python herramientas/revisar.py
+
+  recorrido:
+    # Como lo vive una persona: instala el paquete, crea el demo, entrena, aprueba y programa.
+    name: Recorrido completo (${{ matrix.sistema }})
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Con espacio y acento a propósito: así son muchas carpetas de usuario.
+      PROYECTO: ${{ github.workspace }}/../mi práctica
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Construir el paquete e instalarlo en un entorno nuevo
+        run: |
+          python -m pip wheel --quiet --no-deps --wheel-dir paquete .
+          python -m venv ../entorno
+          if [ "$RUNNER_OS" = Windows ]; then binarios=Scripts; else binarios=bin; fi
+          rueda="$(ls "$PWD"/paquete/*.whl)"
+          "../entorno/$binarios/python" -m pip install --quiet "$rueda[sas]" pytest
+          echo "$(cd "../entorno/$binarios" && { pwd -W 2>/dev/null || pwd; })" >> "$GITHUB_PATH"
+      - name: Crear el demo, entrenar y aprobar
+        run: |
+          mlsas --version
+          mlsas demo demanda "$PROYECTO"
+          cd "$PROYECTO"
+          mlsas caso
+          mlsas extraer
+          mlsas datos validar
+          version="$(mlsas entrenar --json | python -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+          mlsas promover "$version" --aprobado-por "Persona Ejemplo" --motivo "Prueba automática"
+          python -m pytest -q
+      - name: Correr dos veces; la segunda no repite nada
+        run: |
+          cd "$PROYECTO"
+          mlsas correr --json > ../primera.json
+          mlsas correr --json > ../segunda.json
+          python -c 'import json; assert json.load(open("../segunda.json", encoding="utf-8"))["repetida"]'
+          mlsas estado
+      - name: Preparar los cuatro despliegues
+        run: |
+          cd "$PROYECTO"
+          git init -q -b main
+          git add -A
+          git -c user.name=prueba -c user.email=prueba@ejemplo.com commit -q -m "Demo"
+          for destino in pc docker posit actions; do mlsas desplegar "$destino"; done
+          cd despliegue/actions
+          python -m pip install --quiet --dry-run -r requisitos.txt
+
+      - name: Linux y macOS, correr como lo haría el programador
+        if: runner.os != 'Windows'
+        run: |
+          cd "$PROYECTO"
+          env -i HOME="$HOME" bash despliegue/pc/ejecutar.sh
+          grep "Fin con código 0" .mlsas/registros/*.log
+          if [ "$RUNNER_OS" = macOS ]; then
+            plutil -lint despliegue/pc/*.plist
+          else
+            export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP}"
+            systemd-analyze verify --user despliegue/pc/mlsas-*.timer
+          fi
+
+      - name: Windows PowerShell 5.1, correr y registrar la tarea
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Set-Location -LiteralPath $env:PROYECTO
+          "PowerShell $($PSVersionTable.PSVersion)"
+          powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\ejecutar.ps1
+          if ($LASTEXITCODE -ne 0) { throw "ejecutar.ps1 terminó con $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\registrar-tarea.ps1
+          if ($LASTEXITCODE -ne 0) { throw "registrar-tarea.ps1 terminó con $LASTEXITCODE" }
+          $tarea = Get-ScheduledTask -TaskPath '\mlsas\'
+          if (@($tarea).Count -ne 1) { throw 'La tarea no quedó registrada.' }
+          Export-ScheduledTask -InputObject $tarea
+          powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\estado-tarea.ps1
+          if ($LASTEXITCODE -ne 0) { throw "estado-tarea.ps1 terminó con $LASTEXITCODE" }
+      - name: Windows, que el Programador de tareas la ejecute
+        # La tarea pide una sesión abierta y no es seguro que el equipo de GitHub tenga una: si
+        # falla queda a la vista, pero no detiene la revisión.
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $tarea = Get-ScheduledTask -TaskPath '\mlsas\'
+          Start-ScheduledTask -InputObject $tarea
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 3
+            $resultado = ($tarea | Get-ScheduledTaskInfo).LastTaskResult
+            if ($resultado -notin 267009, 267011) { break }
+          }
+          "Resultado: $resultado"
+          if ($resultado -ne 0) { throw 'La tarea no terminó bien.' }
+      - name: Windows, quitar la tarea
+        if: always() && runner.os == 'Windows'
+        shell: powershell
+        run: Get-ScheduledTask -TaskPath '\mlsas\' | Unregister-ScheduledTask -Confirm:$false
+
+  docker:
+    name: Imagen de Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet .
+      - name: Aprobar un modelo de práctica
+        run: |
+          mlsas demo demanda practica
+          cd practica
+          mlsas extraer
+          version="$(mlsas entrenar --json | python -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+          mlsas promover "$version" --aprobado-por "Persona Ejemplo" --motivo "Prueba automática"
+          mlsas desplegar docker
+      - name: Construir y correr sin red
+        working-directory: practica
+        run: |
+          mkdir -m 777 ../datos
+          install -m 666 .mlsas/simulado.sqlite ../datos/simulado.sqlite
+          echo "clave-inventada" > despliegue/docker/claves/sas_clave.txt
+          cat > ../sin-red.yaml <<'FIN'
+          services:
+            correr:
+              network_mode: none
+          FIN
+          export MLSAS_DATOS="$PWD/../datos"
+          compose=(docker compose -f despliegue/docker/compose.yaml -f ../sin-red.yaml)
+          "${compose[@]}" build correr
+          "${compose[@]}" run --rm -T -e SAS_SIMULADO=/datos/simulado.sqlite correr
+          "${compose[@]}" run --rm -T --entrypoint java correr -version

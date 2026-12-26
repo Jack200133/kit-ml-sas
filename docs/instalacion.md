@@ -5,8 +5,6 @@ El kit tiene dos piezas y se instalan por separado:
 1. **El comando `mlsas`**: el programa que se conecta a SAS, extrae, entrena y predice. Funciona solo, sin ningún agente.
 2. **Las skills**: instrucciones en español que lee tu agente (Claude Code, Codex o GitHub Copilot) para llevar el proceso contigo. Son archivos de texto; una skill no es un programa. Con ellas vienen cinco **subagentes**, ayudantes para tareas concretas como revisar un modelo.
 
-En los comandos, cambia `PROPIETARIO` por la cuenta de GitHub donde está el kit.
-
 ## 1. El comando
 
 Necesitas Python 3.11 o más. En Windows, `py -0` lista las versiones que tienes.
@@ -18,7 +16,7 @@ Un entorno es una carpeta, `.venv`, con los paquetes de ese proyecto y de ningun
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas --version
 ```
 
@@ -27,7 +25,7 @@ En Mac o Linux:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas --version
 ```
 
@@ -40,8 +38,8 @@ Activa el entorno cada vez que abras una terminal, y **abre tu agente desde esa 
 Con [uv](https://docs.astral.sh/uv/) o [pipx](https://pipx.pypa.io/), `mlsas` queda disponible en cualquier terminal, sin activar nada. A cambio, todos tus proyectos usan las mismas versiones:
 
 ```bash
-uv tool install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
-pipx install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+uv tool install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
+pipx install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 ```
 
 Es uno u otro. Si después la terminal no encuentra `mlsas`, corre `uv tool update-shell` o `pipx ensurepath` y abre otra.
@@ -52,7 +50,7 @@ Es uno u otro. Si después la terminal no encuentra `mlsas`, corre `uv tool upda
 - **Sin internet:** en una computadora con internet, con el mismo sistema operativo y la misma versión de Python, reúne todos los paquetes en una carpeta. Cópiala e instala desde ahí:
 
   ```bash
-  python -m pip wheel --wheel-dir paquetes "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+  python -m pip wheel --wheel-dir paquetes "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
   python -m pip install --no-index --find-links paquetes "kit-ml-sas[sas]"
   ```
 
@@ -89,13 +87,13 @@ El plugin se instala en tu cuenta, no en el proyecto, y cada persona del equipo 
 
 | Agente | En la terminal |
 |---|---|
-| Claude Code | `claude plugin marketplace add PROPIETARIO/kit-ml-sas` y `claude plugin install kit-ml-sas@kit-ml-sas` |
-| Copilot | `copilot plugin marketplace add PROPIETARIO/kit-ml-sas` y `copilot plugin install kit-ml-sas@kit-ml-sas` |
-| Codex | `codex plugin marketplace add PROPIETARIO/kit-ml-sas` y `codex plugin add kit-ml-sas@kit-ml-sas` |
+| Claude Code | `claude plugin marketplace add Jack200133/kit-ml-sas` y `claude plugin install kit-ml-sas@kit-ml-sas` |
+| Copilot | `copilot plugin marketplace add Jack200133/kit-ml-sas` y `copilot plugin install kit-ml-sas@kit-ml-sas` |
+| Codex | `codex plugin marketplace add Jack200133/kit-ml-sas` y `codex plugin add kit-ml-sas@kit-ml-sas` |
 
 En Codex, el plugin trae las skills pero **no los subagentes**: Codex no los admite en un plugin. Las skills funcionan igual, porque llevan dentro las instrucciones de cada uno; si los quieres, usa `mlsas instalar --para codex` en vez del plugin.
 
-También sirve `npx skills add PROPIETARIO/kit-ml-sas --copy`, si ya usas ese instalador. Trae sólo las skills.
+También sirve `npx skills add Jack200133/kit-ml-sas --copy`, si ya usas ese instalador. Trae sólo las skills.
 
 ## 3. Comprueba que quedó
 
@@ -115,7 +113,7 @@ Deben salir once skills que empiezan con `ml-`. Como plugin, en Claude Code llev
 mlsas instalar --gancho
 ```
 
-Un gancho es un programa que el agente llama antes de cada acción. Éste frena descuidos: mostrar `.env` u otra contraseña, editar a mano el modelo en producción o los datos bajados de SAS, promover un modelo sin una persona, subir directo a la rama principal y abrir SAS por fuera del kit. Para ver qué haría con un comando:
+Un gancho es un programa que el agente llama antes de cada acción. Éste frena descuidos: mostrar `.env` u otra contraseña, editar a mano el modelo en producción o los datos bajados de SAS, promover un modelo sin una persona, subir directo a la rama principal, aprobar o unir un pull request y abrir SAS por fuera del kit. Para ver qué haría con un comando:
 
 ```bash
 mlsas gancho --probar "cat .env"
@@ -144,7 +142,7 @@ args = ["mcp"]
 Primero el comando y después las skills, que vienen dentro de él:
 
 ```bash
-python -m pip install --upgrade "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install --upgrade "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas instalar
 ```
 
@@ -170,7 +168,7 @@ mlsas instalar
 | Qué bloquea | Qué hacer |
 |---|---|
 | Los plugins | `mlsas instalar`: son archivos de texto dentro del proyecto |
-| Los archivos del proyecto y sólo permite plugins aprobados | pide a quien administra el agente que apruebe el catálogo `PROPIETARIO/kit-ml-sas` |
+| Los archivos del proyecto y sólo permite plugins aprobados | pide a quien administra el agente que apruebe el catálogo `Jack200133/kit-ml-sas` |
 | Los ganchos | sigue sin él: las reglas también están en `AGENTS.md` y las protecciones de fondo no dependen del gancho |
 | Los servidores MCP | no uses `--mcp`; los comandos `mlsas sas` y `mlsas catalogo` hacen lo mismo |
 | GitHub | instala desde una carpeta, como en [Sin git, sin internet](#sin-git-sin-internet-o-con-la-red-restringida) |

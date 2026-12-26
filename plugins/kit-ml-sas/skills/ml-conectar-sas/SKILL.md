@@ -69,7 +69,9 @@ El kit sólo acepta crear o borrar tablas en la librería de trabajo. Es una pro
 
 ## 5. Opcional: que el agente consulte SAS por MCP
 
-`mlsas instalar --mcp` registra un servidor local de sólo lectura con cinco herramientas: tablas, columnas, resumen de una columna y búsqueda en el catálogo. No devuelve filas ni ejecuta código libre. Con los comandos de arriba se logra lo mismo, así que no lo instales si la empresa no permite servidores MCP.
+`mlsas instalar --mcp` registra un servidor local de sólo lectura con cinco herramientas: `sas_tablas`, `sas_columnas`, `sas_resumen` (agregados de una columna), `catalogo_buscar` y `catalogo_ver`. No devuelve filas ni ejecuta código libre, y sólo ve las librerías escritas en el paso 4. Necesita el paquete `mcp`; `mlsas mcp --probar` dice si todo está listo.
+
+Con los comandos de arriba se logra lo mismo, así que no lo instales si la empresa no permite servidores MCP.
 
 ## Cierra
 

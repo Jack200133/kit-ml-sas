@@ -19,7 +19,7 @@ Un solo comando, igual en todas partes:
 mlsas correr
 ```
 
-Extrae el corte más reciente ya cerrado, predice con el modelo aprobado, publica, monitorea y avisa. Si ese corte ya se hizo, no lo repite. Por eso se programa **todos los días hábiles** aunque el modelo sea semanal: si un día la fuente no está lista, el siguiente lo intenta otra vez.
+Extrae el corte más reciente ya cerrado, predice con el modelo aprobado, publica, monitorea y avisa. Si ese corte ya se hizo, no lo repite. Por eso se programa **todos los días hábiles** aunque el modelo sea semanal: si un día la fuente no está lista, el siguiente lo intenta otra vez. La excepción es Posit Connect, que no recuerda lo ya hecho.
 
 | Código | Significa |
 |---|---|
@@ -28,6 +28,7 @@ Extrae el corte más reciente ya cerrado, predice con el modelo aprobado, public
 | 3 | terminó, y el monitoreo pide atención |
 | 4 | la fuente todavía no está lista; se reintenta en la próxima |
 | 1 | error inesperado |
+| 124 | pasó el límite de tiempo (lo agrega el guion de la PC) |
 
 ## 1. Elige dónde
 
@@ -68,7 +69,7 @@ La clave la guarda la persona donde diga la guía. Nunca va en un archivo del re
 
 ## 4. Configura quién se entera
 
-En `.env` o en las variables del destino: `AVISO_PARA` y los datos del correo (`SMTP_*`), o `AVISO_WEBHOOK` para Teams o Slack. Prueba el aviso de verdad: haz que falle a propósito (un `SAS_HOST` inventado, **no** una clave equivocada, que bloquea la cuenta) y confirma que llegó.
+En `.env` o en las variables del destino: `AVISO_CORREO` y los datos del correo (`SMTP_*`), o `AVISO_WEBHOOK` para Teams o Slack. Prueba el aviso de verdad: haz que falle a propósito (un `SAS_HOST` inventado, **no** una clave equivocada, que bloquea la cuenta) y confirma que llegó.
 
 Que falle en silencio es lo peor que puede pasar: durante semanas todos usan un número viejo sin saberlo.
 
@@ -88,7 +89,7 @@ En `docs/ficha-modelo.md`: dónde corre, a qué hora, con qué cuenta, dónde se
 
 ## Cambiar el modelo después
 
-No se despliega otra vez. Cuando una persona aprueba el pull request, la siguiente corrida toma el modelo nuevo; en una PC o un servidor hace falta que el proyecto se actualice (`git pull`), y en Posit Connect o Docker, publicar o construir de nuevo. La guía de cada destino dice cómo.
+No se despliega otra vez. Cuando una persona aprueba el pull request, la siguiente corrida toma el modelo nuevo; en una PC o un servidor hace falta que el proyecto se actualice (`git pull`), y en Posit Connect o Docker, repetir `mlsas desplegar` y publicar o construir de nuevo. La guía de cada destino dice cómo.
 
 **Si el modelo nuevo da problemas**, la persona regresa al anterior (skill `ml-revisar-registrar`) y después se investiga.
 

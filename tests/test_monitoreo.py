@@ -1,0 +1,285 @@
+"""¿El modelo sigue sirviendo? Que mida lo que se entregó y que no dé alarmas falsas."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mlsas import campeon, monitoreo, prediccion
+
+CORTE = "2025-06"
+
+
+def _base(p, corte: str = CORTE):
+    return p.ruta("datos/crudo/historia", corte, "base.parquet")
+
+
+def _cambiar(p, cambio, corte: str = CORTE) -> None:
+    """Aplica ``cambio`` a las filas del último período de la base de ``corte``."""
+    df = pd.read_parquet(_base(p, corte))
+    ultimas = df["MES"] == df["MES"].max()
+    pd.concat([df[~ultimas], cambio(df[ultimas].copy())]).to_parquet(_base(p, corte))
+
+
+def _revisar(p, corte: str = CORTE) -> dict:
+    return monitoreo.monitorear(p, p.periodo(corte))
+
+
+# --- 1. ¿acierta? ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tipo", ["pronostico", "regresion", "clasificacion"])
+def test_un_modelo_sano_no_da_alarmas(con_modelo, tipo):
+    p = con_modelo(tipo)
+    for corte in sorted(x.name for x in p.ruta("datos/crudo/historia").iterdir())[1:]:
+        r = _revisar(p, corte)
+        assert (r["estado"], r["recomendacion"], r["alertas"]) == ("bien", "nada", [])
+        d = r["desempeno"]
+        assert d["valor"] is not None and d["base"] is not None and d["fuente"] == "recalculada"
+        # Sólo cuenta lo posterior al entrenamiento.
+        assert p.periodo(d["periodos"][0]["periodo"]) > p.periodo(r["campeon"]["entrenado_hasta"])
+        assert {x.name for x in r["carpeta"].iterdir()} >= {
+            "monitoreo.json",
+            "reporte.html",
+            "resumen.md",
+        }
+
+
+def test_un_modelo_recien_puesto_no_se_juzga(con_modelo):
+    p = con_modelo("regresion")
+    r = _revisar(p, "2025-02")  # el mismo corte con que se entrenó
+    assert (r["estado"], r["recomendacion"], r["alertas"]) == ("sin_evaluar", "esperar", [])
+    texto = (r["carpeta"] / "resumen.md").read_text(encoding="utf-8")
+    assert texto.lower().count("todavía no") == 1
+
+
+@pytest.mark.parametrize("tipo, cortes", [("regresion", 4), ("pronostico", 2)])
+def test_mide_lo_que_de_verdad_se_entrego(con_modelo, tipo, cortes):
+    """Si lo entregado fue otro número, el error es el de ese número y no el recalculado."""
+    p = con_modelo(tipo, monitoreo={"periodos_evaluacion": 4})
+    if tipo == "regresion":
+        origenes, corte = ["2025-04", CORTE], CORTE
+    else:
+        origenes, corte = ["2025-08-04"], "2025-09-01"
+    antes = _revisar(p, corte)["desempeno"]
+    for origen in origenes:
+        prediccion.predecir(p, p.periodo(origen))
+        archivo = p.ruta("datos/salida", origen, "predicciones.parquet")
+        df = pd.read_parquet(archivo)
+        df.assign(prediccion=df["prediccion"] + 50).to_parquet(archivo, index=False)
+    ahora = _revisar(p, corte)["desempeno"]
+    assert ahora["filas"] == antes["filas"] and ahora["base"] == antes["base"]
+    if tipo == "pronostico":  # las cuatro semanas salieron de una sola entrega
+        assert ahora["fuente"] == "entregada" and ahora["valor"] > antes["valor"] * 2
+        return
+    assert ahora["fuente"] == "entregada y recalculada"
+    por_mes = {x["periodo"]: x["modelo"] for x in ahora["periodos"]}
+    recalculado = {x["periodo"]: x["modelo"] for x in antes["periodos"]}
+    assert por_mes["2025-04"] > 40 and por_mes["2025-06"] > 40
+    assert por_mes["2025-05"] == recalculado["2025-05"]
+
+
+def test_lo_recalculado_respeta_el_rango_permitido(con_modelo):
+    """Al entregar se recorta al rango; recalcular sin recortar mediría otro número."""
+    p = con_modelo("regresion", datos={"objetivo_maximo": 130})
+    calculado = _revisar(p)["desempeno"]["valor"]
+    for corte in ("2025-04", CORTE):
+        prediccion.predecir(p, p.periodo(corte))
+    assert _revisar(p)["desempeno"]["valor"] == pytest.approx(calculado)
+
+
+def test_no_juzga_con_resultados_que_aun_no_se_conocen(con_modelo):
+    """Con maduración 1, los ceros del último mes son «todavía no se sabe», no «no canceló»."""
+    p = con_modelo("clasificacion")
+    antes = _revisar(p)["desempeno"]
+    _cambiar(p, lambda x: x.assign(CANCELA=0.0))
+    assert _revisar(p)["desempeno"] == antes
+    assert antes["periodos"][-1]["periodo"] == "2025-05"
+
+
+def test_el_error_pasa_el_limite(con_modelo):
+    p = con_modelo("regresion", metrica={"alerta": 0.5})
+    r = _revisar(p)
+    assert (r["estado"], r["recomendacion"]) == ("atencion", "reentrenar")
+    assert "MAE" in r["alertas"][0] and "pasó el límite" in r["alertas"][0]
+    assert "mlsas reentrenar" in r["recomendacion_texto"]
+
+
+def _estropear(p, *meses: str) -> None:
+    """Triplica el resultado real de esos meses, como si se hubieran cargado mal."""
+    df = pd.read_parquet(_base(p))
+    malo = df["MES"].isin([pd.Timestamp(f"{m}-01") for m in meses])
+    df.loc[malo, "GASTO"] *= 3
+    df.to_parquet(_base(p))
+
+
+def test_un_solo_periodo_malo_se_investiga_y_dos_ya_son_tendencia(con_modelo):
+    """Una carga a medias se ve igual que un modelo malo, y reentrenar con ella lo empeora."""
+    p = con_modelo("regresion")
+    _estropear(p, "2025-05")
+    r = _revisar(p)
+    assert (r["estado"], r["recomendacion"]) == ("atencion", "revisar_datos")
+    assert "un solo período, 2025-05" in r["recomendacion_texto"]
+    assert "un solo período, 2025-05" in (r["carpeta"] / "resumen.md").read_text("utf-8")
+    _estropear(p, "2025-06")
+    r = _revisar(p)
+    assert r["recomendacion"] == "reentrenar" and "período" not in r["recomendacion_texto"]
+
+
+def test_con_un_solo_periodo_de_evaluacion_se_decide_con_ese(con_modelo):
+    p = con_modelo("regresion", monitoreo={"periodos_evaluacion": 1})
+    _estropear(p, "2025-06")
+    assert _revisar(p)["recomendacion"] == "reentrenar"
+
+
+def test_una_semana_en_cero_es_problema_de_los_datos(con_modelo):
+    """Ahí el WAPE de la semana no se puede calcular; igual cuenta como la semana mala."""
+    p = con_modelo("pronostico")
+    corte = "2025-09-01"
+    df = pd.read_parquet(_base(p, corte))
+    df.loc[df["SEMANA"] == pd.Timestamp(corte), "UNIDADES"] = 0
+    df.to_parquet(_base(p, corte))
+    r = _revisar(p, corte)
+    assert r["recomendacion"] == "revisar_datos" and corte in r["recomendacion_texto"]
+
+
+def test_sin_limite_de_alerta_usa_el_aceptable(con_modelo):
+    p = con_modelo("regresion")
+    p.metrica.alerta = None
+    assert _revisar(p)["desempeno"]["limite"] == 12
+
+
+def test_la_linea_base_gana(con_modelo):
+    p = con_modelo("regresion")
+    for corte in ("2025-04", CORTE):
+        prediccion.predecir(p, p.periodo(corte))
+        archivo = p.ruta("datos/salida", corte, "predicciones.parquet")
+        df = pd.read_parquet(archivo)
+        df.assign(prediccion=0.0).to_parquet(archivo, index=False)
+    r = _revisar(p)
+    assert any("línea base" in a for a in r["alertas"]) and r["recomendacion"] == "reentrenar"
+
+
+def test_si_ademas_cambiaron_los_datos_primero_se_revisan(con_modelo):
+    p = con_modelo("regresion", metrica={"alerta": 0.5})
+    _cambiar(p, lambda x: x.assign(USO=np.nan))
+    r = _revisar(p)
+    assert r["recomendacion"] == "reentrenar"
+    assert "revisa primero la extracción" in r["recomendacion_texto"]
+
+
+# --- 2. ¿los datos se parecen? --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cambio, esperado",
+    [
+        (lambda x: x.assign(PLAN="A"), "plan: cambió su distribución"),
+        (lambda x: x.assign(USO=x["USO"].mask(x["CLIENTE"] < 60)), "uso: vacíos: 0% antes"),
+        (lambda x: x.assign(PLAN="NUEVO"), "plan: 100% más de filas con categorías nuevas"),
+        (lambda x: x[x["CLIENTE"] < 60], "menos filas por período"),
+        (lambda x: x.assign(QUEJAS=x["QUEJAS"] + 7), "quejas:"),
+    ],
+)
+def test_detecta_cambios_en_la_entrada(con_modelo, cambio, esperado):
+    p = con_modelo("regresion")
+    _cambiar(p, cambio)
+    r = _revisar(p)
+    assert (r["estado"], r["recomendacion"]) == ("atencion", "revisar_datos")
+    assert any(esperado in a for a in r["alertas"]), r["alertas"]
+
+
+def test_un_numero_que_llega_como_texto_cuenta_como_vacio(con_modelo):
+    p = con_modelo("regresion")
+    df = pd.read_parquet(_base(p))
+    df["USO"] = df["USO"].map(lambda v: f"{v:.1f} hrs")
+    df.to_parquet(_base(p))
+    r = monitoreo._entradas(p, *_modelo_y_base(p))
+    assert any("uso: vacíos" in a and "100% ahora" in a for a in r[1])
+
+
+def _modelo_y_base(p):
+    from mlsas import datos
+
+    return campeon.cargar(p)[0], datos.cargar(p, "historia", p.periodo(CORTE))
+
+
+def test_columna_que_desaparece_y_columna_nueva(con_modelo):
+    p = con_modelo("regresion")
+    modelo, base = _modelo_y_base(p)
+    base.df = base.df.drop(columns="quejas").assign(nueva=1.0)
+    fichas, alertas, _ = monitoreo._entradas(p, modelo, base)
+    assert alertas == ["quejas: ya no viene en los datos."]
+    assert "nueva" not in {x["columna"] for x in fichas}
+
+
+def test_una_columna_constante_no_alarma(con_modelo):
+    from mlsas import datos
+
+    p = con_modelo("regresion")
+    modelo, base = _modelo_y_base(p)
+    base.df["fija"] = 1.0
+    modelo.referencia = datos.referencia(p.datos, base.df)
+    assert monitoreo._entradas(p, modelo, base)[1] == []
+
+
+@pytest.mark.parametrize("filas", [40, 100, 500])
+def test_con_pocas_filas_no_hay_alarmas_por_azar(filas):
+    """La misma población, vista muchas veces: el PSI no debe pasar del límite casi nunca."""
+    from mlsas import datos
+    from mlsas.config import Datos
+
+    azar = np.random.default_rng(0)
+
+    def poblacion(n: int) -> pd.DataFrame:
+        columnas = {
+            "numero": azar.normal(size=n),
+            "promo": (azar.random(n) < 0.15).astype(float),
+            "raro": (azar.random(n) < 0.01).astype(float),
+            "zona": azar.choice(list("ABCDEFG"), n, p=[0.4, 0.3, 0.1, 0.1, 0.07, 0.02, 0.01]),
+        }
+        return pd.DataFrame({"id": np.arange(n), "mes": pd.Timestamp("2025-01-01")} | columnas)
+
+    referencia = datos.referencia(
+        Datos(entidad=["id"], fecha="mes", frecuencia="mensual"), poblacion(2000)
+    )["columnas"]
+    altos = 0
+    for _ in range(150):
+        df = poblacion(filas)
+        for columna, antes in referencia.items():
+            psi, nuevas = monitoreo.comparar_columna(antes, df[columna], 2000)
+            altos += psi > 0.25 or nuevas > 0.05
+    assert altos / (150 * 4) <= 0.005
+
+
+def test_con_muy_pocas_filas_no_se_compara():
+    antes = {"tipo": "valores", "vacios": 0.0, "partes": {"0.0": 1.0}}
+    assert monitoreo.comparar_columna(antes, pd.Series([9.0] * 20)) == (None, 0.0)
+    psi, nuevas = monitoreo.comparar_columna(antes, pd.Series([9.0] * 40))
+    assert psi > 1 and nuevas == 1
+
+
+def test_la_base_mala_no_se_monitorea(con_modelo):
+    p = con_modelo("regresion")
+    df = pd.read_parquet(_base(p))
+    pd.concat([df, df.head(5)]).to_parquet(_base(p))
+    with pytest.raises(Exception, match="La base de monitoreo no se puede usar"):
+        _revisar(p)
+
+
+# --- reporte --------------------------------------------------------------------------------
+
+
+def test_el_reporte_dice_lo_mismo_que_el_json(con_modelo):
+    p = con_modelo("regresion", metrica={"alerta": 0.5})
+    r = _revisar(p)
+    guardado = json.loads((r["carpeta"] / "monitoreo.json").read_text(encoding="utf-8"))
+    assert guardado["alertas"] == r["alertas"]
+    resumen = (r["carpeta"] / "resumen.md").read_text(encoding="utf-8")
+    html = (r["carpeta"] / "reporte.html").read_text(encoding="utf-8")
+    assert r["alertas"][0] in resumen and "Necesita atención" in resumen
+    assert "Necesita atención" in html and r["recomendacion_texto"] in html
+    assert "\n\n\n" not in resumen

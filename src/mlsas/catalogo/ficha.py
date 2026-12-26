@@ -8,6 +8,7 @@ blanco una sola vez y nunca vuelve a abrirla para escribir.
 from __future__ import annotations
 
 import re
+from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from ..errores import ErrorConfiguracion
 from . import yaml_texto
 from .nombres import es_familia, nombre_archivo, separar
 from .sensibles import CUIDADO, PROHIBIDA, marcas
-from .texto import como_lista, leer_texto, plano, una_linea
+from .texto import como_lista, leer_texto, normal, plano, una_linea
 
 TIPO = "Tabla SAS"  # marca fija: por ella se reconoce una ficha que se fue a un repo público
 ESTADOS = ("draft", "stable", "deprecated")
@@ -52,6 +53,8 @@ SUBCAMPOS = {
     "sensibilidad": ("nivel", "prohibidas", "cuidado", "permitidas"),
     "cruces": ("con", "por", "cardinalidad", "antes"),
 }
+
+_DEL_CORTE = {"corte", "dia", "fecha", "semana", "mes", "periodo", "anio", "ano"}
 
 # Las ocho preguntas que llenan una ficha. Cada una dice qué campos completa.
 PREGUNTAS = (
@@ -154,15 +157,27 @@ class Ficha:
         return not self.campo(campo)
 
 
-def columnas_del_cruce(por: str) -> list[tuple[str, str]]:
-    """``"COD, FECHA = FECHA_MOV"`` -> ``[("COD", "COD"), ("FECHA", "FECHA_MOV")]``."""
-    pares = []
-    for parte in re.split(r"\s*(?:,|\bY\b|\bAND\b)\s*", por.upper()):
-        columnas = re.fullmatch(r"([A-Z_]\w*)(?:\s*=\s*([A-Z_]\w*))?", parte)
+def columnas_del_cruce(
+    por: str, comunes: Container[str] = ()
+) -> tuple[list[tuple[str, str]], bool]:
+    """``"COD, FECHA = FECHA_MOV"`` -> ``[("COD", "COD"), ("FECHA", "FECHA_MOV")]``.
+
+    También dice si el cruce nombra el corte. En ``"COD y mes"``, ``mes`` es el corte de cada
+    tabla, que casi nunca se llama igual en las dos: no cuenta como columna, salvo que esté en
+    ``comunes`` (las que tienen ambas).
+    """
+    pares, del_corte = [], False
+    for parte in re.split(r"(?i)\s*(?:,|\by\b|\band\b)\s*", por.strip()):
+        if normal(parte) in _DEL_CORTE and parte.islower() and parte.upper() not in comunes:
+            del_corte = True
+            continue
+        columnas = re.fullmatch(r"([A-Z_]\w*)(?:\s*=\s*([A-Z_]\w*))?", parte.upper())
         if not columnas:
             raise ErrorConfiguracion("«por» no es una lista de columnas, como A, B = C")
         pares.append((columnas[1], columnas[2] or columnas[1]))
-    return pares
+    if not pares:
+        raise ErrorConfiguracion("«por» sólo dice el corte; falta la columna que une las tablas")
+    return pares, del_corte
 
 
 # --- lectura --------------------------------------------------------------------------------

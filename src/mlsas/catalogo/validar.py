@@ -87,8 +87,10 @@ def como_texto(d: dict[str, Any]) -> str:
     resumen = f"{contar(d['fichas'], 'ficha revisada', 'fichas revisadas')}: "
     if d["hallazgos"]:
         resumen += f"{contar(errores, 'error', 'errores')} y {contar(avisos, 'aviso')}."
-    else:
+    elif d["fichas"]:
         resumen += "todo bien."
+    else:
+        resumen = "Todavía no hay fichas. Se crean con: mlsas catalogo escanear LIBRERIA"
     return "\n".join([*lineas, "", resumen] if lineas else [resumen])
 
 
@@ -220,12 +222,12 @@ class _Revision:
 
     def _columnas_del_cruce(self, con: str, por: str) -> None:
         try:
-            pares = columnas_del_cruce(por)
             otra = self.catalogo.resolver(con)
+            ajenas = {c["columna"] for c in self.catalogo.leer(otra, "columnas")}
+            pares, _ = columnas_del_cruce(por, ajenas & self.columnas.keys())
         except ErrorMLSAS as error:
             self.aviso(f"cruce con {con}: {error.mensaje}", error.que_hacer)
             return
-        ajenas = {c["columna"] for c in self.catalogo.leer(otra, "columnas")}
         for propia, ajena in pares:
             if self.columnas and propia not in self.columnas:
                 self._no_existe(f"cruce con {con}", propia)

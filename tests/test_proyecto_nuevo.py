@@ -18,9 +18,9 @@ from mlsas.errores import ErrorConfiguracion, ErrorMLSAS
 
 TIPOS = config.TIPOS
 FALTA = {
-    "caso.decision", "caso.descripcion", "caso.duenos.negocio", "caso.duenos.tecnico",
-    "caso.duenos.aprueba", "datos.entidad", "datos.fecha", "datos.objetivo", "datos.unidad",
-    "metrica.aceptable", "metrica.alerta",
+    "caso.decision", "caso.descripcion", "caso.poblacion", "caso.duenos.negocio",
+    "caso.duenos.tecnico", "caso.duenos.aprueba", "datos.entidad", "datos.fecha",
+    "datos.objetivo", "datos.unidad", "metrica.aceptable", "metrica.alerta",
 }  # fmt: skip
 con_git = pytest.mark.skipif(shutil.which("git") is None, reason="falta git")
 
@@ -44,11 +44,13 @@ def _completar(carpeta: Path) -> config.Proyecto:
     """Responde lo que falta, como lo haría una persona en su editor."""
     ruta = carpeta / "proyecto.yaml"
     c = yaml.safe_load(ruta.read_text(encoding="utf-8"))
-    c["caso"].update(decision="cuánto comprar", descripcion="ventas")
+    c["caso"].update(decision="cuánto comprar", descripcion="ventas", poblacion="todas")
     c["caso"]["duenos"] = dict.fromkeys(("negocio", "tecnico", "aprueba"), "alguien")
     c["datos"].update(entidad=["producto", "bodega"], fecha="semana", objetivo="unidades")
     if "unidad" in c["datos"]:
         c["datos"]["unidad"] = "cajas"
+    if c["caso"]["tipo"] == "clasificacion":
+        c["datos"]["maduracion"] = 1
     c["metrica"].update(aceptable=0.7, alerta=0.7)
     ruta.write_text(yaml.safe_dump(c, allow_unicode=True), encoding="utf-8")
     return config.cargar(carpeta)
@@ -63,9 +65,10 @@ def _programas_del_ejemplo(carpeta: Path) -> None:
 
 def _pytest(carpeta: Path) -> str:
     entorno = {**os.environ, "PYTHONPATH": str(Path(config.__file__).parents[1])}
+    entorno["PYTHONUTF8"], entorno["PYTHONIOENCODING"] = "1", "utf-8"
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"],
-        cwd=carpeta, env=entorno, capture_output=True, text=True, errors="replace",
+        cwd=carpeta, env=entorno, capture_output=True, encoding="utf-8", errors="replace",
     )  # fmt: skip
     return r.stdout + r.stderr
 
@@ -78,7 +81,7 @@ def _pytest(carpeta: Path) -> str:
 def test_caso_pide_solo_lo_que_decide_una_persona(tmp_path, tipo, frecuencia):
     r = _crear(tmp_path / "mi proyecto año", tipo, frecuencia=frecuencia, git=False)
     p = config.cargar(r.carpeta)
-    esperado = FALTA - ({"datos.unidad"} if tipo == "clasificacion" else set())
+    esperado = FALTA ^ ({"datos.unidad", "datos.maduracion"} if tipo == "clasificacion" else set())
     hallazgos = config.revisar(p)
     assert {x.donde for x in hallazgos} == esperado
     assert len(hallazgos) == len(esperado)
@@ -207,12 +210,15 @@ def test_sobre_un_repositorio_que_ya_existe(tmp_path, monkeypatch, capsys):
     propios = {"README.md": "mío\n", ".gitignore": "*.joblib\n.env\n", "CLAUDE.md": "reglas\n"}
     for nombre, texto in propios.items():
         (repo / nombre).write_text(texto, encoding="utf-8")
+    (repo / "AGENTS.md").write_text("mis reglas\n", encoding="utf-8")
     monkeypatch.chdir(repo)
     assert cli.principal(["nuevo", ".", "--tipo", "clasificacion", "--json"]) == 3
     r = json.loads(capsys.readouterr().out)
     for nombre, texto in propios.items():
         assert (repo / nombre).read_text(encoding="utf-8") == texto
         assert nombre in r["ya_estaban"] and nombre not in r["creados"]
+    assert r["con_bloque"] == ["AGENTS.md"] and "AGENTS.md" not in r["ya_estaban"]
+    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith("mis reglas\n")
     assert r["git"] == "ya estaba"
     privados, modelo, claude = r["pendientes"]
     assert "datos/" in privados and "*.egp" in privados and " .env " not in privados
@@ -255,7 +261,7 @@ def test_sin_git(tmp_path, monkeypatch):
     ("origen", "esperado"),
     [
         (None, "kit-ml-sas[sas]==9.9"),
-        ({"url": "file:///x", "dir_info": {}}, "PROPIETARIO"),
+        ({"url": "file:///x", "dir_info": {}}, "github.com/Jack200133/"),
         (
             {"url": "https://u:secreto@ejemplo.org/kit.git", "vcs_info": {"commit_id": "abc"}},
             "kit-ml-sas[sas] @ git+https://ejemplo.org/kit.git@abc",

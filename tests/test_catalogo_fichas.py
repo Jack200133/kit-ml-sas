@@ -253,6 +253,17 @@ def test_validar_encuentra_lo_que_haria_consultar_mal(carpeta, antes, despues, d
     assert dice in mensajes("VENTAS.FACTURAS_DET", "error")
 
 
+def test_en_un_cruce_el_mes_no_es_una_columna():
+    dos = [("ID", "ID"), ("F", "G")]
+    assert ficha.columnas_del_cruce("id, F = G y mes") == (dos, True)
+    con_mes = [("ID", "ID"), ("MES", "MES")], False
+    assert ficha.columnas_del_cruce("ID y mes", {"MES"}) == con_mes
+    # En mayúsculas es el nombre de una columna: si no existe, hay que decirlo.
+    assert ficha.columnas_del_cruce("ID, MES") == con_mes
+    with pytest.raises(ErrorConfiguracion, match="falta la columna"):
+        ficha.columnas_del_cruce("mes")
+
+
 def test_un_borrador_incompleto_solo_avisa(carpeta):
     assert mensajes("VENTAS.PRODUCTOS", "error") == ""
     assert "borrador; falta" in mensajes("VENTAS.PRODUCTOS", "aviso")
@@ -263,6 +274,11 @@ def test_validar_avisa_si_nadie_clasifico_o_si_vencio(carpeta):
     reescribir(carpeta, "verified:", 'stale_after: "2026-01-01"\nverified:')
     texto = mensajes("VENTAS.FACTURAS_DET", "aviso")
     assert "nadie ha clasificado: NOMBRE_CLIENTE" in texto and "venció el 2026-01-01" in texto
+
+
+def test_una_ficha_ilegible_no_se_confunde_con_una_que_falta(carpeta):
+    reescribir(carpeta, "status: stable", "title: Uno: dos")
+    assert "SU FICHA TIENE UN ERROR" in lectura.como_texto(lectura.ver(None, "FACTURAS_DET"))
 
 
 def test_una_ficha_ilegible_no_impide_leer_las_demas(carpeta):

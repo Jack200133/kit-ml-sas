@@ -108,6 +108,14 @@ def test_entrenar_aprobar_y_correr_dos_veces(abrir, caso):
     assert correr.correr(p, nuevo, avisar=False)["monitoreo"]["valor"] is not None
 
 
+def test_el_demo_de_demanda_cumple_en_la_semana_mas_dificil(tmp_path):
+    """El modelo simple solo pasa también en febrero, la fecha con más error de las probadas."""
+    demo.crear("demanda", tmp_path, date(2027, 2, 3), anotar=callado)
+    p = config.cargar(tmp_path)
+    extraccion.extraer(p, "historia", p.periodo("2027-01-25"), anotar=callado)
+    assert entrenamiento.entrenar(p, candidatos=["lineal"]).apto
+
+
 @CADA_CASO
 def test_los_datos_viejos_no_cambian_al_agregar_nuevos(caso):
     _, antes = demo.inventar(caso, HASTA)
@@ -126,6 +134,20 @@ def test_los_datos_viejos_no_cambian_al_agregar_nuevos(caso):
         ]  # fmt: skip
         assert len(comunes[0]) > 0
         pd.testing.assert_frame_equal(*comunes)
+
+
+@CADA_CASO
+def test_las_fichas_del_catalogo_cuadran_con_un_escaneo(abrir, caso):
+    from mlsas.catalogo import escaneo, perfil, validar
+
+    p = abrir(caso)
+    for libreria in ("DWH", "VENTAS"):
+        escaneo.escanear(p, libreria)
+    assert [str(h) for h in validar.validar(p)["hallazgos"]] == []
+    tabla = {"demanda": "VENTAS.MOVIMIENTOS", "cancelacion": "DWH.CLIENTES_MES"}[caso]
+    medido = perfil.perfilar(p, tabla, cruces=True, hoy=HASTA)
+    pruebas = [x["prueba"] for x in medido["pruebas"]]
+    assert sum(x.startswith("cruce") for x in pruebas) == {"demanda": 1, "cancelacion": 2}[caso]
 
 
 def test_un_corte_que_la_fuente_no_tiene_se_puede_reintentar(abrir):

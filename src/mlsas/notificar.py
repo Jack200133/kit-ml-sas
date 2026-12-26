@@ -4,7 +4,7 @@ Todo se configura con variables de entorno, porque llevan direcciones y claves:
 
 ======================  ====================================================================
 ``AVISO_WEBHOOK``       Dirección del canal (Slack, Microsoft Teams o cualquiera que acepte JSON)
-``AVISO_CORREO``        Destinatarios separados por coma
+``AVISO_CORREO``        Destinatarios separados por coma o punto y coma
 ``AVISO_CUANDO``        ``siempre`` (por defecto) o ``alerta``
 ``SMTP_HOST``           Servidor de correo; ``SMTP_PUERTO`` (587 por defecto)
 ``SMTP_USUARIO``        Usuario y ``SMTP_CLAVE``; vacíos si el servidor interno no los pide
@@ -16,6 +16,7 @@ El mensaje lleva sólo cifras agregadas. Si el envío falla, la corrida no falla
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -25,9 +26,11 @@ import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 _ESPERA = 20
+_MAXIMO_CHAT = 3500
 
 
 def configurado() -> bool:
@@ -38,6 +41,7 @@ def enviar(titulo: str, texto: str, alerta: bool, adjuntos: list[Path] | None = 
     """Envía a todos los destinos configurados. Devuelve los problemas, sin secretos."""
     if os.environ.get("AVISO_CUANDO", "siempre").strip().lower() == "alerta" and not alerta:
         return []
+    titulo = " ".join(titulo.split())  # un salto de línea en el asunto agregaría encabezados
     problemas = []
     if os.environ.get("AVISO_WEBHOOK"):
         problemas += _webhook(os.environ["AVISO_WEBHOOK"].strip(), titulo, texto, alerta)
@@ -53,8 +57,9 @@ def cuerpo_webhook(direccion: str, titulo: str, texto: str, alerta: bool) -> dic
     """Mensaje en el formato que entiende cada servicio, según su dirección."""
     servidor = (urlsplit(direccion).hostname or "").lower()
     marca = "ALERTA: " if alerta else ""
+    texto = _recortar(texto)
     if servidor.endswith("slack.com"):
-        return {"text": f"*{marca}{titulo}*\n{_para_slack(texto)}"}
+        return {"text": _para_slack(f"**{marca}{titulo}**\n{_sin_tablas(texto)}")}
     if servidor.endswith(
         (".logic.azure.com", ".powerplatform.com", ".powerautomate.com", ".office.com")
     ):
@@ -80,23 +85,44 @@ def cuerpo_webhook(direccion: str, titulo: str, texto: str, alerta: bool) -> dic
 
 
 def _webhook(direccion: str, titulo: str, texto: str, alerta: bool) -> list[str]:
-    if urlsplit(direccion).scheme != "https":
-        return ["AVISO_WEBHOOK debe empezar con https://"]
-    solicitud = urllib.request.Request(
-        direccion,
-        data=json.dumps(cuerpo_webhook(direccion, titulo, texto, alerta)).encode("utf-8"),
-        headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "mlsas"},
-        method="POST",
-    )
+    # La dirección completa es un secreto y varios errores la llevan en su texto: de todos se
+    # dice sólo el tipo.
     try:
-        with urllib.request.urlopen(solicitud, timeout=_ESPERA) as respuesta:
+        if urlsplit(direccion).scheme != "https":
+            return ["AVISO_WEBHOOK debe empezar con https://"]
+        solicitud = urllib.request.Request(
+            direccion,
+            data=json.dumps(cuerpo_webhook(direccion, titulo, texto, alerta)).encode("utf-8"),
+            headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "mlsas"},
+            method="POST",
+        )
+        abrir = urllib.request.build_opener(_SinRedirigir).open
+        with abrir(solicitud, timeout=_ESPERA) as respuesta:
             respuesta.read()
     except urllib.error.HTTPError as error:
         return [f"El canal de chat respondió {error.code}; revisa AVISO_WEBHOOK."]
-    except (urllib.error.URLError, OSError) as error:
-        # La dirección completa es un secreto: sólo se dice el tipo de falla.
+    except urllib.error.URLError as error:
+        causa = error.reason if isinstance(error.reason, Exception) else error
+        return [f"No se pudo enviar al canal de chat ({type(causa).__name__})."]
+    except OSError as error:
         return [f"No se pudo enviar al canal de chat ({type(error).__name__})."]
+    except (ValueError, http.client.HTTPException):
+        return ["AVISO_WEBHOOK no es una dirección válida: cópiala otra vez, completa."]
     return []
+
+
+class _SinRedirigir(urllib.request.HTTPRedirectHandler):
+    """Al redirigir, el mensaje se perdería: la página de destino contesta bien y no lo recibe."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
+def _recortar(texto: str) -> str:
+    """Slack y Teams rechazan los mensajes muy largos. Se corta entre renglones."""
+    if len(texto) <= _MAXIMO_CHAT:
+        return texto
+    return texto[:_MAXIMO_CHAT].rpartition("\n")[0].rstrip() + "\n\n(Mensaje recortado.)"
 
 
 def _sin_tablas(texto: str) -> str:
@@ -106,7 +132,9 @@ def _sin_tablas(texto: str) -> str:
 
 
 def _para_slack(texto: str) -> str:
-    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", _sin_tablas(texto))
+    """Negritas de Slack, y sin los signos con que se menciona a todo un canal."""
+    limpio = texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", limpio)
 
 
 # --- correo ---------------------------------------------------------------------------------
@@ -116,22 +144,27 @@ def _correo(titulo: str, texto: str, alerta: bool, adjuntos: list[Path]) -> list
     servidor = os.environ.get("SMTP_HOST", "").strip()
     if not servidor:
         return ["AVISO_CORREO está definido, pero falta SMTP_HOST."]
-    usuario, clave = os.environ.get("SMTP_USUARIO", ""), os.environ.get("SMTP_CLAVE", "")
+    usuario, clave = os.environ.get("SMTP_USUARIO", "").strip(), os.environ.get("SMTP_CLAVE", "")
     try:
         puerto = int(os.environ.get("SMTP_PUERTO") or 587)
     except ValueError:
         return ["SMTP_PUERTO debe ser un número."]
-    destinos = [x.strip() for x in os.environ["AVISO_CORREO"].split(",") if x.strip()]
-    mensaje = EmailMessage()
-    mensaje["Subject"] = f"{'[ALERTA] ' if alerta else ''}{titulo}"
-    mensaje["From"] = os.environ.get("SMTP_DE") or usuario or destinos[0]
-    mensaje["To"] = ", ".join(destinos)
-    mensaje.set_content(texto.replace("**", ""))
+    # Outlook separa con punto y coma
+    destinos = [x.strip() for x in re.split("[,;]", os.environ["AVISO_CORREO"]) if x.strip()]
+    if not destinos:
+        return ["AVISO_CORREO no tiene ninguna dirección."]
+    try:
+        mensaje = EmailMessage()
+        mensaje["Subject"] = f"{'[ALERTA] ' if alerta else ''}{titulo}"
+        mensaje["From"] = os.environ.get("SMTP_DE", "").strip() or usuario or destinos[0]
+        mensaje["To"] = ", ".join(destinos)
+    except ValueError:
+        return ["AVISO_CORREO o SMTP_DE tiene una dirección mal escrita."]
+    mensaje.set_content(texto.replace("**", ""), cte="quoted-printable")
     for ruta in adjuntos:
         if ruta.is_file():
-            mensaje.add_attachment(
-                ruta.read_bytes(), maintype="text", subtype="html", filename=ruta.name
-            )
+            pagina = ruta.read_text(encoding="utf-8")
+            mensaje.add_attachment(pagina, subtype="html", cte="base64", filename=ruta.name)
     try:
         contexto = ssl.create_default_context()
         if puerto == 465:
@@ -150,7 +183,9 @@ def _correo(titulo: str, texto: str, alerta: bool, adjuntos: list[Path]) -> list
                     return ["El servidor de correo no cifra la conexión: no se envió la clave."]
             if usuario:
                 conexion.login(usuario, clave)
-            conexion.send_message(mensaje)
-    except (smtplib.SMTPException, OSError) as error:
+            rechazados = conexion.send_message(mensaje, to_addrs=destinos)
+    except (smtplib.SMTPException, OSError, ValueError, OverflowError) as error:
         return [f"No se pudo enviar el correo ({type(error).__name__})."]
+    if rechazados:
+        return [f"El servidor de correo rechazó {len(rechazados)} de {len(destinos)} direcciones."]
     return []

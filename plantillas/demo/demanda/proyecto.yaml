@@ -43,8 +43,8 @@ validacion:
 
 metrica:
   principal: wape                         # error total / venta total: 0.20 es 20%
-  aceptable: 0.24
-  alerta: 0.30
+  aceptable: 0.28
+  alerta: 0.32
   secundarias: [mae, mase]
 
 linea_base:

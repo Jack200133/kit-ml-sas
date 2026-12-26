@@ -1,0 +1,5 @@
+project:
+  type: default
+  # Sin esta lista, Quarto no sabe cuál es el documento y no hace nada.
+  render:
+    - index.py

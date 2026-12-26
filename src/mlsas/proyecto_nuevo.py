@@ -23,12 +23,10 @@ from . import config, instalador, recursos, salida
 from .errores import ErrorConfiguracion, ErrorMLSAS
 from .periodos import FRECUENCIAS
 
-ELEGIR_TIPO = (
-    "pronostico: cuánto habrá en los próximos períodos (ventas por semana). regresion: cuánto "
-    "vale algo de cada caso (el gasto de un cliente).\n"
-    "clasificacion: qué tan probable es que algo ocurra (que un cliente cancele). "
-    "Ejemplo: mlsas nuevo mi-proyecto --tipo pronostico"
-)
+ELEGIR_TIPO = """Agrega --tipo y uno de estos. Ejemplo: mlsas nuevo mi-proyecto --tipo pronostico
+  pronostico      cuánto habrá en los próximos períodos: ventas por semana
+  regresion       cuánto vale algo de cada caso: el gasto de un cliente
+  clasificacion   qué tan probable es que algo ocurra: que un cliente cancele"""
 NINGUNO = "ninguno"
 _POR_TIPO = "_por_tipo"
 _MARCADOR = re.compile(r"\{\{(\w+)\}\}")
@@ -69,6 +67,7 @@ class Resultado:
     simulado: bool = False
     creados: list[str] = field(default_factory=list)
     ya_estaban: list[str] = field(default_factory=list)
+    con_bloque: list[str] = field(default_factory=list)  # tuyos, con un bloque marcado del kit
     git: str = ""
     arneses: list[str] = field(default_factory=list)
     archivos_de_arneses: int = 0
@@ -135,7 +134,7 @@ def _rellenar(texto: str, valores: dict[str, Any], donde: str) -> str:
 
 def _requisito() -> str:
     """La línea de requirements.txt que instala este mismo kit, si se sabe de dónde salió."""
-    generico = "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+    generico = "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
     try:
         kit = metadata.distribution("kit-ml-sas")
     except metadata.PackageNotFoundError:
@@ -198,12 +197,15 @@ def crear(
         ensayo = instalador.instalar(destino, para)
     if ensayo:
         r.arneses = ensayo.instalado["para"]
+        con_bloque = {c.ruta for c in ensayo.cambios if c.accion == "actualizar"}
+        r.con_bloque = [x for x in r.ya_estaban if x in con_bloque]
+        r.ya_estaban = [x for x in r.ya_estaban if x not in con_bloque]
         r.archivos_de_arneses = sum(
             c.accion in ("crear", "actualizar") and c.ruta not in archivos for c in ensayo.cambios
         )
         r.pendientes += [f"{c.ruta}: {c.motivo}." for c in ensayo.pendientes]
         r.avisos += ensayo.avisos
-    r.siguientes = _siguientes(r, "PROPIETARIO" in archivos["requirements.txt"])
+    r.siguientes = _siguientes(r)
     return r
 
 
@@ -321,7 +323,7 @@ def _revisar_ignorados(r: Resultado) -> None:
 # --- texto ----------------------------------------------------------------------------------
 
 
-def _siguientes(r: Resultado, falta_propietario: bool) -> list[str]:
+def _siguientes(r: Resultado) -> list[str]:
     entra = "" if r.carpeta == Path.cwd() else f'Entra a la carpeta: cd "{r.carpeta}". '
     ayuda = " Con tu agente: «ayúdame a definir el caso»." if r.arneses else ""
     pasos = [
@@ -330,8 +332,6 @@ def _siguientes(r: Resultado, falta_propietario: bool) -> list[str]:
         "prueba con mlsas diagnostico.",
         "Revisa git status y haz el primer commit. Después, mlsas estado dice qué sigue.",
     ]
-    if falta_propietario and "requirements.txt" in r.creados:
-        pasos[2] = f"En requirements.txt cambia PROPIETARIO por la cuenta del kit. {pasos[2]}"
     return pasos
 
 
@@ -345,6 +345,11 @@ def como_texto(r: Resultado) -> str:
     if r.ya_estaban:
         partes.append(
             "Ya existían y se quedaron como estaban:\n" + "\n".join(f"  {x}" for x in r.ya_estaban)
+        )
+    if r.con_bloque:
+        partes.append(
+            "Ya existían y sólo se les agregó un bloque del kit, con marcas de inicio y fin:\n"
+            + "\n".join(f"  {x}" for x in r.con_bloque)
         )
     nombres = ", ".join(instalador.ARNESES[x] for x in r.arneses) or "ninguno"
     copias = f" ({r.archivos_de_arneses} archivos)" if r.archivos_de_arneses else ""

@@ -17,13 +17,14 @@ import numpy as np
 import pandas as pd
 
 from . import __version__, campeon, datos, salida
-from .config import Proyecto
+from .config import Datos, Proyecto
 from .datos import exigir_valida
 from .errores import ErrorDatos
 from .modelo import Modelo, sha256
 from .periodos import Periodo
 
 ARCHIVO = "predicciones.parquet"
+MANIFIESTO = "manifiesto.json"
 
 
 @dataclass
@@ -71,10 +72,7 @@ def _dar_formato(
     if modelo.receta.es_pronostico and "con_historia" in tabla:
         # Una serie sin ninguna venta registrada no se pronostica: no hay de dónde.
         tabla = tabla[tabla["con_historia"]].drop(columns="con_historia")
-    for limite, funcion in ((d.objetivo_minimo, np.maximum), (d.objetivo_maximo, np.minimum)):
-        if limite is not None:
-            for columna in (c for c in ("prediccion", "bajo", "alto") if c in tabla):
-                tabla[columna] = funcion(tabla[columna], limite)
+    tabla = en_rango(d, tabla)
     if p.tipo == "clasificacion":
         orden = tabla["prediccion"].rank(method="first", ascending=False, pct=True)
         tabla["decil"] = np.ceil(orden * 10).clip(1, 10).astype(int)
@@ -83,33 +81,54 @@ def _dar_formato(
     return tabla.reset_index(drop=True)
 
 
+def en_rango(d: Datos, tabla: pd.DataFrame) -> pd.DataFrame:
+    """Recorta las predicciones a ``objetivo_minimo`` y ``objetivo_maximo``."""
+    columnas = [c for c in ("prediccion", "bajo", "alto") if c in tabla]
+    recortadas = tabla[columnas].clip(d.objetivo_minimo, d.objetivo_maximo)
+    return tabla.assign(**{c: recortadas[c] for c in columnas})
+
+
 def _guardar(p: Proyecto, df: pd.DataFrame, base: datos.Base, ficha: dict[str, Any]) -> Salida:
+    """Deja la carpeta del corte con una sola versión.
+
+    Todo se escribe primero aparte, así un disco lleno no toca lo que ya estaba. El manifiesto se
+    quita al empezar el cambio y se pone al final: si está, los demás archivos son los suyos.
+    """
     carpeta = p.carpeta_salida(base.corte)
     carpeta.mkdir(parents=True, exist_ok=True)
-    temporal = carpeta / f"{ARCHIVO}.tmp"
-    df.to_parquet(temporal, index=False)
-    os.replace(temporal, carpeta / ARCHIVO)
-    if p.produccion.publicar_csv:
-        temporal = carpeta / "predicciones.csv.tmp"
-        # utf-8-sig: sin esa marca, Excel en Windows muestra mal los acentos
-        df.to_csv(temporal, index=False, encoding="utf-8-sig", date_format="%Y-%m-%d")
-        os.replace(temporal, carpeta / "predicciones.csv")
-    manifiesto = {
-        "caso": p.nombre,
-        "corte": str(base.corte),
-        "conjunto": base.conjunto,
-        "modelo": ficha["version"],
-        "modelo_sha256": ficha["sha256"],
-        "entrenado_hasta": ficha.get("entrenado_hasta"),
-        "filas": len(df),
-        "casos": int(df[p.datos.entidad].drop_duplicates().shape[0]),
-        "columnas": list(df.columns),
-        "sha256": sha256(carpeta / ARCHIVO),
-        "base_sha256": sha256(base.carpeta / "base.parquet"),
-        "creado": datetime.now().isoformat(timespec="seconds"),
-        "version_kit": __version__,
-    }
-    salida.volcar_json(manifiesto, carpeta / "manifiesto.json")
+    final, csv, indice = carpeta / ARCHIVO, carpeta / "predicciones.csv", carpeta / MANIFIESTO
+    nuevo, nuevo_csv = carpeta / f"{ARCHIVO}.tmp", carpeta / "predicciones.csv.tmp"
+    try:
+        df.to_parquet(nuevo, index=False)
+        manifiesto = {
+            "caso": p.nombre,
+            "corte": str(base.corte),
+            "conjunto": base.conjunto,
+            "modelo": ficha["version"],
+            "modelo_sha256": ficha["sha256"],
+            "entrenado_hasta": ficha.get("entrenado_hasta"),
+            "filas": len(df),
+            "casos": int(df[p.datos.entidad].drop_duplicates().shape[0]),
+            "columnas": list(df.columns),
+            "sha256": sha256(nuevo),
+            "base_sha256": sha256(base.carpeta / "base.parquet"),
+            "creado": datetime.now().isoformat(timespec="seconds"),
+            "version_kit": __version__,
+        }
+        if p.produccion.publicar_csv:
+            # utf-8-sig: sin esa marca, Excel en Windows muestra mal los acentos
+            df.to_csv(nuevo_csv, index=False, encoding="utf-8-sig", date_format="%Y-%m-%d")
+        # El CSV va primero: es el que alguien puede tener abierto en Excel, que impide cambiarlo.
+        if p.produccion.publicar_csv:
+            salida.insistir(lambda: os.replace(nuevo_csv, csv))
+        else:
+            salida.insistir(lambda: csv.unlink(missing_ok=True))
+        salida.insistir(lambda: indice.unlink(missing_ok=True))
+        salida.insistir(lambda: os.replace(nuevo, final))
+        salida.volcar_json(manifiesto, indice)
+    finally:
+        nuevo.unlink(missing_ok=True)
+        nuevo_csv.unlink(missing_ok=True)
     return Salida(base.corte, carpeta, df, manifiesto)
 
 
@@ -141,14 +160,14 @@ def resumen(p: Proyecto, s: Salida) -> dict[str, Any]:
 
 def leer_emitidas(p: Proyecto, version: str) -> pd.DataFrame:
     """Predicciones que ya se entregaron con ``version``, de todos los cortes guardados."""
-    import json
-
     partes = []
     raiz = p.ruta("datos", "salida")
     for archivo in sorted(raiz.glob(f"*/{ARCHIVO}")) if raiz.is_dir() else []:
-        ficha = archivo.parent / "manifiesto.json"
-        if ficha.is_file():
-            contenido = json.loads(ficha.read_text(encoding="utf-8"))
-            if contenido.get("modelo") == version and contenido.get("caso") == p.nombre:
-                partes.append(pd.read_parquet(archivo))
+        ficha = salida.leer_json(archivo.parent / MANIFIESTO) or {}
+        if ficha.get("modelo") != version or ficha.get("caso") != p.nombre:
+            continue
+        try:
+            partes.append(pd.read_parquet(archivo))
+        except (OSError, ValueError):  # un corte dañado no impide revisar los demás
+            continue
     return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()

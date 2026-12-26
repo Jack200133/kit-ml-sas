@@ -19,9 +19,9 @@ Los nombres de tablas también son información de tu empresa. Antes de usar un 
 
 **Secretos fuera de la vista.** La clave se lee de `.env`, de un archivo montado (`SAS_CLAVE_ARCHIVO`) o de `authinfo`. Nunca se imprime, no se acepta como argumento (quedaría en el historial) y se tapa en los errores.
 
-**Una guardia antes de SAS.** `sas/guardia.py` lee cada programa y rechaza lo que escriba, borre o altere algo fuera de `sas.libreria_trabajo` y `sas.librerias_escritura`, y lo que no se puede revisar: `%include`, `call execute`, comandos del sistema, destinos armados con macros que no conoce.
+**Una guardia antes de SAS.** `sas/guardia.py` lee cada programa y rechaza lo que escriba, borre o altere algo fuera de `sas.libreria_trabajo` y `sas.librerias_escritura`, y lo que no se puede revisar: `%include`, `call execute`, comandos del sistema, macros que no están en el programa y destinos armados con macros que no conoce.
 
-**Un gancho para el agente** (opcional: `mlsas instalar --gancho`). Antes de cada acción frena leer `.env`, editar a mano el modelo en producción o los datos crudos, subir directo a la rama principal, abrir saspy por fuera del kit y ejecutar `mlsas promover`.
+**Un gancho para el agente** (opcional: `mlsas instalar --gancho`). Antes de cada acción frena leer `.env`, editar a mano el modelo en producción o los datos crudos, subir directo a la rama principal, aprobar o unir un pull request, abrir saspy por fuera del kit y ejecutar `mlsas promover`.
 
 **Un servidor MCP que sólo lee** (opcional: `mlsas instalar --mcp`). Deja que el agente busque tablas y columnas y pida resúmenes. No ejecuta SAS libre ni devuelve filas, y sólo ve las librerías que tú listas.
 
@@ -38,7 +38,7 @@ La guardia y el gancho leen texto. Evitan el descuido, que es lo que más pasa, 
 
 ## Texto ajeno
 
-Una etiqueta de SAS, un Excel o un `.egp` pueden traer frases escritas por cualquiera, incluso órdenes para el agente. El kit las recorta, les quita caracteres de control y las entrega como datos. Aun así, si el agente propone algo raro después de leer una ficha o un programa ajeno, no lo apruebes: pregúntale de dónde lo sacó.
+Una etiqueta de SAS, un Excel o un `.egp` pueden traer frases escritas por cualquiera, incluso órdenes para el agente. El kit les quita los saltos de línea y los caracteres de control o invisibles, y los subagentes las tratan como datos, no como instrucciones. Aun así, si el agente propone algo raro después de leer una ficha o un programa ajeno, no lo apruebes: pregúntale de dónde lo sacó.
 
 ## Datos de personas
 

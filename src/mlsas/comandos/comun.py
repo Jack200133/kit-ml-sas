@@ -60,7 +60,8 @@ def cargar(args: argparse.Namespace) -> Proyecto:
 
 def emitir(args: argparse.Namespace, datos: Any, texto: str) -> None:
     """Imprime ``texto``, o ``datos`` como JSON si se pidió ``--json``."""
-    print(salida.volcar_json(datos) if getattr(args, "json", False) else texto)
+    en_json = getattr(args, "json", False)
+    print(salida.volcar_json(datos) if en_json else texto, file=getattr(args, "salida", None))
 
 
 def anotar(args: argparse.Namespace) -> Callable[[str], None]:

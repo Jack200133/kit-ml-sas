@@ -1,0 +1,14 @@
+# Las acciones van fijadas por commit; una vez al mes se proponen las versiones nuevas.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # Las plantillas usan las mismas acciones que el kit, y una prueba exige que no se separen.
+    directories: ["/", "/plantillas/despliegue/actions"]
+    schedule:
+      interval: monthly
+    # Una versión recién publicada puede traer un problema que se descubre en los primeros días.
+    cooldown:
+      default-days: 7
+    groups:
+      acciones:
+        patterns: ["*"]

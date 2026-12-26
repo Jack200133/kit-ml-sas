@@ -45,6 +45,7 @@ cancelar = conectar("-cancelport")
 if clave == b"mala":
     mensaje = f'The user ID "{opcion("-user")}" or the password is incorrect.'
     bitacora.sendall(f"We failed in getConnection\n{mensaje}\n".encode())
+    time.sleep(1)  # Java tarda en apagarse; saspy no lee lo que dejó escrito uno ya muerto
     os._exit(1)
 motor = Motor()
 previo = ""

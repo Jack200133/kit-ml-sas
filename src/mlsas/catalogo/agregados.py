@@ -46,7 +46,7 @@ def porcentaje(casos: int, total: int) -> str:
 
 
 def reparto(grupos: Iterable[tuple[str, int]]) -> str:
-    """``A 62%, B 30%, otros 8%``: los valores frecuentes, de mayor a menor.
+    """``A (62%), B (30%), otros (8%)``: los valores frecuentes, de mayor a menor.
 
     Si lo que se oculta suma menos de 11, se podría calcular restando; entonces se oculta también
     el grupo visible más chico.
@@ -57,9 +57,9 @@ def reparto(grupos: Iterable[tuple[str, int]]) -> str:
     ocultos = total - sum(casos for _, casos in visibles)
     while visibles and 0 < ocultos < UMBRAL:
         ocultos += visibles.pop()[1]
-    partes = [f"{valor or '(vacío)'} {porcentaje(casos, total)}" for valor, casos in visibles]
+    partes = [f"{valor or 'vacío'} ({porcentaje(casos, total)})" for valor, casos in visibles]
     if ocultos and visibles:
-        partes.append(f"otros {porcentaje(ocultos, total)}")
+        partes.append(f"otros ({porcentaje(ocultos, total)})")
     return ", ".join(partes)
 
 

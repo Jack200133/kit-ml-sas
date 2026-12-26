@@ -524,8 +524,9 @@ def explicar(texto: str) -> ErrorMLSAS:
             return clase(mensaje, que_hacer)
     return ErrorConexion(
         "SAS no abrió la sesión y no dijo una causa conocida.",
-        "Prueba entrar con Enterprise Guide. Con MLSAS_DEPURAR=1 se ve el mensaje completo de "
-        "saspy; revísalo antes de compartirlo.",
+        "Antes de repetir, entra a Enterprise Guide con ese usuario: si la clave está mal, varios "
+        "intentos bloquean la cuenta. Con MLSAS_DEPURAR=1 se ve el mensaje completo de saspy; "
+        "revísalo antes de compartirlo.",
     )
 
 

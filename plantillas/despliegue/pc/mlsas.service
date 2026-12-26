@@ -1,0 +1,18 @@
+# Instalar, sin ser administrador:
+#   mkdir -p ~/.config/systemd/user && cp despliegue/pc/mlsas-{{nombre}}.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now mlsas-{{nombre}}.timer
+#   loginctl enable-linger                                  para que corra sin sesión abierta
+# Probar ahora:      systemctl --user start mlsas-{{nombre}}.service
+# Cuándo corre:      systemctl --user list-timers mlsas-{{nombre}}.timer
+# Qué pasó:          systemctl --user status mlsas-{{nombre}}.service
+
+[Unit]
+Description=Modelo {{nombre}}: lee de SAS, predice, monitorea y avisa
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash "{{guion}}"
+# 3: corrió y el modelo pide atención. 4: la fuente no estaba lista y mañana se repite.
+SuccessExitStatus=3 4
+# oneshot no tiene límite de tiempo si no se pone uno.
+TimeoutStartSec=5h

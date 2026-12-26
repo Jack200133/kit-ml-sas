@@ -31,6 +31,7 @@ sensibilidad:
   prohibidas: [CORREO]
   cuidado: [ID_CLIENTE]
 responsable: "equipo de datos de clientes"
+verified: [{by: "human:demo", at: "2026-01-05"}]
 ---
 
 # Cuál corte usar

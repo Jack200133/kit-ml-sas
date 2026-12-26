@@ -21,6 +21,8 @@ El promedio de los últimos `monitoreo.periodos_evaluacion` períodos superó `m
 3. ¿Hay también alertas de entrada en el mismo período? Empieza por ellas.
 4. ¿La línea base también empeoró? Entonces el período fue difícil para cualquiera.
 
+El reporte recomienda reentrenar cuando fallan dos períodos o más. Si falló uno solo, pide revisar los datos de ese período: una carga a medias se ve igual que un modelo malo, y reentrenar con ella le enseña el error.
+
 Si los datos están bien y dura dos o más períodos: `ml-reentrenar`.
 
 ## La línea base acertó más
@@ -37,7 +39,7 @@ El PSI compara cómo se reparte una columna hoy con cómo se repartía al entren
 | 0.10 a 0.25 | cambio leve; el kit no avisa |
 | más de 0.25 | cambio claro |
 
-Con pocas filas el PSI sube por azar; el kit ya sube el límite en ese caso. Pregunta en orden: ¿cambió la unidad o la definición?, ¿entró o salió un grupo entero (una región, un producto)?, ¿es temporada? Un cambio en una variable poco importante para el modelo casi no afecta.
+Con pocas filas el PSI sube por azar; el kit lo descuenta: si el azar basta para explicar el cambio, el PSI sale 0. Pregunta en orden: ¿cambió la unidad o la definición?, ¿entró o salió un grupo entero (una región, un producto)?, ¿es temporada? Un cambio en una variable poco importante para el modelo casi no afecta.
 
 ## Más faltantes
 
@@ -59,11 +61,11 @@ Es normal en las primeras corridas y cuando el resultado tarda en conocerse (`da
 
 | Código | Significa | Qué hacer |
 |---|---|---|
-| 1 | error inesperado | leer `reportes/corridas/<corte>/` y el registro del programador de tareas |
-| 2 | algo que corregir: clave, permiso, configuración, datos inválidos | corregir; repetir sin corregir no sirve y puede bloquear la cuenta |
-| 3 | terminó, con alertas | este documento |
+| 1 | falló un programa SAS, los datos no son válidos o hubo un error inesperado | leer `reportes/corridas/<corte>/resumen.md` (en qué paso se detuvo y qué hacer) y el registro del programador de tareas |
+| 2 | algo que corregir: clave, permiso, configuración | corregir; repetir sin corregir no sirve y puede bloquear la cuenta |
+| 3 | terminó, con alertas; al repetir ese corte ya sale 0 | este documento |
 | 4 | la fuente o SAS no estaban listos | esperar el siguiente intento |
-| 124 | pasó el tiempo límite | ver si SAS estaba lento; si se repite, dividir los programas |
+| 124 | pasó el tiempo límite | `mlsas estado` dice en qué paso iba; ver si SAS estaba lento; si se repite, dividir los programas |
 
 ## Alertas que suenan siempre
 

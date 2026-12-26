@@ -17,7 +17,7 @@ Windows (PowerShell):
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas --version
 ```
 
@@ -26,11 +26,11 @@ macOS o Linux:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas --version
 ```
 
-Cambia `PROPIETARIO` por la cuenta donde está el kit. Extras, separados por coma entre los corchetes:
+Extras, separados por coma entre los corchetes:
 
 | Extra | Para qué |
 |---|---|
@@ -60,7 +60,7 @@ Cambia `PROPIETARIO` por la cuenta donde está el kit. Extras, separados por com
 En una computadora con internet, git, el mismo sistema operativo y la misma versión de Python:
 
 ```bash
-python -m pip wheel --wheel-dir paquetes "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip wheel --wheel-dir paquetes "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 ```
 
 Copia la carpeta y, en la otra computadora:

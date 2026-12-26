@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -149,3 +150,133 @@ def crear_proyecto(_modelos_de_proyecto, tmp_path):
         return config.cargar(destino)
 
     return crear
+
+
+# --- proyectos con un modelo en producción --------------------------------------------------
+
+CORTES = {
+    "pronostico": ["2025-07-07", "2025-08-04", "2025-09-01"],
+    "regresion": ["2025-02", "2025-04", "2025-06"],
+    "clasificacion": ["2025-02", "2025-04", "2025-06"],
+}
+
+
+@pytest.fixture(scope="session")
+def _aprobados(tmp_path_factory) -> dict[str, Path]:
+    from mlsas import entrenamiento, promocion
+
+    base = tmp_path_factory.mktemp("aprobados")
+    for tipo, cortes in CORTES.items():
+        if tipo == "pronostico":
+            contenido, todo, fecha = _yaml_demanda(), datos_demanda(semanas=90), "SEMANA"
+        else:
+            contenido, todo, fecha = _yaml_clientes(tipo), datos_clientes(meses=18), "MES"
+        contenido["modelo"]["candidatos"] = ["lineal"]
+        dias = [pd.Timestamp(c if tipo == "pronostico" else f"{c}-01") for c in cortes]
+        _escribir(
+            base / tipo,
+            contenido,
+            {("historia", c): todo[todo[fecha] <= d] for c, d in zip(cortes, dias, strict=True)},
+        )
+        p = config.cargar(base / tipo)
+        r = entrenamiento.entrenar(p, p.periodo(cortes[0]))
+        promocion.promover(p, r.version, "Ana Prueba", "prueba")
+    return {x.name: x for x in base.iterdir()}
+
+
+@pytest.fixture
+def con_modelo(_aprobados, tmp_path, monkeypatch):
+    """``con_modelo("regresion")``: proyecto con un modelo aprobado y datos de :data:`CORTES`."""
+    for variable in list(os.environ):
+        if variable.startswith(("AVISO_", "SMTP_", "SAS_", "MLSAS_TRABAJO", "GITHUB_STEP")):
+            monkeypatch.delenv(variable)
+
+    def crear(tipo: str = "regresion", nombre: str = "", **cambios: dict) -> config.Proyecto:
+        destino = tmp_path / (nombre or f"{tipo} aprobado")
+        shutil.copytree(_aprobados[tipo], destino)
+        ruta = destino / "proyecto.yaml"
+        contenido = yaml.safe_load(ruta.read_text(encoding="utf-8"))
+        for seccion, valores in cambios.items():
+            contenido.setdefault(seccion, {}).update(valores)
+        ruta.write_text(yaml.safe_dump(contenido, allow_unicode=True), encoding="utf-8")
+        return config.cargar(destino)
+
+    return crear
+
+
+@pytest.fixture
+def sas_falso(monkeypatch):
+    """Cambia la extracción, la publicación y la sesión de SAS por unas que sólo anotan.
+
+    Devuelve un objeto con ``llamadas``, ``abiertas`` y ``fallas``: poner una excepción en
+    ``fallas["extraer"]`` (o ``abrir``, ``publicar``, ``cerrar``) hace que ese paso la lance.
+    """
+    from types import SimpleNamespace
+
+    from mlsas import extraccion
+    from mlsas.sas import sesion
+
+    s = SimpleNamespace(llamadas=[], abiertas=0, fallas={})
+
+    def anotar(paso: str) -> None:
+        s.llamadas.append(paso)
+        if paso in s.fallas:
+            raise s.fallas[paso]
+
+    class Falsa:
+        metodo = "falso"
+
+        def cerrar(self) -> None:
+            s.abiertas -= 1
+            anotar("cerrar")
+
+    def abrir(p=None):
+        anotar("abrir")
+        s.abiertas += 1
+        return Falsa()
+
+    def publicar(p, df, corte, sesion):
+        anotar("publicar")
+        return {"tabla": p.produccion.tabla_sas, "corte": str(corte), "filas": len(df)}
+
+    monkeypatch.setattr(sesion, "abrir", abrir)
+    monkeypatch.setattr(extraccion, "extraer", lambda *a, **k: anotar("extraer"))
+    monkeypatch.setattr(extraccion, "publicar", publicar)
+    return s
+
+
+@pytest.fixture(scope="session")
+def _modelo_chico(_modelos_de_proyecto):
+    from mlsas import datos
+    from mlsas.modelo import Receta
+
+    p = config.cargar(_modelos_de_proyecto["regresion"])
+    base = datos.cargar(p, "historia")
+    receta = Receta.desde_proyecto(p, "lineal")
+    return receta.entrenar(receta.preparar(base.df), base.corte)
+
+
+@pytest.fixture
+def guardar_candidato(_modelo_chico):
+    """``guardar_candidato(p, "v1")`` deja un candidato de regresión de verdad, sin entrenar."""
+    from dataclasses import replace
+
+    def guardar(p: config.Proyecto, version: str, veredicto: str = "apto", mejor_que: str = ""):
+        carpeta = p.ruta("modelos", "candidatos", version)
+        metrica = {"nombre": "mae", "valor": 4.8, "linea_base": 23.4}
+        replace(_modelo_chico, version=version).guardar(
+            carpeta, {"veredicto": veredicto, "metrica": metrica}
+        )
+        if mejor_que:
+            comparar_con(p, version, mejor_que)
+        return carpeta
+
+    return guardar
+
+
+def comparar_con(p: config.Proyecto, version: str, actual: str, veredicto="cambiar") -> None:
+    """Deja escrita una comparación, como la dejaría ``mlsas comparar``."""
+    carpeta = p.carpeta_reporte("comparacion", version)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    contenido = {"campeon": {"version": actual}, "recomendacion": veredicto}
+    (carpeta / "comparacion.json").write_text(json.dumps(contenido), encoding="utf-8")

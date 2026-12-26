@@ -17,7 +17,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +27,7 @@ import pandas as pd
 from . import config, datos, metricas, pronostico, salida, tabular, validacion, variables
 from .config import METRICAS_POR_TIPO, Proyecto
 from .errores import ErrorDatos, ErrorModelo
-from .modelo import Receta, sha256, sha256_texto, versiones
+from .modelo import Modelo, Receta, sha256, sha256_texto, versiones
 from .periodos import Periodo
 from .salida import Hallazgo
 
@@ -257,15 +257,17 @@ def entrenar(
     base_unida = evaluado_base[evaluado_base["uso"] == "prueba"]
 
     veredicto, motivos = juzgar(p, medida.get(principal, math.nan), base_prueba.get(principal))
-    avisos = [*listos.avisos, *_avisos_resultado(p, medida, fichas, ganador)]
 
     anotar(f"Ganó {ganador}. Entrenando con toda la historia...")
     final = receta.entrenar(df, ultimo)
+    sensibles = sensibles_en_uso(p, final, listos.base.df)
+    avisos = [*_aviso_sensibles(sensibles), *listos.avisos]
+    avisos += [*_aviso_base(base_unida), *_avisos_resultado(p, medida, fichas, ganador)]
     final.estimador.aprender_bandas(evaluado)
-    final.version = datetime.now().strftime("%Y%m%d-%H%M%S")
+    final.version = _version_nueva(p)
     pasado = listos.base.df
     pasado = pasado[pasado[p.datos.fecha] <= pd.Timestamp(ultimo.inicio)]
-    final.referencia = datos.referencia(p.datos, pasado)
+    final.referencia = datos.referencia(p.datos, pasado, p.es_pronostico)
 
     resultado = {
         "version": final.version,
@@ -300,6 +302,7 @@ def entrenar(
         "por_segmento": _por_segmento(p, df, prueba_unida, base_unida),
         "por_nivel": _por_nivel(p, prueba_unida),
         "importancias": _importancias(p, receta, estimador, df, de_prueba[-1], ultimo),
+        "sensibles_en_uso": sensibles,
         "avisos": avisos,
         "datos": {
             "filas": len(df),
@@ -320,6 +323,7 @@ def entrenar(
         {
             "caso": p.nombre,
             "veredicto": veredicto,
+            "candidatos_probados": len(recetas),
             "metrica": {
                 "nombre": principal,
                 "valor": medida.get(principal),
@@ -335,6 +339,14 @@ def entrenar(
     salida.volcar_json(resultado, carpeta_reporte / "resultados.json")
     reportes.entrenamiento(p, resultado, predicciones, carpeta_reporte)
     return Resultado(final.version, carpeta_modelo, carpeta_reporte, resultado, predicciones)
+
+
+def _version_nueva(p: Proyecto) -> str:
+    """Fecha y hora. Dos entrenamientos del mismo segundo no deben pisarse."""
+    momento = datetime.now()
+    while p.ruta("modelos", "candidatos", f"{momento:%Y%m%d-%H%M%S}").exists():
+        momento += timedelta(seconds=1)
+    return f"{momento:%Y%m%d-%H%M%S}"
 
 
 def _solo_metricas(medicion: dict[str, Any]) -> dict[str, float]:
@@ -367,7 +379,13 @@ def juzgar(p: Proyecto, valor: float, base: float | None) -> tuple[str, list[str
     if not metricas.cumple(m.principal, valor, m.aceptable):
         limite = metricas.texto(m.principal, m.aceptable)
         motivos.append(f"{m.principal} {texto} no alcanza el valor aceptable ({limite}).")
-    mejora = metricas.mejora(m.principal, valor, math.nan if base is None else base)
+    if base is None or not math.isfinite(base):
+        motivos.append(
+            "La línea base no tiene valores en los cortes de prueba: no se sabe si el modelo la "
+            "supera."
+        )
+        return "no_apto", motivos
+    mejora = metricas.mejora(m.principal, valor, base)
     if math.isfinite(mejora) and mejora < m.mejora_minima:
         referencia = metricas.texto(m.principal, base)
         motivos.append(
@@ -375,6 +393,60 @@ def juzgar(p: Proyecto, valor: float, base: float | None) -> tuple[str, list[str
             f"({mejora:+.1%}, se pidió {m.mejora_minima:.0%})."
         )
     return ("no_apto", motivos) if motivos else ("apto", [])
+
+
+def sensibles_en_uso(p: Proyecto, modelo: Modelo, base: pd.DataFrame) -> list[str]:
+    """Columnas de ``datos.sensibles`` que influyen en el modelo, directamente o derivadas.
+
+    Una edad convertida en rangos sigue siendo la edad. Para saberlo se cambian de lugar los
+    valores de la columna: si con eso cambia alguna variable del modelo, la está usando.
+    """
+    receta, e = modelo.receta, modelo.estimador
+    if receta.es_pronostico:
+        usadas = {n.rsplit("__", 1)[0] for n in e.nombres if "__" in n}
+    else:
+        usadas = set(e.columnas)
+    en_uso, normal = [], None
+    for columna in dict.fromkeys(c.lower() for c in p.datos.sensibles):
+        if columna in usadas:
+            en_uso.append(columna)
+        elif columna in base and columna not in {*p.llave, p.datos.objetivo}:
+            normal = receta.preparar(base) if normal is None else normal
+            movida = receta.preparar(base.assign(**{columna: base[columna].to_numpy()[::-1]}))
+            if any(not normal[c].equals(movida[c]) for c in usadas if c in normal and c in movida):
+                en_uso.append(columna)
+    return en_uso
+
+
+def _aviso_sensibles(columnas: list[str]) -> list[Hallazgo]:
+    if not columnas:
+        return []
+    una = len(columnas) == 1
+    return [
+        Hallazgo(
+            "aviso",
+            "datos sensibles",
+            f"el modelo usa {', '.join(columnas)}, "
+            f"{'marcada como sensible' if una else 'marcadas como sensibles'} en proyecto.yaml: "
+            "quien aprueba debe aceptar que influya en la decisión",
+            "Si no debe influir, agrégala a datos.excluir y quítala de src/variables.py.",
+        )
+    ]
+
+
+def _aviso_base(prueba: pd.DataFrame) -> list[Hallazgo]:
+    """La estimación actual del negocio suele faltar en los casos nuevos, que son los difíciles."""
+    faltan = float(prueba["prediccion"].isna().mean())
+    if not 0.01 <= faltan < 1:
+        return []
+    return [
+        Hallazgo(
+            "aviso",
+            "línea base",
+            f"no tiene valor en {faltan:.0%} de los casos de prueba: su error se mide sólo en los "
+            "demás y el del modelo en todos, así que la comparación no es pareja",
+        )
+    ]
 
 
 def _avisos_resultado(
@@ -451,7 +523,7 @@ def _por_segmento(
         if columna not in unida:
             unida = unida.merge(ultimas[[*d.entidad, columna]], on=d.entidad, how="left")
         for valor, grupo in unida.groupby(columna):
-            if len(grupo) < 2 * datos.MINIMO_GRUPO:
+            if grupo_chico(p, grupo):
                 continue
             propia = grupo.assign(prediccion=grupo["base"])
             salida_.append(
@@ -464,6 +536,19 @@ def _por_segmento(
                 }
             )
     return salida_
+
+
+def grupo_chico(p: Proyecto, filas: pd.DataFrame) -> bool:
+    """Un grupo que no se muestra: mide poco o describe a muy pocas personas.
+
+    En regresión y clasificación un caso suele ser una persona y aparece una vez por corte: se
+    cuentan los casos, no las filas.
+    """
+    if len(filas) < 2 * datos.MINIMO_GRUPO:
+        return True
+    return not p.es_pronostico and len(filas[p.datos.entidad].drop_duplicates()) < (
+        datos.MINIMO_GRUPO
+    )
 
 
 def _por_nivel(p: Proyecto, tabla: pd.DataFrame) -> list[dict[str, Any]]:

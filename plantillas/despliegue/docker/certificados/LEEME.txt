@@ -1,0 +1,4 @@
+Si la red de tu empresa revisa las conexiones seguras, la construcción falla con
+CERTIFICATE_VERIFY_FAILED. Pide a sistemas el certificado raíz y guárdalo aquí:
+extensión .crt, formato PEM (Base-64) y un certificado por archivo.
+Si no hace falta ninguno, deja sólo este archivo.

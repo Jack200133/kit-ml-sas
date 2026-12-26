@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..errores import SALIDA_ATENCION, SALIDA_CONFIGURACION
+from ..errores import SALIDA_ATENCION, ErrorConfiguracion
 from .comun import anotar, cargar, emitir, nuevo
 
 
@@ -90,7 +90,6 @@ def _version(p: Any, args: argparse.Namespace) -> str:
 def _entrenar(args: argparse.Namespace) -> int:
     from .. import entrenamiento
     from ..config import CANDIDATOS
-    from ..errores import ErrorConfiguracion
 
     p = cargar(args)
     for nombre in args.candidatos or []:
@@ -188,8 +187,11 @@ def _promover(args: argparse.Namespace) -> int:
     if args.regresar:
         ficha = promocion.regresar(p, args.aprobado_por, args.motivo)
     elif not args.version:
-        print("Falta la versión: mlsas promover VERSION --aprobado-por NOMBRE")
-        return SALIDA_CONFIGURACION
+        raise ErrorConfiguracion(
+            "Falta la versión que se aprueba.",
+            'Mira cuáles hay con mlsas modelos, y usa: mlsas promover VERSION --aprobado-por "Tu '
+            'Nombre"',
+        )
     else:
         ficha = promocion.promover(p, args.version, args.aprobado_por, args.motivo)
     emitir(args, ficha, promocion.como_texto(ficha))

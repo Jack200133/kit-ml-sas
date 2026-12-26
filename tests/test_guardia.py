@@ -90,4 +90,154 @@ def test_dice_la_linea_y_que_hacer():
 
 def test_un_comentario_sin_cerrar_no_esconde_codigo_ejecutable():
     # SAS también lo trataría como comentario hasta el final: no hay nada que ejecutar.
-    assert guardia.sentencias("DATA A; RUN; /* sin cerrar DROP TABLE X.Y;") == [(1, "DATA A"), (1, "RUN")]
+    codigo = "DATA A; RUN; /* sin cerrar DROP TABLE X.Y;"
+    assert guardia.sentencias(codigo) == [(1, "DATA A"), (1, "RUN")]
+
+
+# Formas de escribir afuera sin que se note a primera vista.
+ESCONDIDOS = {
+    "nombre literal N": "data 'a'n NEGOCIO.B 'c'n; run;",
+    "comilla en datalines": (
+        "data &LIB..A; input n $; datalines;\nO'Brien\n;\nrun; proc sql; drop table "
+        "NEGOCIO.V; quit;"
+    ),
+    "comilla escapada macro": "%let q=%str(%'); proc sql; drop table NEGOCIO.V; quit;",
+    "comilla sin cerrar": "data a; x='hola; run; proc sql; drop table NEGOCIO.V; quit;",
+    "let condicional": (
+        "%macro m; %if 1 %then %let D=NEGOCIO; data &D..x; run; %mend; %let D=WORK; %m;"
+    ),
+    "let en do": "%let D=NEGOCIO; %if 0 %then %do; %let D=WORK; %end; data &D..x; run;",
+    "macro antes": "%macro m; %mend;\n%m()\ndata NEGOCIO.x; set a; run;",
+    "macro antes + comentario": (
+        "%macro m; %mend;\n%m()\n* it's viejo;\nproc sql; drop table NEGOCIO.x; quit; "
+        "%let a='b';"
+    ),
+    "macro servidor": "%borra_tabla(NEGOCIO.X);",
+    "destino macro 1 parte": "%macro t; NEGOCIO.X %mend; data %t; set a; run;",
+    "destino var 1 parte": "data _null_; call symputx('d','NEGOCIO.X'); run; data &d; set a; run;",
+    "symput LIB": "data _null_; call symputx('LIB','NEGOCIO'); run; data &LIB..x; set a; run;",
+    "into LIB": (
+        "proc sql noprint; select 'NEGOCIO' into :LIB from a; create table &LIB..x as "
+        "select 1 as a from b; quit;"
+    ),
+    "hash output": "data _null_; declare hash h(); rc=h.output(dataset:'NEGOCIO.X'); run;",
+    "options user": "options user=NEGOCIO; data x; set a; run;",
+    "libname user": "libname user '/ventas'; data x; set a; run;",
+    "libname funcion": "data _null_; rc=libname('WORK','/ventas'); run;",
+    "sysfunc libname": "%let rc=%sysfunc(libname(WORK,/ventas));",
+    "let fdelete": "%let rc=%sysfunc(fdelete(ref));",
+    "x en then": "%if 1 %then x 'rm -rf /';",
+    "x con macro": "%let c=x; &c 'rm -rf /';",
+    "file en then": "data _null_; if _n_=1 then file '/tmp/x.txt'; put 'a'; run;",
+    "ruta fisica data": "data '/ventas/x.sas7bdat'; set a; run;",
+    "ruta fisica out": "proc sort data=a out='/ventas/x'; by b; run;",
+    "cntlout": "proc format cntlout=NEGOCIO.F; run;",
+    "sort where out": "proc sort data=NEGOCIO.V(where=(out=1)); by x; run;",
+    "data slash": "data a(where=(b/c>1)) NEGOCIO.X; set c; run;",
+    "copy move": "proc copy in=NEGOCIO out=WORK move; run;",
+    "datasets copy move": "proc datasets lib=work; copy in=NEGOCIO out=WORK move; quit;",
+    "datasets append": "proc datasets lib=work; append base=NEGOCIO.X data=a; quit;",
+    "passthrough exec": (
+        "proc sql; connect to odbc(dsn=a); create table a as select * from connection "
+        "to odbc (exec dbo.borra); quit;"
+    ),
+    "passthrough delete": (
+        "proc sql; connect to odbc(dsn=a); create table a as select * from connection "
+        "to odbc (delete from dbo.x); quit;"
+    ),
+    "truncate exec": "proc sql; execute (truncate table x) by odbc; quit;",
+    "include medio": "data a; set b; run; %m %include 'x.sas';",
+    "lock": "lock NEGOCIO.X;",
+    "iml": "proc iml; create NEGOCIO.x from y; append from y; quit;",
+    "update con opciones": "proc sql; update NEGOCIO.X(where=(a=1)) set b=1; quit;",
+    "update comilla": "proc sql; update NEGOCIO.'Mi tabla'n set b=1; quit;",
+    "insert opciones": "proc sql; insert into NEGOCIO.X(a) values(1); quit;",
+    "coment asterisco": "* nota /* ; */ ;proc sql; drop table NEGOCIO.X; quit;",
+    "dosubl let": "%let r=%sysfunc(dosubl(%nrstr(proc sql; drop table NEGOCIO.X; quit;)));",
+    "modify": "data NEGOCIO.X; modify NEGOCIO.X; a=1; run;",
+    "delete proc varios": "proc delete data=WORK.A NEGOCIO.B; run;",
+    "catalog": "proc catalog c=NEGOCIO.formats kill; run;",
+    "ods document": "ods document name=NEGOCIO.doc(write);",
+    "proc printto": "proc printto log='x'; run;",
+    "out con espacio": "proc means data=a; output out = NEGOCIO . M sum=; run;",
+    "codigo en variable": "%let cod=proc delete data=NEGOCIO.X; &cod; run;",
+    "store": "proc reg data=a; model y=x; store out=NEGOCIO.m; run;",
+    "store2": "proc logistic data=a; model y=x; store NEGOCIO.m; run;",
+    "score code": "proc logistic data=a; model y=x; code file='/tmp/a.sas'; run;",
+    "comentario anidado": "/* a /* b */ proc sql; drop table NEGOCIO.X; /* */ quit;",
+    "dm": "dm 'log; file x' ;",
+    "ds2": "proc ds2; data NEGOCIO.X(overwrite=yes); method run(); set a; end; enddata; run; quit;",
+    "tras do": "data _null_; do; x=1; end; run; %do_algo data NEGOCIO.X; run;",
+    "crlf": "proc sql;\r\ndrop\r\ntable\r\nNEGOCIO.X;\r\nquit;",
+    "nbsp": "proc sql; drop table NEGOCIO.X; quit;",
+    "cr suelto comentario": (
+        "proc sql; create table a as select 1 from b; *x\n;drop table NEGOCIO.X;"
+    ),
+    "unquote": "%unquote(%str(dr)op) table NEGOCIO.X;",
+}
+
+NORMALES = {
+    "nombres EG": (
+        "PROC SQL; CREATE TABLE &LIB..'Mi tabla'n AS SELECT t.'Año venta'n, t.b "
+        "LABEL='O' FROM NEGOCIO.'Tabla 1'n t; QUIT;"
+    ),
+    "bucle": "%macro m; %do i=1 %to 3; data T_&i; set NEGOCIO.V_&i; run; %end; %mend; %m;",
+    "macro param": (
+        "%macro crea(mes); proc sql; create table &LIB..V_&mes as select * from "
+        "NEGOCIO.V_&mes; quit; %mend; %crea(1); %crea(2)"
+    ),
+    "suma x": "data a; set b; x+1; x=2; x{1}=3; run;",
+    "outlet": (
+        "proc sql; create table &LIB..a as select a.x from NEGOCIO.v a, NEGOCIO.o b "
+        "where a.outlet = b.outlet and a.out=b.out; quit;"
+    ),
+    "data total_out": "data &LIB..a; set NEGOCIO.v; out=c.d; where fecha_out='01JAN2020'd; run;",
+    "datalines": "data &LIB..mapa; input a $ b $; datalines;\nN Norte\nS Sur\n;\nrun;",
+    "datalines con apostrofe": (
+        "data &LIB..mapa; input a $ b $; datalines;\nN O'Higgins\n;\nrun; proc sql; "
+        "create table &LIB..x as select 1 as a from a; quit;"
+    ),
+    "autocall estandar": "%let a=%trim(%left(&CORTE)); %let b=%lowcase(X); %put &a;",
+    "let sysfunc": (
+        "%let M=%sysfunc(intnx(month,&HASTA,-1),yymmn6.); proc sql; create table "
+        "&LIB..a as select * from NEGOCIO.V_&M; quit;"
+    ),
+    "delete en data": "data &LIB..a; set NEGOCIO.v; if x<0 then delete; else y=1; run;",
+    "update data": "data &LIB..a; update NEGOCIO.m NEGOCIO.t; by id; run;",
+    "with passthrough": (
+        "proc sql; connect to odbc(dsn=a); create table &LIB..a as select * from "
+        "connection to odbc (with q as (select 1 a) select * from q); quit;"
+    ),
+    "macro call then data": "%macro m; %mend;\n%m()\ndata &LIB..x; set NEGOCIO.x; run;",
+    "into nuevo": (
+        "proc sql noprint; select max(f) into :ult trimmed from NEGOCIO.V; create "
+        "table &LIB..x as select * from NEGOCIO.V where f=&ult; quit;"
+    ),
+    "coment ingles": (
+        "* don't worry;\nproc sql; create table &LIB..x as select 1 as a from b; quit;"
+    ),
+    "libname": "libname NEGOCIO oracle path=x schema=y;",
+    "lock_col": "data a; set b; lock=1; run;",
+}
+
+EN_TRABAJO = {"LIB": "TRABAJO", "CORTE": "202601", "HASTA": "'31JAN2026'd"}
+
+
+@pytest.mark.parametrize("caso", ESCONDIDOS)
+def test_encuentra_lo_que_escribe_afuera_aunque_este_escondido(caso):
+    assert motivos(ESCONDIDOS[caso], ["TRABAJO"], EN_TRABAJO)
+
+
+@pytest.mark.parametrize("caso", NORMALES)
+def test_no_frena_programas_normales(caso):
+    assert motivos(NORMALES[caso], ["TRABAJO"], EN_TRABAJO) == []
+
+
+def test_una_comilla_abierta_dice_donde():
+    (bloqueo,) = guardia.revisar("data a;\nx = 'hola;\nrun;", ["WORK"], {})
+    assert bloqueo.linea == 2 and "comilla" in bloqueo.motivo
+
+
+def test_el_motivo_no_repite_la_clave():
+    (bloqueo,) = guardia.revisar("libname WORK oracle user=a password='Secreta123';", ["WORK"], {})
+    assert "Secreta123" not in str(bloqueo)

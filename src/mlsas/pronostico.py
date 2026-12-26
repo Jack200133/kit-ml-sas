@@ -20,7 +20,8 @@ import numpy as np
 import pandas as pd
 
 from . import estimadores
-from .errores import ErrorModelo
+from .datos import numeros
+from .errores import ErrorDatos, ErrorModelo
 from .periodos import Periodo
 
 TEMPORADA = {"diaria": 7, "semanal": 52, "mensual": 12}
@@ -71,6 +72,7 @@ class Panel:
             raise ErrorModelo(
                 "Hay fechas que no caen al inicio de un período; usa datos.normalizar."
             )
+        self.con_filas = int(tiempo.max())
         self.o_ultimo = int(self.fechas.get_indexer([pd.Timestamp(ultimo.inicio)])[0])
         if self.o_ultimo < 0:
             raise ErrorModelo(f"No hay datos hasta el corte {ultimo}.")
@@ -79,7 +81,7 @@ class Panel:
 
         def matriz(columna: str) -> np.ndarray:
             m = np.full(forma, np.nan)
-            m[serie, tiempo] = pd.to_numeric(df[columna], errors="coerce").to_numpy(dtype=float)
+            m[serie, tiempo] = df[columna].to_numpy(dtype=float, na_value=np.nan)
             return m
 
         self.y = matriz(a.objetivo) if a.objetivo in df else np.full(forma, np.nan)
@@ -184,14 +186,14 @@ class _Variables:
         frecuencia = self.p.a.frecuencia
         if frecuencia == "semanal":
             fechas = fechas + pd.Timedelta(days=3)  # el jueves decide a qué año y mes pertenece
-        dia = fechas.dayofyear.to_numpy(dtype=float)
+        dia = fechas.day_of_year.to_numpy(dtype=float)
         salida = {
             "mes": fechas.month.to_numpy(dtype=float),
             "anual_sen": np.sin(2 * math.pi * dia / 365.25),
             "anual_cos": np.cos(2 * math.pi * dia / 365.25),
         }
         if frecuencia == "diaria":
-            salida["dia_semana"] = fechas.dayofweek.to_numpy(dtype=float)
+            salida["dia_semana"] = fechas.day_of_week.to_numpy(dtype=float)
             salida["dia_mes"] = fechas.day.to_numpy(dtype=float)
         elif frecuencia == "semanal":
             salida["semana_del_mes"] = np.ceil(fechas.day.to_numpy(dtype=float) / 7)
@@ -296,7 +298,10 @@ class Pronosticador:
 
     def _aprender_categorias(self, panel: Panel) -> None:
         self.codigos = {}
-        for c, valores in panel.categorias.items():
+        # Las series que aparecen después del corte todavía no se conocen.
+        conocidas = panel.inicio <= panel.o_ultimo
+        for c, todas in panel.categorias.items():
+            valores = todas[conocidas]
             unicos = sorted({str(x) for x in valores if x is not None and not pd.isna(x)})
             if 1 < len(unicos) <= MAX_CATEGORIAS:
                 self.codigos[c] = {u: i for i, u in enumerate(unicos)}
@@ -316,6 +321,22 @@ class Pronosticador:
             columnas.append(np.repeat(codigos, origenes))
             nombres.append(f"{c}__categoria")
         return np.column_stack(columnas), nombres
+
+    def _matriz_al_predecir(self, v: dict[str, np.ndarray], panel: Panel) -> np.ndarray:
+        """Las mismas columnas del entrenamiento y en el mismo orden, venga como venga la base."""
+        faltan = [
+            n
+            for n in self.nombres
+            if n not in v and n.removesuffix("__categoria") not in panel.categorias
+        ]
+        if faltan:
+            columnas = dict.fromkeys(n.split("__")[0] for n in faltan)
+            raise ErrorDatos(
+                f"Faltan columnas que el modelo necesita: {', '.join(columnas)}.",
+                "No vienen, o dejaron de ser números, desde que se entrenó. "
+                "No se rellenan solas a propósito.",
+            )
+        return self._matriz({n: v[n] for n in self.nombres if n in v}, panel)[0]
 
     def _codificar(self, y: np.ndarray, escala: np.ndarray) -> np.ndarray:
         if self.a.transformacion == "log1p":
@@ -339,7 +360,8 @@ class Pronosticador:
         ]
         if not disponibles:
             raise ErrorModelo("No hay suficientes períodos para entrenar.")
-        fraccion = min(1.0, MAX_FILAS / (panel.series * len(disponibles)))
+        conocidas = max(1, int((panel.inicio <= tope).sum()))
+        fraccion = min(1.0, MAX_FILAS / (conocidas * len(disponibles)))
         azar = np.random.default_rng(self.a.semilla)
 
         bloques, objetivos, pesos = [], [], []
@@ -350,7 +372,7 @@ class Pronosticador:
                 escala = variables.escala[:, origenes].ravel()
                 usar = np.isfinite(real) & (origenes >= panel.inicio[:, None]).ravel()
                 if fraccion < 1:
-                    usar &= azar.random(len(usar)) < fraccion
+                    usar[usar] = azar.random(int(usar.sum())) < fraccion
                 if not usar.any():
                     continue
                 X, self.nombres = self._matriz(variables.tabla(origenes, h), panel)
@@ -361,11 +383,14 @@ class Pronosticador:
             raise ErrorModelo("Ninguna serie tiene historia suficiente para entrenar.")
         X = np.vstack(bloques)
         r = np.concatenate(objetivos)
+        del bloques
         w = np.concatenate(pesos) if self.a.transformacion == "ninguna" else np.ones(len(r))
         w = w / w.mean()
         self.filas = len(r)
         conocidos = panel.y[np.isfinite(panel.y)]
         self.no_negativo = bool((conocidos >= 0).all())
+        if self.a.transformacion == "log1p" and not self.no_negativo:
+            raise ErrorModelo(*estimadores.LOG_CON_NEGATIVOS)
         categorica = [n.endswith("__categoria") for n in self.nombres]
         self.estimador = estimadores.crear(
             self.algoritmo, categorica, self.a.semilla, parametros=self.parametros
@@ -379,15 +404,28 @@ class Pronosticador:
         if self.estimador is None:
             raise ErrorModelo("El modelo todavía no se ha entrenado.")
 
+    def _exigir_planificado(self, panel: Panel) -> None:
+        """Las columnas conocidas a futuro deben venir hasta el último período que se pronostica."""
+        fin = panel.o_ultimo + self.a.horizonte
+        # Por día es normal que no haya filas en un fin de semana o un feriado.
+        if panel.futuras and panel.con_filas < fin and self.a.frecuencia != "diaria":
+            raise ErrorDatos(
+                f"Se pronostica hasta {panel.fechas[fin]:%Y-%m-%d} con {', '.join(panel.futuras)}, "
+                f"pero la base sólo llega a {panel.fechas[panel.con_filas]:%Y-%m-%d}.",
+                f"Agrega en SAS las filas de los {self.a.horizonte} períodos que siguen al corte, "
+                "con el objetivo vacío.",
+            )
+
     def predecir(self, panel: Panel) -> pd.DataFrame:
         """Pronóstico desde ``panel.ultimo`` para todos los horizontes."""
         self._exigir_ajustado()
+        self._exigir_planificado(panel)
         variables = _Variables(panel)
         origen = np.array([panel.o_ultimo])
         escala = variables.escala[:, panel.o_ultimo]
         partes = []
         for h in range(1, self.a.horizonte + 1):
-            X, _ = self._matriz(variables.tabla(origen, h), panel)
+            X = self._matriz_al_predecir(variables.tabla(origen, h), panel)
             y = self._decodificar(self.estimador.predict(X), escala)
             parte = panel.entidades.copy()
             parte[self.a.fecha] = panel.fechas[panel.o_ultimo + h]
@@ -434,7 +472,7 @@ class Pronosticador:
         origen = np.array([panel.o_ultimo])
         escala = variables.escala[:, panel.o_ultimo]
         matrices = [
-            self._matriz(variables.tabla(origen, h), panel)[0]
+            self._matriz_al_predecir(variables.tabla(origen, h), panel)
             for h in range(1, self.a.horizonte + 1)
         ]
         X = np.vstack(matrices)
@@ -507,8 +545,9 @@ def linea_base(
     if metodo == "columna" and planificada is not None:
         llave = [*a.entidad, a.fecha]
         propia = planificada[[*llave, columna]].rename(columns={columna: "__plan"})
+        propia["__plan"] = numeros(planificada[columna])
         salida = salida.merge(propia, on=llave, how="left")
-        salida["prediccion"] = pd.to_numeric(salida.pop("__plan"), errors="coerce")
+        salida["prediccion"] = salida.pop("__plan")
     return salida
 
 

@@ -36,7 +36,7 @@ Tarda menos de un minuto. Prueba dos modelos, elige el mejor y lo mide con seman
 
 ```text
 **Cumple lo acordado.** WAPE 22.8% en prueba, contra 35.8% de la línea base
-(repetir el mismo período del ciclo anterior): 36.3% menos error. Valor aceptable: 24.0%.
+(repetir el mismo período del ciclo anterior): 36.3% menos error. Valor aceptable: 28.0%.
 ```
 
 Tus números pueden variar un poco, porque los datos llegan hasta la semana en que lo corres. El reporte completo es `reportes/entrenamiento/…/reporte.html`; ábrelo en el navegador.
@@ -71,7 +71,7 @@ mlsas correr --corte 2027-01-25
 Ahora sí hay ventas reales con qué comparar lo que se pronosticó:
 
 ```text
-WAPE 25.2% (2027-01-04 a 2027-01-25); línea base 35.7%; límite 30.0%.
+WAPE 25.2% (2027-01-04 a 2027-01-25); línea base 35.7%; límite 32.0%.
 No hay que hacer nada: el modelo sigue dentro de lo acordado.
 ```
 

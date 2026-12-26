@@ -1,0 +1,183 @@
+"""La línea de comandos: un solo JSON en stdout, códigos de salida y errores que se entienden."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from mlsas import candado, cli, config, correr
+from mlsas.errores import ErrorDatos
+
+
+@pytest.fixture
+def mlsas(capsys):
+    def ejecutar(*argumentos: str) -> tuple[int, str, str]:
+        capsys.readouterr()
+        try:
+            codigo = cli.principal(list(argumentos))
+        except SystemExit as salida:  # así terminan los errores de uso
+            codigo = salida.code
+        return codigo, *capsys.readouterr()
+
+    return ejecutar
+
+
+def _proceso(*argumentos: str, carpeta=None, **entorno: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "mlsas", *argumentos],
+        capture_output=True,
+        cwd=carpeta,
+        env={**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1]), **entorno},
+        timeout=60,
+    )
+
+
+# --- JSON -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "orden, codigo",
+    [
+        ("caso", 0),
+        ("estado", 0),
+        ("modelos", 0),
+        ("predecir --corte 2025-06", 0),
+        ("monitorear --corte 2025-06", 0),
+        ("correr --corte 2025-06", 0),
+        ("comparar", 1),
+        ("comparar no-existe", 1),
+        ("promover", 2),
+        ("promover x", 1),
+        ("promover x --aprobado-por Ana", 1),
+        ("promover --regresar --aprobado-por Ana", 1),
+        ("predecir --corte malo", 2),
+        ("predecir --corte 2020-01", 4),
+        ("entrenar --candidatos otro", 2),
+    ],
+)
+def test_con_json_hay_un_solo_objeto(con_modelo, sas_falso, mlsas, orden, codigo):
+    p = con_modelo("regresion")
+    obtenido, texto, avance = mlsas(*orden.split(), "--proyecto", str(p.raiz), "--json")
+    r = json.loads(texto)
+    assert obtenido == codigo and isinstance(r, dict)
+    if codigo in (1, 2, 4):
+        assert set(r) == {"error", "que_hacer", "codigo"} and r["codigo"] == codigo
+        assert r["error"] in avance
+
+
+@pytest.mark.parametrize("orden", ["entrnar", "entrenar --corte", "proponer", "", "sas porbar"])
+def test_los_errores_de_uso_tambien_salen_en_json(mlsas, orden):
+    codigo, texto, _ = mlsas(*orden.split(), "--json")
+    r = json.loads(texto)
+    assert codigo == r["codigo"] == 2 and "--help" in r["que_hacer"]
+
+
+def test_un_print_ajeno_no_rompe_el_json(con_modelo, sas_falso, mlsas, monkeypatch):
+    """El código de variables lo escribe cada quien, y un print() ahí es lo más común."""
+    p = con_modelo("regresion")
+    real = correr.correr
+
+    def con_print(*a, **k):
+        print("aquí voy")
+        return real(*a, **k)
+
+    monkeypatch.setattr(correr, "correr", con_print)
+    orden = ["correr", "--corte", "2025-06", "--proyecto", str(p.raiz)]
+    codigo, texto, avance = mlsas(*orden, "--json")
+    assert codigo == 0 and json.loads(texto)["corte"] == "2025-06" and "aquí voy" in avance
+
+
+# --- errores --------------------------------------------------------------------------------
+
+
+def test_sugiere_el_comando_parecido(mlsas):
+    codigo, texto, error = mlsas("entrnar")
+    assert codigo == 2 and texto == "" and "¿quisiste escribir 'entrenar'?" in error
+    assert "¿quisiste escribir 'probar'?" in mlsas("sas", "porbar")[2]
+    assert "estado, " in mlsas("xyz")[2]
+
+
+def test_los_errores_de_uso_estan_en_espanol(mlsas):
+    assert "Falta version" in mlsas("proponer")[2]
+    assert "--corte: falta su valor" in mlsas("correr", "--corte")[2]
+    assert "No se reconoce: --rapido" in mlsas("correr", "--rapido")[2]
+    assert "mlsas proponer --help" in mlsas("proponer")[2]
+
+
+@pytest.mark.parametrize(
+    "error, codigo, dice",
+    [
+        (ErrorDatos("Falta la columna.", "Agrégala."), 1, "Qué hacer: Agrégala."),
+        (OSError(28, "No space left"), 1, "No queda espacio en el disco"),
+        (PermissionError(13, "Denied", "salida.csv"), 1, "salida.csv"),
+        (ValueError("could not convert string to float: 'Ana'"), 1, "MLSAS_DEPURAR=1"),
+        (KeyboardInterrupt(), 1, "Interrumpido"),
+    ],
+)
+def test_cualquier_falla_se_explica(mlsas, monkeypatch, error, codigo, dice):
+    def falla(*_):
+        raise error
+
+    monkeypatch.setattr(config, "cargar", falla)
+    monkeypatch.delenv("MLSAS_DEPURAR", raising=False)
+    obtenido, texto, leido = mlsas("estado")
+    assert (obtenido, texto) == (codigo, "") and dice in leido and "Traceback" not in leido
+    obtenido, texto, _ = mlsas("estado", "--json")
+    assert obtenido == codigo and json.loads(texto)["codigo"] == codigo
+    if isinstance(error, ValueError):
+        # pandas copia en el mensaje el valor que no entendió: eso no se imprime.
+        assert "Ana" not in leido + texto and "Error inesperado: ValueError en " in leido
+        monkeypatch.setenv("MLSAS_DEPURAR", "1")
+        assert "Traceback" in mlsas("estado")[2]
+
+
+def test_fuera_de_un_proyecto(mlsas, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MLSAS_PROYECTO", raising=False)
+    codigo, _, error = mlsas("estado")
+    assert codigo == 2 and "mlsas nuevo mi-proyecto" in error
+
+
+def test_predecir_espera_a_que_termine_la_corrida(con_modelo, mlsas):
+    """Los dos escriben la misma carpeta de salida."""
+    p = con_modelo("regresion")
+    orden = ["predecir", "--corte", "2025-06", "--proyecto", str(p.raiz)]
+    with candado.tomar(p.estado / "candado", "mlsas correr 2025-06"):
+        codigo, _, error = mlsas(*orden)
+    assert codigo == 4 and "mlsas correr 2025-06" in error
+    assert not p.ruta("datos/salida/2025-06").exists()
+    assert mlsas(*orden)[0] == 0
+
+
+# --- consola --------------------------------------------------------------------------------
+
+
+def test_la_ayuda_es_inmediata():
+    segundos = []
+    for _ in range(3):
+        inicio = time.monotonic()
+        r = _proceso("--help")
+        segundos.append(time.monotonic() - inicio)
+        assert r.returncode == 0
+    texto = r.stdout.decode("utf-8")
+    assert "opciones:" in texto and "correr" in texto and "usage" not in texto
+    assert min(segundos) < 0.5
+
+
+def test_sin_comando_muestra_la_ayuda(mlsas):
+    codigo, texto, _ = mlsas()
+    assert codigo == 0 and "mlsas demo demanda" in texto
+
+
+def test_consola_de_windows(con_modelo):
+    """Con cp1252, la configuración clásica, un «—» detendría el proceso."""
+    p = con_modelo("regresion", caso={"decision": "a quién llamar — «ya» ≥ 5"})
+    r = _proceso("caso", carpeta=p.raiz, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    assert r.returncode == 0, r.stderr
+    assert "a quién llamar — «ya» ≥ 5" in r.stdout.decode("utf-8")

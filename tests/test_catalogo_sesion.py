@@ -394,7 +394,7 @@ def test_perfil_no_lee_columnas_prohibidas_ni_muestra_extremos(sas, carpeta):
     medidas = {m["columna"]: m for m in d["columnas"]}
     # Q tiene 7 filas: no aparece, y tampoco se puede calcular restando.
     assert "Q" not in medidas["SEGMENTO"]["valores"]
-    assert medidas["SEGMENTO"]["valores"].endswith("otros 34%")
+    assert medidas["SEGMENTO"]["valores"].endswith("otros (34%)")
     assert medidas["SALDO"]["p10"] and medidas["SALDO"]["vacios"] == "2%"
     # EDAD es de cuidado: percentiles sí, lista de valores no.
     assert medidas["EDAD"]["valores"] == "" and medidas["EDAD"]["p50"] == "44"

@@ -12,6 +12,8 @@ si alguien edita las variables después, el modelo aprobado sigue calculando lo 
 
 from __future__ import annotations
 
+import re
+import traceback
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from .config import Datos, Proyecto
+from .datos import texto_clave
 from .errores import ErrorDatos
 from .salida import Hallazgo
 
@@ -66,26 +69,35 @@ def aplicar(codigo: str, d: Datos, df: pd.DataFrame) -> pd.DataFrame:
     llave = [*d.entidad, d.fecha]
     try:
         salida = construir(df.copy(), Contexto.desde(d))
-    except KeyError as error:
-        raise ErrorDatos(
-            f"src/variables.py usa la columna {error}, que no está en la base.",
-            "Si es el objetivo: al predecir no existe, y una variable no puede depender de él.",
-        ) from error
     except Exception as error:
-        raise ErrorDatos(f"src/variables.py falló: {type(error).__name__}: {error}") from error
+        raise _explicar_falla(error, codigo) from error
     if not isinstance(salida, pd.DataFrame):
         raise ErrorDatos("construir() debe devolver la tabla (return df).")
-    faltan = [c for c in df.columns if c in llave and c not in salida]
+    salida.columns = [str(c).strip().lower() for c in salida.columns]
+    if salida.columns.duplicated().any():
+        repetidas = sorted(set(salida.columns[salida.columns.duplicated()]))
+        raise ErrorDatos(
+            f"construir() deja columnas repetidas: {', '.join(repetidas)}.",
+            "Las mayúsculas no cuentan. Suele venir de un merge o un concat: cambia el nombre.",
+        )
+    faltan = [c for c in df.columns if c in {*llave, d.objetivo} and c not in salida]
     if faltan:
-        raise ErrorDatos(f"construir() quitó las columnas de la llave: {', '.join(faltan)}.")
+        raise ErrorDatos(f"construir() quitó las columnas {', '.join(faltan)}.")
     if len(salida) != len(df):
         raise ErrorDatos(
             f"construir() cambió el número de filas: de {len(df):,} a {len(salida):,}.",
             "Un merge con llaves repetidas multiplica filas: usa validate='m:1'.",
         )
-    salida = salida.sort_values(llave, kind="stable").reset_index(drop=True)
-    if not salida[llave].equals(df.sort_values(llave, kind="stable").reset_index(drop=True)[llave]):
+    salida = salida.reset_index(drop=True).sort_values(llave, kind="stable")
+    salida = salida.reset_index(drop=True)
+    original = df.sort_values(llave, kind="stable").reset_index(drop=True)
+    if not salida[llave].equals(original[llave]):
         raise ErrorDatos("construir() cambió los valores de la llave.")
+    if d.objetivo in df and not _iguales(salida[d.objetivo], original[d.objetivo]):
+        raise ErrorDatos(
+            f"construir() cambió la columna objetivo '{d.objetivo}'.",
+            "El error se mediría contra un valor inventado. Si hay que corregirla, hazlo en SAS.",
+        )
     for columna in salida.columns:
         if pd.api.types.is_bool_dtype(salida[columna]):
             salida[columna] = salida[columna].astype(float)
@@ -94,11 +106,35 @@ def aplicar(codigo: str, d: Datos, df: pd.DataFrame) -> pd.DataFrame:
     return salida
 
 
+def _explicar_falla(error: Exception, codigo: str) -> ErrorDatos:
+    """Dice dónde falló ``construir`` sin repetir el texto del error, que puede traer un dato."""
+    if isinstance(error, KeyError):
+        # También falla así buscar un valor en un diccionario: sólo se nombra lo que está escrito
+        # en el código.
+        nombres = [f"'{n}'" for n in re.findall(r"'([^']+)'", str(error)) if n in codigo]
+        if nombres:
+            return ErrorDatos(
+                f"src/variables.py usa la columna {', '.join(nombres)}, que no está en la base.",
+                "Si es el objetivo: al predecir no existe, y una variable no puede depender de él.",
+            )
+    lineas = [
+        x.lineno
+        for x in traceback.extract_tb(error.__traceback__)
+        if x.filename == "src/variables.py" and x.lineno
+    ]
+    donde = f" en la línea {lineas[-1]}: {codigo.splitlines()[lineas[-1] - 1].strip()}"
+    return ErrorDatos(
+        f"src/variables.py falló ({type(error).__name__}){donde if lineas else ''}",
+        "El detalle puede traer datos y no se muestra. Para verlo en tu pantalla, repite el "
+        "comando con MLSAS_DEPURAR=1.",
+    )
+
+
 def buscar_fuga(codigo: str, d: Datos, df: pd.DataFrame, tipo: str) -> list[Hallazgo]:
     """Tres pruebas que delatan variables imposibles de calcular a tiempo.
 
-    1. *Truncar*: se borra el futuro y se recalcula. Si el valor de una variable en el pasado
-       cambia, esa variable estaba mirando adelante.
+    1. *Truncar*: se borra el futuro y se recalcula, en varias fechas. Si el valor de una variable
+       en el pasado cambia, esa variable estaba mirando adelante.
     2. *Sin objetivo* (regresión y clasificación): se calcula sin la columna objetivo, como
        ocurrirá al predecir.
     3. *Futuro tapado* (pronóstico): una columna declarada en ``conocidas_futuro`` no puede
@@ -109,22 +145,27 @@ def buscar_fuga(codigo: str, d: Datos, df: pd.DataFrame, tipo: str) -> list[Hall
     llave = [*d.entidad, d.fecha]
     fechas = np.sort(df[d.fecha].dropna().unique())
     if len(fechas) >= 4:
-        limite = fechas[int(len(fechas) * 0.7)]
-        parcial = aplicar(codigo, d, df[df[d.fecha] <= limite].reset_index(drop=True))
-        antes = completa[completa[d.fecha] <= limite].reset_index(drop=True)
-        permitidas = {*llave, d.objetivo, *d.conocidas_futuro}
-        for columna in (c for c in parcial.columns if c not in permitidas):
-            if columna in antes and not _iguales(antes[columna], parcial[columna]):
-                hallazgos.append(
-                    Hallazgo(
-                        "error",
-                        columna,
-                        "cambia cuando se borran los períodos posteriores: usa información futura",
-                        "Calcúlala sólo con filas anteriores (shift o rolling por entidad).",
-                    )
-                )
+        permitidas = {*llave, d.objetivo}
+        if tipo == "pronostico":
+            permitidas |= {*d.conocidas_futuro}
+        culpables: dict[str, None] = {}
+        for limite in _limites(d, df, fechas):
+            parcial = aplicar(codigo, d, df[df[d.fecha] <= limite].reset_index(drop=True))
+            antes = completa[completa[d.fecha] <= limite].reset_index(drop=True)
+            for columna in (c for c in completa.columns if c not in permitidas):
+                if columna not in parcial or not _iguales(antes[columna], parcial[columna]):
+                    culpables[columna] = None
+        hallazgos += [
+            Hallazgo(
+                "error",
+                columna,
+                "cambia cuando se borran los períodos posteriores: usa información futura",
+                "Calcúlala sólo con filas anteriores (shift o rolling por entidad).",
+            )
+            for columna in culpables
+        ]
         if tipo == "pronostico" and d.conocidas_futuro:
-            hallazgos += _futuro_tapado(codigo, d, df, completa, limite)
+            hallazgos += _futuro_tapado(codigo, d, df, completa, fechas[int(len(fechas) * 0.7)])
     if tipo != "pronostico" and d.objetivo in df:
         try:
             ciega = aplicar(codigo, d, df.drop(columns=[d.objetivo]))
@@ -137,6 +178,18 @@ def buscar_fuga(codigo: str, d: Datos, df: pd.DataFrame, tipo: str) -> list[Hall
                 if columna not in ciega or not _iguales(completa[columna], ciega[columna]):
                     hallazgos.append(Hallazgo("error", columna, "se calcula a partir del objetivo"))
     return hallazgos
+
+
+def _limites(d: Datos, df: pd.DataFrame, fechas: np.ndarray) -> list[Any]:
+    """Dónde cortar. Un solo corte no ve un máximo que ya había ocurrido antes, ni un relleno
+    hacia atrás si justo ahí no falta nada: por eso son varios y uno cae en el último vacío."""
+    limites = {fechas[int(len(fechas) * parte)] for parte in (0.3, 0.7, 0.9)}
+    propias = [c for c in df.columns if c != d.objetivo]
+    con_vacios = df.loc[df[propias].isna().any(axis=1), d.fecha]
+    con_vacios = con_vacios[con_vacios < fechas[-1]]
+    if len(con_vacios):
+        limites.add(con_vacios.max().to_datetime64())
+    return sorted(limites)
 
 
 def _futuro_tapado(
@@ -168,23 +221,39 @@ def _iguales(a: pd.Series, b: pd.Series) -> bool:
     return bool((a.astype("string").fillna("") == b.astype("string").fillna("")).all())
 
 
-def sospechosas(df: pd.DataFrame, y: pd.Series, numericas: list[str], tipo: str) -> list[Hallazgo]:
+def _auc(x: pd.Series, y: pd.Series) -> float:
+    """Qué tan bien ordena ``x`` a los dos grupos, en el sentido que sea; 0.5 si no se sabe."""
+    from sklearn.metrics import roc_auc_score
+
+    usar = x.notna() & y.notna()
+    if usar.sum() < 50 or x[usar].nunique() < 2 or y[usar].nunique() < 2:
+        return 0.5
+    valor = float(roc_auc_score(y[usar], x[usar]))
+    return max(valor, 1 - valor)
+
+
+def _promedio_por_categoria(x: pd.Series, y: pd.Series) -> pd.Series:
+    """Cada categoría vale el promedio de su objetivo; las muy chicas, el promedio general."""
+    clave = texto_clave(x)
+    grupos = y.groupby(clave).agg(["mean", "count"])
+    return clave.map(grupos["mean"].where(grupos["count"] >= 20)).astype(float).fillna(y.mean())
+
+
+def sospechosas(df: pd.DataFrame, y: pd.Series, columnas: list[str], tipo: str) -> list[Hallazgo]:
     """Variables que por sí solas casi adivinan el objetivo. Suelen ser fuga."""
     salida = []
-    for columna in numericas:
+    for columna in columnas:
         x = df[columna]
-        usar = x.notna() & y.notna()
-        if usar.sum() < 50 or x[usar].nunique() < 2:
-            continue
+        if not pd.api.types.is_numeric_dtype(x):
+            x = _promedio_por_categoria(x, y)
         if tipo == "clasificacion":
-            if y[usar].nunique() < 2:
-                continue
-            from sklearn.metrics import roc_auc_score
-
-            fuerza = float(roc_auc_score(y[usar], x[usar]))
-            fuerza = max(fuerza, 1 - fuerza)
+            # Que falte el dato también delata: una fecha de baja sólo la tiene quien se fue.
+            fuerza = max(_auc(x.isna().astype(float), y), _auc(x, y))
             raro, texto = fuerza > 0.97, f"ella sola tiene AUC {fuerza:.3f}"
         else:
+            usar = x.notna() & y.notna()
+            if usar.sum() < 50 or x[usar].nunique() < 2:
+                continue
             fuerza = abs(float(x[usar].corr(y[usar], method="spearman")))
             raro, texto = fuerza > 0.97, f"correlación {fuerza:.3f} con el objetivo"
         if raro:

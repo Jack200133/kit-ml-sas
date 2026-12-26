@@ -32,6 +32,7 @@ class Corte:
     periodos: tuple[Periodo, ...] = ()
     cubetas: tuple[int, ...] = ()  # sólo por_entidad: grupos de casos que se evalúan
     reservadas: tuple[int, ...] = ()  # grupos que no se usan ni para entrenar
+    hasta: Periodo | None = None  # sólo por_entidad: último período con el objetivo ya conocido
 
     @property
     def descripcion(self) -> str:
@@ -49,7 +50,7 @@ def cortes(p: Proyecto, ultimo: Periodo) -> list[Corte]:
     """
     v = p.validacion
     if v.esquema == "por_entidad":
-        return _por_entidad(v.cortes)
+        return _por_entidad(v.cortes, ultimo)
     lista = _en_el_tiempo(p, ultimo, v.cortes + v.prueba)
     salida = []
     for i, (origen, periodos) in enumerate(lista):
@@ -104,7 +105,7 @@ def _en_el_tiempo(
     return lista
 
 
-def _por_entidad(cortes_validacion: int) -> list[Corte]:
+def _por_entidad(cortes_validacion: int, ultimo: Periodo) -> list[Corte]:
     prueba = tuple(range(80, _CUBETAS))
     ancho = 80 // max(2, cortes_validacion)
     salida = [
@@ -113,10 +114,11 @@ def _por_entidad(cortes_validacion: int) -> list[Corte]:
             "validacion",
             cubetas=tuple(range(i * ancho, (i + 1) * ancho)),
             reservadas=prueba,
+            hasta=ultimo,
         )
         for i in range(max(2, cortes_validacion))
     ]
-    return [*salida, Corte("prueba_1", "prueba", cubetas=prueba)]
+    return [*salida, Corte("prueba_1", "prueba", cubetas=prueba, hasta=ultimo)]
 
 
 def cubeta(df: pd.DataFrame, entidad: list[str]) -> pd.Series:
@@ -133,13 +135,17 @@ def cubeta(df: pd.DataFrame, entidad: list[str]) -> pd.Series:
 
 def separar(p: Proyecto, df: pd.DataFrame, corte: Corte) -> tuple[pd.Series, pd.Series]:
     """Máscaras (entrenamiento, evaluación) para datos tabulares ya normalizados."""
-    if corte.origen is None:
-        grupo = cubeta(df, p.datos.entidad)
-        evalua = grupo.isin(corte.cubetas)
-        return ~evalua & ~grupo.isin(corte.reservadas), evalua
     import pandas as pd
 
     fecha = df[p.datos.fecha]
+    if corte.origen is None:
+        grupo = cubeta(df, p.datos.entidad)
+        evalua = grupo.isin(corte.cubetas)
+        entrena = ~evalua & ~grupo.isin(corte.reservadas)
+        if corte.hasta is not None:
+            conocido = fecha <= pd.Timestamp(corte.hasta.inicio)
+            entrena, evalua = entrena & conocido, evalua & conocido
+        return entrena, evalua
     evalua = fecha.isin([pd.Timestamp(x.inicio) for x in corte.periodos])
     return fecha <= pd.Timestamp(corte.origen.inicio), evalua
 

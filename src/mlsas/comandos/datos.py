@@ -142,7 +142,8 @@ def _perfil(args: argparse.Namespace) -> int:
     from .. import datos, salida
 
     p, base = _base(args)
-    r = {"conjunto": base.conjunto, "corte": str(base.corte), **datos.perfil(p.datos, base.df)}
+    perfil = datos.perfil(p.datos, base.df, p.es_pronostico)
+    r = {"conjunto": base.conjunto, "corte": str(base.corte), **perfil}
     r["periodos"] = _por_periodo(p, base.df)[-max(1, args.periodos) :]
     n = salida.numero
     filas = []
@@ -151,13 +152,13 @@ def _perfil(args: argparse.Namespace) -> int:
             detalle = f"{x['desde']} a {x['hasta']}, {x['periodos']} períodos"
         elif x["rol"] == "categoría":
             comunes = ", ".join(f"{k} ({v:,})" for k, v in x["frecuentes"].items())
-            detalle = f"{x['distintos']:,} distintos: {comunes}" if comunes else "sin frecuentes"
+            detalle = f"{x['distintos']:,} distintos" + (f": {comunes}" if comunes else "")
         elif x["rol"] == "entidad":
             detalle = f"{x['distintos']:,} distintos"
         elif x["rol"] == "sensible":
             detalle = x["nota"]
         elif x.get("media") is None:
-            detalle = "sin valores"
+            detalle = "muy pocos casos con dato"
         else:
             detalle = (
                 f"media {n(x['media'])}, mediana {n(x['p50'])}, de {n(x['p1'])} a {n(x['p99'])} "
@@ -194,7 +195,8 @@ def _por_periodo(p: Any, df: Any) -> list[dict[str, Any]]:
     for fecha, parte in df.groupby(d.fecha):
         casos = np.unique(numero[parte.index])
         conocido = parte[d.objetivo].dropna() if d.objetivo in parte else []
-        visible = len(conocido) >= MINIMO_GRUPO
+        # En pronóstico un caso es un producto o una bodega: el total sirve aunque haya pocos.
+        visible = len(conocido) >= (1 if p.es_pronostico else MINIMO_GRUPO)
         if visible and p.tipo == "clasificacion":  # ahí el total es un conteo de casos
             visible = not 0 < conocido.sum() < MINIMO_GRUPO
         salida.append(

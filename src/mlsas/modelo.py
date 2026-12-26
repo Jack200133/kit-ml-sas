@@ -158,7 +158,7 @@ class Modelo:
         carpeta.mkdir(parents=True, exist_ok=True)
         temporal = carpeta / f"{ARCHIVO}.tmp"
         joblib.dump(self, temporal, compress=3)
-        os.replace(temporal, carpeta / ARCHIVO)
+        salida.insistir(lambda: os.replace(temporal, carpeta / ARCHIVO))
         huella = sha256(carpeta / ARCHIVO)
         usadas = versiones()
         contenido = {
@@ -216,7 +216,7 @@ def cargar(carpeta: Path, huella: str | None = None) -> Modelo:
     except Exception as error:
         raise ErrorModelo(
             f"No se pudo abrir el modelo: {type(error).__name__}: {error}",
-            f"Instala las versiones con que se entrenó: {(carpeta / 'requisitos.txt').as_posix()}",
+            _instalar_versiones(carpeta),
         ) from error
     if not isinstance(modelo, Modelo) or modelo.formato != FORMATO:
         raise ErrorModelo(
@@ -228,7 +228,18 @@ def cargar(carpeta: Path, huella: str | None = None) -> Modelo:
 
 def leer_ficha(carpeta: Path) -> dict[str, Any]:
     ruta = carpeta / "ficha.json"
-    return json.loads(ruta.read_text(encoding="utf-8")) if ruta.is_file() else {}
+    if not ruta.is_file():
+        return {}
+    try:
+        ficha = json.loads(ruta.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise ErrorModelo(f"{ruta} está dañado: {error}", "Recupéralo con git.") from error
+    return ficha if isinstance(ficha, dict) else {}
+
+
+def _instalar_versiones(carpeta: Path) -> str:
+    archivo = (carpeta / "requisitos.txt").as_posix()
+    return f'Instala las versiones con que se entrenó: python -m pip install -r "{archivo}"'
 
 
 def _exigir_versiones(guardadas: dict[str, str], candidato: str, carpeta: Path) -> None:
@@ -244,7 +255,7 @@ def _exigir_versiones(guardadas: dict[str, str], candidato: str, carpeta: Path) 
     if distintas:
         raise ErrorModelo(
             f"El modelo se entrenó con otras versiones: {', '.join(distintas)}.",
-            f"Instala las mismas: pip install -r {(carpeta / 'requisitos.txt').as_posix()}",
+            _instalar_versiones(carpeta),
         )
 
 

@@ -65,3 +65,5 @@ Esa tarea **sólo lee**: no reentrena, no propone y no aprueba.
 ## Si no hay corrida programada
 
 Sin corrida automática no hay monitoreo, sólo buenas intenciones. Pasa por `ml-desplegar`.
+
+Una tarea programada que se apagó no avisa a nadie. `mlsas estado` lo nota en el paso 6: dice qué corte ya debería estar y falta.

@@ -48,6 +48,7 @@ svg.grafico{display:block;width:100%;min-width:600px;height:auto}
 svg.grafico:focus-visible{outline:2px solid var(--s1);outline-offset:4px;border-radius:4px}
 svg text{fill:var(--tenue);font-size:12px;font-variant-numeric:tabular-nums}
 svg text.fuerte{fill:var(--tinta);font-weight:600}
+svg text.sobre{paint-order:stroke;stroke:var(--fondo);stroke-width:5px;stroke-linejoin:round}
 .leyenda{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--tenue);margin:4px 0}
 .leyenda i{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;
 vertical-align:middle}
@@ -71,7 +72,9 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em}
 GUION = """
 document.querySelectorAll('figure[data-puntos]').forEach(function(f){
   var d=JSON.parse(f.dataset.puntos),svg=f.querySelector('svg.grafico'),
-      caja=f.querySelector('.flotante'),guia=svg.querySelector('.guia'),actual=-1;
+      caja=f.querySelector('.flotante'),guia=svg.querySelector('.guia'),actual=-1,
+      lienzo=f.querySelector('.lienzo');
+  if(d.eje==='x')lienzo.scrollLeft=lienzo.scrollWidth;  // en el teléfono, lo más reciente primero
   function mostrar(i){
     if(i<0||i>=d.x.length)return;actual=i;caja.textContent='';
     var t=document.createElement('span');t.textContent=d.x[i];caja.appendChild(t);
@@ -131,7 +134,8 @@ def _de_eje(marcas: Sequence[float], formato: Formato) -> list[str]:
 
 
 def _ancho_texto(texto: str) -> float:
-    return 6.7 * len(texto)
+    """Ancho aproximado a 12 px. Por arriba: cada equipo usa otra letra, y un número se corta."""
+    return 7.4 * len(texto) + 4.5 * texto.count("%")
 
 
 def _recortar(texto: str, ancho: float) -> str:
@@ -271,7 +275,7 @@ def lineas(
     marcas = _marcas(bajo, max(todos) or 1.0)
     bajo, alto_valor = marcas[0], marcas[-1]
     etiquetas = _de_eje(marcas, formato)
-    izquierda = max(_ancho_texto(e) for e in etiquetas) + 12
+    izquierda = max(*(_ancho_texto(e) + 12 for e in etiquetas), _ancho_texto(equis[0]) / 2)
     arriba, plano, abajo = 12, 220, 28
     derecha = 70.0
     ancho = _ANCHO - izquierda - derecha
@@ -304,8 +308,6 @@ def lineas(
         piezas.append(
             f'<line x1="{izquierda:.1f}" x2="{izquierda + ancho:.1f}" y1="{y:.1f}" y2="{y:.1f}" '
             'stroke="var(--tenue)" stroke-width="1.5" stroke-dasharray="6 4"/>'
-            f'<text x="{izquierda + 4:.1f}" y="{y - 6:.1f}">'
-            f"{escape(f'{limite[0]}: {formato(limite[1])}')}</text>"
         )
     piezas.append(
         f'<line class="guia" y1="{arriba}" y2="{arriba + plano}" stroke="var(--eje)" '
@@ -334,6 +336,11 @@ def lineas(
         if conocidos:
             u = conocidos[-1]
             finales.append((x_de(u), y_de(valores[u]), formato(valores[u])))
+    if limite:  # después de las series: el borde del texto las tapa y se puede leer
+        piezas.append(
+            f'<text class="sobre" x="{izquierda + 4:.1f}" y="{y_de(limite[1]) - 6:.1f}">'
+            f"{escape(f'{limite[0]}: {formato(limite[1])}')}</text>"
+        )
     alturas = sorted(y for _, y, _ in finales)
     if all(b - a >= 14 for a, b in zip(alturas, alturas[1:], strict=False)):
         piezas += [

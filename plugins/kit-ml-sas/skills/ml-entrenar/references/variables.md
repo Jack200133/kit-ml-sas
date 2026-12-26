@@ -17,7 +17,7 @@ def construir(df, contexto):
     return df
 ```
 
-- Recibe la base completa y devuelve la misma tabla con más columnas. No puede agregar, quitar ni repetir filas.
+- Recibe la base completa y devuelve la misma tabla con más columnas. No puede agregar, quitar ni repetir filas, ni cambiar el objetivo: eso se corrige en SAS.
 - `contexto` trae `entidad` (tupla), `fecha`, `objetivo` y `frecuencia`, para no escribir nombres fijos.
 - Las columnas van en minúsculas y `datos.fecha` ya es una fecha al inicio del período.
 - El modelo guarda una copia de este archivo. Editarlo después no cambia un modelo aprobado; hay que entrenar otra vez.

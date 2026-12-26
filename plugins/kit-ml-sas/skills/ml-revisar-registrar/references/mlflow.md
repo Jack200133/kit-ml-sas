@@ -14,10 +14,10 @@ Qué modelo está en producción lo dice **git** (`modelos/campeon.yaml`), porqu
 
 ## En una sola computadora
 
-Instala el extra una vez (la palabra `mlflow` dentro de los corchetes, junto a las que ya usas):
+Instálalo una vez, en el mismo entorno que el kit:
 
 ```text
-python -m pip install "kit-ml-sas[mlflow] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip install "mlflow>=3.9,<4"
 ```
 
 `mlsas registrar` crea la base en `.mlsas/mlflow/`. Para ver la página:
@@ -54,7 +54,8 @@ Un sistema externo puede cargar `models:/NOMBRE@champion`. Cambia sólo cuando a
 
 ## Problemas comunes
 
-- `No module named mlflow`: falta el extra `mlflow`, o está activado otro entorno.
+- `Falta el paquete 'mlflow'`: instálalo con la orden de arriba, o está activado otro entorno.
+- `MLflow no aceptó el registro` a los pocos segundos: el servidor está apagado o la dirección está mal.
 - `RESOURCE_DOES_NOT_EXIST` o error 403: el usuario no puede escribir en ese experimento; pide permiso.
 - El aprobado no aparece como `champion`: falta `git pull` y `mlsas registrar` sin versión.
 - El modelo no carga en otro equipo: instala las versiones de `requisitos.txt` que lo acompaña.

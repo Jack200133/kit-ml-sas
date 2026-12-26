@@ -11,7 +11,7 @@ from typing import Any
 from ..config import Proyecto
 from . import automatico, corte, ficha, sensibles
 from .almacen import Catalogo, Columna
-from .nombres import separar
+from .nombres import nombre_archivo, separar
 from .texto import plano, recortar, una_linea
 
 LIMITE = 7600  # caracteres de «ver»: unos 2,300 tokens en español
@@ -27,6 +27,7 @@ def ver(p: Proyecto | None, tabla: str) -> dict[str, Any]:
     catalogo = Catalogo.abrir(p)
     nombre = catalogo.resolver(tabla)
     leida = catalogo.ficha_de(nombre)
+    rota = catalogo.archivos.get(nombre_archivo(nombre)) if not leida else None
     auto, columnas = catalogo.auto(nombre), catalogo.columnas(nombre)
     fisicas = catalogo.leer(nombre, "columnas")
     descripcion, segun = catalogo.descripcion(nombre)
@@ -49,8 +50,8 @@ def ver(p: Proyecto | None, tabla: str) -> dict[str, Any]:
         "titulo": f.campo("title"),
         "descripcion": descripcion,
         "descripcion_segun": segun,
-        "estado": f.estado if leida else "sin ficha",
-        "archivo": catalogo.mostrar(leida.ruta) if leida else "",
+        "estado": f.estado if leida else "ilegible" if rota else "sin ficha",
+        "archivo": catalogo.mostrar(leida.ruta if leida else rota) if leida or rota else "",
         "revisada": _ultima_revision(f),
         "reemplazo": f.campo("superseded_by"),
         "responsable": f.campo("responsable"),
@@ -151,6 +152,8 @@ def _cabecera(d: dict[str, Any]) -> str:
         estado = f"TABLA RETIRADA. Usa {d['reemplazo'] or 'otra: la ficha no dice cuál'}"
     elif d["estado"] == "sin ficha":
         estado = "SIN FICHA: sólo se sabe lo que dice SAS"
+    elif d["estado"] == "ilegible":
+        estado = "SU FICHA TIENE UN ERROR y no se pudo leer. Mira cuál: mlsas catalogo validar"
     else:
         estado = "BORRADOR: confirma grano, clave y corte antes de confiar en un resultado"
     lineas.append(estado + (f" · {d['archivo']}" if d["archivo"] else ""))
@@ -257,7 +260,7 @@ def _columnas(d: dict[str, Any], maximo: int | None) -> tuple[str, list[str]]:
     faltan = d["total_columnas"] - len(lineas)
     titulo = f"COLUMNAS ({len(lineas)} de {d['total_columnas']})"
     if faltan > 0:
-        lineas.append(f"... {faltan} más: mlsas catalogo columnas {d['tabla']} [texto]")
+        lineas.append(f"... {faltan} más: mlsas catalogo columnas {d['tabla']}")
     return titulo, lineas
 
 

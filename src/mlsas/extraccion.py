@@ -39,6 +39,7 @@ Anotar = Callable[[str], None]
 _CIERRE = "\n;*';*\";*/;quit;run;\n"
 _ENCABEZADO = re.compile(r"/\*+[ \t]*mlsas[ \t]*\n(.*?)\*/", re.S | re.I)
 _CAMPOS = ("descripcion", "crea", "llave", "filas_minimas", "fecha", "avisos_permitidos")
+_SIN_ACENTOS = str.maketrans("áéíóú", "aeiou")
 _ARCHIVO = re.compile(r"(\d+)[_-].+\.sas", re.I)
 
 
@@ -92,7 +93,7 @@ def leer_encabezado(codigo: str, nombre: str) -> dict[str, str]:
     for linea in encontrado[1].splitlines():
         partes = re.match(r"\s*([A-Za-z_]\w*)\s*:(.*)$", linea)
         if partes:
-            actual, valor = partes[1].lower(), partes[2]
+            actual, valor = partes[1].lower().translate(_SIN_ACENTOS), partes[2]
             if actual not in _CAMPOS:
                 parecido = difflib.get_close_matches(actual, _CAMPOS, n=1)
                 raise ErrorConfiguracion(
@@ -109,6 +110,15 @@ def leer_encabezado(codigo: str, nombre: str) -> dict[str, str]:
                 valor = re.sub(r"\s{2,}\(.*$", "", valor)
             campos[actual] = f"{campos[actual]} {valor.strip()}".strip()
     return campos
+
+
+def revisar_encabezado(archivo: Path) -> list[Hallazgo]:
+    """Lo que falta en el encabezado de un programa, sin detenerse en él."""
+    try:
+        _paso(archivo, 0)
+    except ErrorConfiguracion as error:
+        return [Hallazgo("error", "encabezado", error.mensaje, error.que_hacer)]
+    return []
 
 
 def _paso(archivo: Path, numero: int) -> Paso:
@@ -383,7 +393,10 @@ class _Corrida:
             "parametros": {
                 k: v for k, v in self.valores.items() if k not in consejos.MACROS_DEL_KIT
             },
-            "avisos": _comparar(self.p, self.conjunto, self.corte, df),
+            "avisos": [
+                *self._historia_corta(df),
+                *_comparar(self.p, self.conjunto, self.corte, df),
+            ],
             "version_kit": __version__,
         }
         manifiesto["segundos"] = round(time.monotonic() - reloj, 1)
@@ -437,7 +450,7 @@ class _Corrida:
                 _pista(previa.errores) or "Revisa que la librería de trabajo exista.",
             )
         texto = self.sesion.enviar(paso.codigo + _CIERRE)
-        archivo = self._guardar_bitacora(paso, f"{definiciones}\n{texto}")
+        archivo = self._guardar_bitacora(paso, definiciones, texto)
         leida = bitacora.leer(texto, paso.avisos_permitidos)
         donde = f"Bitácora: {_corta(self.p, archivo)}"
         retomar = (
@@ -473,11 +486,12 @@ class _Corrida:
             "avisos": avisos,
         }
 
-    def _guardar_bitacora(self, paso: Paso, texto: str) -> Path:
+    def _guardar_bitacora(self, paso: Paso, definiciones: str, texto: str) -> Path:
         carpeta = self.p.estado / "bitacoras" / self.conjunto / self.corte.etiqueta
         carpeta.mkdir(parents=True, exist_ok=True)
         archivo = carpeta / f"{paso.archivo.stem}.log"
-        archivo.write_text(bitacora.limpiar(texto) + "\n", encoding="utf-8")
+        limpia = bitacora.para_guardar(texto, paso.codigo + _CIERRE)
+        archivo.write_text(f"{bitacora.limpiar(definiciones)}\n{limpia}\n", encoding="utf-8")
         return archivo
 
     def _exigir_tabla(
@@ -540,7 +554,7 @@ class _Corrida:
                     f"tenga una sola fila por llave.{retomar}",
                 )
         if paso.fecha:
-            self._exigir_corte(medido["ULTIMA"], f"{tabla}.{paso.fecha}")
+            self._exigir_corte(medido["ULTIMA"], f"la columna {paso.fecha} de {tabla}")
         return avisos
 
     def _exigir_corte(self, serie: pd.Series, donde: str) -> None:
@@ -554,10 +568,27 @@ class _Corrida:
         ultimo = Periodo.desde_fecha(ultima.date(), d.frecuencia, d.inicio_semana)
         if ultimo.inicio < self.corte.inicio:
             raise DatosNoListos(
-                f"{donde} llega hasta {ultimo} y el corte es {self.corte}.",
+                f"{donde[0].upper()}{donde[1:]} llega hasta {ultimo} y el corte es {self.corte}.",
                 f"La fuente todavía no carga ese período. Intenta más tarde o usa --corte {ultimo}."
                 " Si siempre tarda lo mismo, ponlo en produccion.espera_dias.",
             )
+
+    def _historia_corta(self, df: pd.DataFrame) -> list[str]:
+        """Una fecha escrita a mano en un programa recorta la base sin que nada falle."""
+        d = self.p.datos
+        columna = next((c for c in df if str(c).lower() == d.fecha), None)
+        if columna is None or not self.p.conjunto(self.conjunto).con_objetivo:
+            return []
+        primera = Periodo.desde_fecha(
+            _fechas(df[columna], self.p).min().date(), d.frecuencia, d.inicio_semana
+        )
+        pedida = self.corte.mas(1 - self.p.sas.historia)
+        if primera.inicio <= pedida.inicio:
+            return []
+        return [
+            f"la base empieza en {primera} y se pidió desde {pedida}: confirma si la fuente no "
+            "guarda más o si un programa no usa &DESDE"
+        ]
 
     # --- bajar ------------------------------------------------------------------------
 
@@ -576,6 +607,9 @@ class _Corrida:
                 f"La columna {columna} de {tabla} llegó como número y no como fecha.",
                 f"En el último paso escribe: ... as {columna} format=date9.",
             )
+        if columna is not None and len(df):
+            self._exigir_corte(df[columna], f"{tabla}.{columna}")
+            self._exigir_llave_unica(df, propias, tabla)
         objetivo = propias.get(d.objetivo)
         exige = self.p.es_pronostico and self.p.conjunto(self.conjunto).con_objetivo
         if exige and columna is not None and objetivo is not None:
@@ -583,6 +617,23 @@ class _Corrida:
             conocidas = df.loc[df[objetivo].notna(), columna]
             self._exigir_corte(conocidas, f"El último dato de {objetivo} en {tabla}")
         return df
+
+    def _exigir_llave_unica(self, df: pd.DataFrame, propias: dict[str, Any], tabla: str) -> None:
+        """Un caso repetido en un período, aunque el encabezado no haya declarado ``llave:``."""
+        from .datos import texto_clave
+
+        d = self.p.datos
+        if not d.entidad or any(c not in propias for c in d.entidad):
+            return
+        casos = df[[propias[c] for c in d.entidad]].apply(texto_clave)
+        repetidas = int(casos.assign(_f=_fechas(df[propias[d.fecha]], self.p)).duplicated().sum())
+        if repetidas:
+            raise ErrorDatos(
+                f"{tabla} trae {repetidas:,} filas que repiten "
+                f"{' + '.join([*d.entidad, d.fecha])}.",
+                "Un JOIN multiplicó filas o falta agrupar. Pon en el encabezado de cada paso "
+                "'llave:' con sus columnas: así se ve en cuál empieza a repetirse.",
+            )
 
 
 class _Registro:
@@ -707,7 +758,7 @@ def _reemplazar(destino: Path, escribir: Callable[[Path], Any]) -> None:
     temporal = destino.with_name(f"{destino.name}.tmp")
     try:
         escribir(temporal)
-        os.replace(temporal, destino)
+        salida.insistir(lambda: os.replace(temporal, destino))
     except PermissionError as error:
         raise ErrorDatos(
             f"No se pudo escribir {destino}.", "Ciérralo si lo tienes abierto en otro programa."
@@ -718,6 +769,8 @@ def _reemplazar(destino: Path, escribir: Callable[[Path], Any]) -> None:
 
 def _escribir(carpeta: Path, df: pd.DataFrame, manifiesto: dict[str, Any]) -> Path:
     base = carpeta / "base.parquet"
+    # Si se corta entre los dos archivos, que no quede la base nueva con el manifiesto viejo.
+    (carpeta / "manifiesto.json").unlink(missing_ok=True)
     _reemplazar(base, lambda x: df.to_parquet(x, index=False))
     manifiesto["sha256_base"] = hashlib.sha256(base.read_bytes()).hexdigest()
     _reemplazar(carpeta / "manifiesto.json", lambda x: salida.volcar_json(manifiesto, x))

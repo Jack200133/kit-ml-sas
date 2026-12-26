@@ -10,6 +10,7 @@ palabras que sirven para completar el archivo.
 from __future__ import annotations
 
 import difflib
+import math
 import os
 import re
 from dataclasses import dataclass, field, fields
@@ -59,6 +60,9 @@ class Datos:
     ``maduracion`` son los períodos que hay que esperar para conocer el objetivo. Si se predice
     «cancela en los próximos 3 meses», vale 3: los cortes más recientes todavía no tienen
     respuesta completa y entrenar con ellos enseñaría que casi nadie cancela.
+
+    ``sensibles`` sólo evita que los reportes y perfiles muestren el contenido de la columna: el
+    modelo la usa. Para que no la use tiene que estar en ``excluir``.
     """
 
     entidad: list[str] = field(default_factory=list)
@@ -322,16 +326,49 @@ def buscar_raiz(desde: Path | str | None = None) -> Path:
             return carpeta
     raise ErrorConfiguracion(
         f"No encuentro {ARCHIVO} en {inicio} ni en las carpetas de arriba.",
-        "Crea un proyecto con: mlsas nuevo mi-proyecto   (o entra a la carpeta del proyecto).",
+        "Entra a la carpeta del proyecto o crea uno con: mlsas nuevo mi-proyecto --tipo regresion",
     )
 
 
 def _lista(valor: Any) -> list[str]:
-    if valor is None:
-        return []
-    if isinstance(valor, (list, tuple)):
-        return [str(v) for v in valor]
-    return [parte.strip() for parte in str(valor).split(",") if parte.strip()]
+    if not isinstance(valor, (list, tuple)):
+        valor = str(valor).split(",") if _nombre(valor) else []
+    nombres = [_nombre(v) for v in valor if v is not None]
+    return list(dict.fromkeys(n for n in nombres if not _vacio(n)))
+
+
+def _nombre(valor: Any) -> str:
+    if isinstance(valor, (bool, dict, list, tuple)):
+        raise ValueError("se esperaba un nombre; si se llama así, escríbelo entre comillas")
+    return str(valor).strip()
+
+
+_SI_O_NO = dict.fromkeys(("si", "sí", "yes", "on", "true"), True)
+_SI_O_NO |= dict.fromkeys(("no", "off", "false"), False)
+
+
+def _si_o_no(valor: Any) -> bool:
+    respuesta = _SI_O_NO.get(str(valor).strip().lower())
+    if respuesta is None:
+        raise ValueError("se esperaba true o false")
+    return respuesta
+
+
+def _numero(valor: Any) -> float:
+    texto = str(valor).strip()
+    if isinstance(valor, bool):
+        raise ValueError("se esperaba un número")
+    if texto.endswith("%"):
+        raise ValueError("escríbelo sin el signo: 35% es 0.35")
+    if "," in texto:
+        raise ValueError("escríbelo con punto decimal y sin comas: 0.35 o 1500")
+    try:
+        numero = float(texto)
+    except ValueError:
+        raise ValueError("se esperaba un número") from None
+    if not math.isfinite(numero):
+        raise ValueError("se esperaba un número")
+    return numero
 
 
 def _construir(clase: type, valores: dict[str, Any], donde: str, avisos: list[Hallazgo]) -> Any:
@@ -345,32 +382,27 @@ def _construir(clase: type, valores: dict[str, Any], donde: str, avisos: list[Ha
                 Hallazgo("aviso", f"{donde}.{clave}", "campo desconocido, se ignora", sugerencia)
             )
             continue
-        if valor is None:
-            continue
         tipo = str(conocidos[clave].type)
-        if tipo.startswith("list"):
-            limpio[clave] = _lista(valor)
+        if valor is None or (tipo != "str" and _vacio(valor)):
             continue
         try:
-            if tipo.startswith("dict"):
+            if tipo.startswith("list"):
+                limpio[clave] = _lista(valor)
+            elif tipo.startswith("dict"):
                 if not isinstance(valor, dict):
                     raise ValueError("se esperaba un mapa de clave: valor")
                 limpio[clave] = valor
             elif tipo == "bool":
-                if not isinstance(valor, bool):
-                    raise ValueError("se esperaba true o false")
-                limpio[clave] = valor
+                limpio[clave] = _si_o_no(valor)
             elif tipo.startswith("int"):
-                if isinstance(valor, bool) or float(valor) != int(float(valor)):
+                if _numero(valor) != int(_numero(valor)):
                     raise ValueError("se esperaba un número entero")
-                limpio[clave] = int(float(valor))
+                limpio[clave] = int(_numero(valor))
             elif tipo.startswith("float"):
-                if isinstance(valor, bool):
-                    raise ValueError("se esperaba un número")
-                limpio[clave] = float(valor)
+                limpio[clave] = _numero(valor)
             else:
-                limpio[clave] = str(valor).strip()
-        except (TypeError, ValueError) as error:
+                limpio[clave] = _nombre(valor)
+        except ValueError as error:
             avisos.append(Hallazgo("error", f"{donde}.{clave}", f"valor {valor!r}: {error}"))
     return clase(**limpio)
 
@@ -394,7 +426,19 @@ def desde_dict(crudo: dict[str, Any], raiz: Path) -> Proyecto:
         conjuntos = contenido.pop("conjuntos", None) if clave == "sas" else None
         seccion = _construir(_SECCIONES[clave], contenido, clave, avisos)
         if conjuntos:
-            for nombre, definicion in dict(conjuntos).items():
+            if not isinstance(conjuntos, dict):
+                conjuntos = {"": conjuntos}
+            for nombre, definicion in conjuntos.items():
+                if not isinstance(definicion or {}, dict):
+                    avisos.append(
+                        Hallazgo(
+                            "error",
+                            "sas.conjuntos",
+                            "cada conjunto debe ser un grupo de campos",
+                            "Ejemplo: historia: {carpeta: sas/historia, tabla: BASE}.",
+                        )
+                    )
+                    continue
                 definido = _construir(
                     Conjunto, dict(definicion or {}), f"sas.conjuntos.{nombre}", avisos
                 )
@@ -402,22 +446,73 @@ def desde_dict(crudo: dict[str, Any], raiz: Path) -> Proyecto:
                 definido.carpeta = definido.carpeta or f"sas/{nombre}"
                 seccion.conjuntos[str(nombre)] = definido
         secciones[clave] = seccion
+    _columnas_en_minusculas(secciones.get("datos"), secciones.get("linea_base"))
     return Proyecto(raiz=raiz, crudo=crudo, hallazgos_lectura=avisos, **secciones)
+
+
+def _columnas_en_minusculas(d: Datos | None, base: LineaBase | None) -> None:
+    """SAS no distingue mayúsculas; la base se guarda siempre en minúsculas."""
+    if d is not None:
+        d.fecha, d.objetivo = ("" if _vacio(c) else c.lower() for c in (d.fecha, d.objetivo))
+        for campo in ("entidad", "categoricas", "conocidas_futuro", "excluir", "sensibles"):
+            setattr(d, campo, list(dict.fromkeys(c.lower() for c in getattr(d, campo))))
+    if base is not None:
+        base.columna = "" if _vacio(base.columna) else base.columna.lower()
+
+
+def leer_yaml(texto: str) -> Any:
+    """YAML sin las conversiones que cambian un valor a escondidas.
+
+    La norma vieja, la que sigue PyYAML, lee ``NO`` como falso, ``012`` como 10, ``01`` como 1 y
+    ``12:30`` como 750. Aquí sólo ``true`` y ``false`` son lógicos, y un número con ceros a la
+    izquierda es texto: así un código de país o de bodega llega a SAS como se escribió.
+    """
+    import yaml
+
+    class Lector(yaml.SafeLoader):
+        def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+            claves = [k.value for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+            for i, clave in enumerate(claves):
+                if clave in claves[:i] and clave != "<<":
+                    raise ErrorConfiguracion(
+                        f"{ARCHIVO} repite '{clave}' en el grupo de la línea "
+                        f"{node.start_mark.line + 1}.",
+                        "Junta los dos en uno: si no, el primero se perdería sin aviso.",
+                    )
+            return super().construct_mapping(node, deep)
+
+    cambiadas = {f"tag:yaml.org,2002:{x}" for x in ("bool", "int", "float")}
+    Lector.yaml_implicit_resolvers = {
+        letra: [(etiqueta, patron) for etiqueta, patron in reglas if etiqueta not in cambiadas]
+        for letra, reglas in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    for tipo, patron, inicios in (
+        ("bool", r"true|True|TRUE|false|False|FALSE", "tTfF"),
+        ("int", r"[-+]?(0|[1-9][0-9]*)", "-+0123456789"),
+        ("float", r"[-+]?([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?", "-+.0123456789"),
+        ("float", r"[-+]?[0-9]+[eE][-+][0-9]+", "-+0123456789"),
+    ):
+        Lector.add_implicit_resolver(
+            f"tag:yaml.org,2002:{tipo}", re.compile(f"^(?:{patron})$"), list(inicios)
+        )
+    try:
+        return yaml.load(texto, Loader=Lector)  # hereda de SafeLoader: no ejecuta nada
+    except yaml.YAMLError as error:
+        marca = getattr(error, "problem_mark", None)
+        lugar = f" cerca de la línea {marca.line + 1}" if marca else ""
+        raise ErrorConfiguracion(
+            f"{ARCHIVO} no es un YAML válido: hay algo mal escrito{lugar}.",
+            "Revisa esa línea y la anterior: la sangría va con espacios (no con tabulador), "
+            "después de los dos puntos va un espacio, y un texto con «:» o «#» va entre comillas.",
+        ) from error
 
 
 def cargar(ruta: Path | str | None = None) -> Proyecto:
     """Lee ``proyecto.yaml`` (buscándolo hacia arriba) y carga ``.env`` si existe."""
-    import yaml
-
     raiz = buscar_raiz(ruta)
     archivo = raiz / ARCHIVO
     try:
-        crudo = yaml.safe_load(archivo.read_text(encoding="utf-8-sig")) or {}
-    except yaml.YAMLError as error:
-        raise ErrorConfiguracion(
-            f"{ARCHIVO} no es un YAML válido: {error}",
-            "Revisa la sangría y las comillas cerca de la línea indicada.",
-        ) from error
+        crudo = leer_yaml(archivo.read_text(encoding="utf-8-sig")) or {}
     except UnicodeDecodeError as error:
         raise ErrorConfiguracion(
             f"{ARCHIVO} no está en UTF-8.", "Guárdalo de nuevo con codificación UTF-8."
@@ -485,20 +580,24 @@ def _leer_secreto(clave: str, archivo: Path) -> str:
 
 
 def _vacio(valor: Any) -> bool:
+    # Palabra completa: una columna puede llamarse pendiente_pago.
     return valor in (None, "", [], {}) or (
-        isinstance(valor, str) and valor.strip().upper().startswith(PENDIENTE)
+        isinstance(valor, str) and bool(re.match(rf"\s*{PENDIENTE}(?!\w)", valor, re.IGNORECASE))
     )
 
 
 def revisar(p: Proyecto) -> list[Hallazgo]:
     """Todo lo que falta o se contradice en ``proyecto.yaml``."""
     h: list[Hallazgo] = list(p.hallazgos_lectura)
+    mal_escritos = {x.donde for x in h if x.gravedad == "error"}
 
     def error(donde: str, mensaje: str, que_hacer: str = "") -> None:
-        h.append(Hallazgo("error", donde, mensaje, que_hacer))
+        if donde not in mal_escritos:  # lo que no se pudo leer no es que falte
+            h.append(Hallazgo("error", donde, mensaje, que_hacer))
 
     def aviso(donde: str, mensaje: str, que_hacer: str = "") -> None:
-        h.append(Hallazgo("aviso", donde, mensaje, que_hacer))
+        if donde not in mal_escritos:
+            h.append(Hallazgo("aviso", donde, mensaje, que_hacer))
 
     # Paso 1: el caso
     if _vacio(p.caso.nombre) or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", p.caso.nombre):
@@ -518,6 +617,12 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
         )
     if _vacio(p.caso.descripcion):
         aviso("caso.descripcion", "falta una frase que explique el caso")
+    if _vacio(p.caso.poblacion):
+        aviso(
+            "caso.poblacion",
+            "falta decir quién entra y quién queda fuera",
+            "Ejemplo: 'Clientes activos al cierre del mes, sin empleados'.",
+        )
     for rol, explicacion in (
         ("negocio", "quién usa el resultado"),
         ("tecnico", "quién lo mantiene"),
@@ -549,16 +654,22 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
             "falta la unidad del objetivo",
             "Escribe unidades, USD, moneda local... Los errores de unidad son difíciles de ver.",
         )
-    if p.datos.objetivo and p.datos.objetivo in p.datos.excluir:
-        error("datos.excluir", "el objetivo no puede estar excluido")
-    if p.datos.objetivo and p.datos.objetivo in p.datos.conocidas_futuro:
-        error("datos.conocidas_futuro", "el objetivo no se conoce a futuro: sería fuga")
+    _revisar_columnas(p, error)
     if p.datos.conocidas_futuro and not p.es_pronostico:
         aviso("datos.conocidas_futuro", "sólo se usa en pronóstico")
     if p.datos.maduracion < 0:
         error("datos.maduracion", "no puede ser negativa")
     elif p.datos.maduracion and p.es_pronostico:
         aviso("datos.maduracion", "sólo se usa en regresión y clasificación")
+    elif p.datos.maduracion == 0 and p.caso.tipo == "clasificacion":
+        aviso(
+            "datos.maduracion",
+            "vale 0: dice que el resultado ya se conoce al cerrar el mismo período",
+            "Si es algo como «cancela en los próximos 3 meses», escribe 3.",
+        )
+    minimo, maximo = p.datos.objetivo_minimo, p.datos.objetivo_maximo
+    if minimo is not None and maximo is not None and minimo >= maximo:
+        error("datos.objetivo_minimo", "debe ser menor que datos.objetivo_maximo")
 
     # Validación
     esperados = ("origen_movil",) if p.es_pronostico else ("fuera_de_tiempo", "por_entidad")
@@ -573,6 +684,10 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
     for campo, minimo in (("horizonte", 1), ("cortes", 1), ("prueba", 1)):
         if getattr(p.validacion, campo) < minimo:
             error(f"validacion.{campo}", f"debe ser {minimo} o más")
+    if p.validacion.esquema == "por_entidad" and p.validacion.cortes > 10:
+        error("validacion.cortes", "con por_entidad son 10 o menos: cada uno aparta otros casos")
+    if p.validacion.paso is not None and p.validacion.paso < 1:
+        error("validacion.paso", "debe ser 1 o más")
 
     # Métrica y línea base
     metricas = METRICAS_POR_TIPO[p.caso.tipo]
@@ -607,14 +722,21 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
                 "la alerta es más exigente que el valor aceptable",
                 "La alerta debe estar en el mismo valor o en uno peor.",
             )
-    if p.metrica.mejora_minima < 0:
-        error("metrica.mejora_minima", "no puede ser negativa")
+    if p.metrica.principal in metricas:
+        for campo in ("aceptable", "alerta"):
+            _revisar_umbral(p.metrica.principal, campo, getattr(p.metrica, campo), error)
+    if not 0 <= p.metrica.mejora_minima < 1:
+        error("metrica.mejora_minima", "va de 0 a 1: 0.02 es 2%")
     bases = LINEAS_BASE_POR_TIPO[p.caso.tipo]
     if p.linea_base.metodo not in bases:
         error("linea_base.metodo", f"para {p.caso.tipo} debe ser una de: {', '.join(bases)}")
     if p.linea_base.metodo == "columna" and _vacio(p.linea_base.columna):
         error("linea_base.columna", "falta la columna con la estimación actual")
-    if p.linea_base.metodo == "estacional" and not p.linea_base.periodo:
+    if p.linea_base.ventana < 1:
+        error("linea_base.ventana", "debe ser 1 o más")
+    if p.linea_base.periodo is not None and p.linea_base.periodo < 1:
+        error("linea_base.periodo", "debe ser 1 o más")
+    elif p.linea_base.metodo == "estacional" and not p.linea_base.periodo:
         error(
             "linea_base.periodo",
             "falta el ciclo estacional",
@@ -631,6 +753,15 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
         error("modelo.transformacion", f"debe ser una de: {', '.join(TRANSFORMACIONES)}")
     elif p.modelo.transformacion != "ninguna" and p.caso.tipo == "clasificacion":
         error("modelo.transformacion", "no aplica a clasificación")
+    if p.modelo.semilla < 0:
+        error("modelo.semilla", "debe ser 0 o más")
+    for candidato, valores in p.modelo.parametros.items():
+        if candidato not in CANDIDATOS or not isinstance(valores or {}, dict):
+            error(
+                "modelo.parametros",
+                f"'{candidato}' no es un candidato con sus parámetros",
+                "Van dentro del candidato. Ejemplo: hgb: {learning_rate: 0.03}.",
+            )
 
     # SAS
     if not p.sas.conjuntos:
@@ -645,22 +776,89 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
             error(f"sas.{uso}", f"el conjunto '{nombre}' no está en sas.conjuntos")
     if p.sas.historia < 1:
         error("sas.historia", "debe ser 1 o más períodos")
-    if p.es_pronostico and p.validacion.horizonte >= 1 and p.sas.historia >= 1:
-        paso = p.validacion.paso or p.validacion.horizonte
-        necesarios = p.validacion.horizonte + paso * (p.validacion.cortes + p.validacion.prueba - 1)
-        if p.linea_base.metodo == "estacional" and p.linea_base.periodo:
-            necesarios += p.linea_base.periodo
-        if p.sas.historia <= necesarios:
-            error(
-                "sas.historia",
-                f"{p.sas.historia} períodos no alcanzan: la validación y la línea base "
-                f"consumen {necesarios}",
-                "Pide más historia, o baja validacion.cortes u horizonte.",
-            )
+    else:
+        _revisar_historia(p, error)
+
+    # Producción
+    if p.produccion.espera_dias < 0:
+        error("produccion.espera_dias", "debe ser 0 o más")
+    for campo in ("faltantes_alerta", "filas_alerta"):
+        if not 0 < getattr(p.monitoreo, campo) <= 1:
+            error(f"monitoreo.{campo}", "va de 0 a 1: 0.10 es 10%")
+    if p.monitoreo.psi_alerta <= 0:
+        error("monitoreo.psi_alerta", "debe ser mayor que 0")
+    if p.monitoreo.periodos_evaluacion < 1:
+        error("monitoreo.periodos_evaluacion", "debe ser 1 o más")
     return h
 
 
+def _revisar_columnas(p: Proyecto, error: Any) -> None:
+    """Una columna con dos papeles que se contradicen."""
+    d = p.datos
+    for campo, otros in (("fecha", d.entidad), ("objetivo", [*d.entidad, d.fecha])):
+        if getattr(d, campo) and getattr(d, campo) in otros:
+            error(f"datos.{campo}", "es la misma columna que ya identifica cada fila")
+    if d.objetivo:
+        if d.objetivo in d.excluir:
+            error("datos.excluir", "el objetivo no puede estar excluido")
+        if d.objetivo in d.conocidas_futuro:
+            error("datos.conocidas_futuro", "el objetivo no se conoce a futuro: sería fuga")
+        if d.objetivo in d.categoricas:
+            error("datos.categoricas", "el objetivo no va aquí")
+        if d.objetivo == p.linea_base.columna:
+            error("linea_base.columna", "es el objetivo: la línea base acertaría siempre")
+    if comunes := [c for c in d.excluir if c in {*d.entidad, d.fecha}]:
+        error("datos.excluir", f"{', '.join(comunes)} identifica cada fila: no se puede excluir")
+    if comunes := [c for c in d.conocidas_futuro if c in d.categoricas]:
+        error(
+            "datos.conocidas_futuro",
+            f"{', '.join(comunes)} también está en datos.categoricas",
+            "Lo que se conoce a futuro tiene que ser un número: conviértelo a 0 y 1 en SAS.",
+        )
+    if comunes := [c for c in d.conocidas_futuro if c in d.excluir]:
+        error("datos.conocidas_futuro", f"{', '.join(comunes)} también está en datos.excluir")
+
+
+def _revisar_umbral(metrica: str, campo: str, valor: float | None, error: Any) -> None:
+    """Un 35 donde va 0.35 haría que cualquier modelo parezca aceptable."""
+    if valor is None:
+        return
+    if metrica in _DE_CERO_A_UNO and valor > 1:
+        error(
+            f"metrica.{campo}",
+            f"{valor:g} no es posible: {metrica} se escribe de 0 a 1",
+            f"Si querías decir {valor:g}%, escribe {valor / 100:g}.",
+        )
+    elif metrica not in ("r2", "gini") and valor < 0:
+        error(f"metrica.{campo}", f"{metrica} nunca es negativo")
+
+
+def _revisar_historia(p: Proyecto, error: Any) -> None:
+    """Que al corte más antiguo le quede con qué entrenar."""
+    v, maduracion = p.validacion, max(0, p.datos.maduracion)
+    if min(v.horizonte, v.cortes, v.prueba) < 1 or v.esquema == "por_entidad":
+        return
+    otros = v.cortes + v.prueba - 1
+    if p.es_pronostico:
+        usados = v.horizonte + (v.paso or v.horizonte) * otros
+        minimo = max(4, v.horizonte + 2)
+        if p.linea_base.metodo == "estacional" and p.linea_base.periodo:
+            minimo = max(minimo, p.linea_base.periodo + 1)
+    else:
+        usados = maduracion + max(1, maduracion) + (v.paso or 1) * otros
+        minimo = 2
+    if p.sas.historia < usados + minimo:
+        error(
+            "sas.historia",
+            f"{p.sas.historia} períodos no alcanzan: hacen falta al menos {usados + minimo} "
+            "para probar en el tiempo y calcular la línea base",
+            "Pide más historia, o baja validacion.cortes u horizonte.",
+        )
+
+
 _MENOR_ES_MEJOR = {"wape", "mae", "rmse", "mase", "mape", "brier", "logloss"}
+# Pronosticar siempre cero ya da un wape y un mape de 1: un límite mayor no exige nada.
+_DE_CERO_A_UNO = {"wape", "mape", "dentro_20", "r2", "auc", "gini", "ks", "ap", "brier"}
 
 
 def exigir_valido(p: Proyecto) -> None:

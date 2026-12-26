@@ -221,8 +221,33 @@ def test_una_nota_se_puede_aceptar_por_escrito(p, corte):
         "SEMANA, t.PRODUCTO;", "SEMANA;"
     )
     programa(p, "01_ventas.sas", codigo)
-    programa(p, "02_base.sas", BASE.replace("llave: SEMANA, PRODUCTO\n", ""))
-    assert extraer(p, corte)["filas"] == 8 * 7 * 3
+    sin_llave = BASE.replace("llave: SEMANA, PRODUCTO\n", "")
+    programa(p, "02_base.sas", sin_llave.replace("select v.*", "select distinct v.*"))
+    assert extraer(p, corte)["filas"] == 8 * 3
+    # Aceptar la nota no deja pasar una base con casos repetidos, aunque nadie declare la llave.
+    programa(p, "02_base.sas", sin_llave)
+    with pytest.raises(ErrorDatos, match="repiten producto [+] semana"):
+        extraer(p, corte)
+
+
+def test_una_base_de_otro_corte_no_pasa_en_ningun_tipo_de_modelo(p, corte):
+    p.caso.tipo = "regresion"
+    for nombre, codigo in (("01_ventas.sas", VENTAS), ("02_base.sas", BASE)):
+        programa(p, nombre, codigo.replace("fecha: SEMANA\n", ""))
+    viejo = BASE.replace("fecha: SEMANA\n", "")
+    viejo = viejo.replace("p.PRODUCTO;", "p.PRODUCTO\n  where v.SEMANA < &CORTE_INI;")
+    assert extraer(p, corte)["filas"] == 24
+    programa(p, "02_base.sas", viejo)
+    with pytest.raises(DatosNoListos, match="llega hasta 2026-01-12"):
+        extraer(p, corte)
+
+
+def test_si_se_corta_al_guardar_no_queda_un_manifiesto_de_otra_base(p, corte, monkeypatch):
+    extraer(p, corte)
+    monkeypatch.setattr(extraccion.salida, "volcar_json", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        extraer(p, corte)
+    assert not (p.carpeta_datos("historia", corte) / "manifiesto.json").exists()
 
 
 def test_no_se_toca_sas_si_un_paso_posterior_escribe_donde_no_debe(p, corte):
@@ -292,7 +317,8 @@ def test_compara_con_el_corte_anterior(p, corte):
         p, "01_ventas.sas", codigo.replace("&DESDE and", "&CORTE_INI and").replace("10\n", "1\n")
     )
     programa(p, "02_base.sas", BASE.replace("p.PRECIO", "p.PRECIO as COSTO"))
-    avisos = extraer(p, corte)["avisos"]
+    historia, *avisos = extraer(p, corte)["avisos"]
+    assert historia.startswith("la base empieza en 2026-01-19 y se pidió desde 2025-12-01")
     assert [a.removeprefix("Comparado con 2026-01-12, ")[:28] for a in avisos] == [
         "las filas cambiaron -88%: de",
         "columnas nuevas: costo",

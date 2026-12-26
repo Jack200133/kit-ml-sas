@@ -170,5 +170,6 @@ def texto(nombre: str, valor: float | None) -> str:
     if nombre in EN_PORCENTAJE:
         return f"{valor * 100:.1f}%"
     if nombre in ("mae", "rmse"):
-        return f"{valor:,.2f}"
+        # Un objetivo entre 0 y 1 (una tasa, un índice) saldría siempre como 0.00.
+        return f"{valor:,.2f}" if abs(valor) >= 1 or valor == 0 else f"{valor:.3g}"
     return f"{valor:.3f}"

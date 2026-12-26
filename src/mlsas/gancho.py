@@ -66,6 +66,10 @@ MOTIVOS = {
         "Sube una rama (git switch -c TEMA, git push -u origin TEMA) y abre el pull request. Si "
         "hay que subir directo, que lo haga la persona."
     ),
+    "aprobar": (
+        "Aprobar o unir un pull request le toca a una persona: así se revisan los cambios y así se "
+        "aprueba un modelo. Pásale el enlace y dile qué mirar."
+    ),
     "saspy": (
         "La sesión de SAS se abre con el kit: «mlsas sas probar», «mlsas sas tablas LIBRERIA», "
         "«mlsas catalogo perfil LIBRERIA.TABLA» o «mlsas extraer». Así se revisa que el programa "
@@ -352,6 +356,8 @@ def preparar(orden: Orden) -> tuple[str, bool] | None:
             p[i] = p[i][asigna.end() :]
         elif asigna:
             i += 1
+        elif nombre == "timeout":
+            i = _saltar_opciones(p, i + 1) + 1  # lo que sigue es cuánto esperar
         elif nombre in _ENVOLTURAS:
             orden.por_xargs |= nombre == "xargs"
             i = _saltar_opciones(p, i + 1)
@@ -400,6 +406,7 @@ _MUEVEN = frozenset("mv move move-item mi".split())
 _DESCARGAN = frozenset("curl wget invoke-webrequest iwr invoke-restmethod irm".split())
 _GIT_MUESTRA = frozenset("add show diff cat-file blame archive".split())
 _LECTURA_NET = re.compile(r"::(Read|Open)\w*$", re.I)  # [IO.File]::ReadAllText(".env")
+_ENTORNO_NET = re.compile(r"::GetEnvironmentVariable$", re.I)
 
 
 @dataclass
@@ -550,7 +557,17 @@ def _cambios(orden: Orden) -> Iterator[tuple[str, str]]:
         if programa in _MUEVEN:
             yield from (("borra", x) for x in origenes)
     elif programa in _BORRAN:
+        previa = orden.previa  # Get-ChildItem datos | Remove-Item; find datos | xargs rm
+        while previa:
+            rutas, previa = [*rutas, *_rutas(previa.args)], previa.previa
         yield from (("borra", x) for x in rutas)
+    elif programa == "find" and ("-delete" in orden.args or _BORRAN & set(orden.args)):
+        for ruta in orden.args:
+            if ruta[:1] in ("-", "(", "!"):
+                break
+            yield "borra", ruta
+    elif programa in ("rsync", "scp"):
+        yield "copia", "".join(rutas[-1:])
     elif programa in _REEMPLAZAN and "directory" not in " ".join(orden.args).lower():
         yield from (("reemplaza", x) for x in rutas)
     elif programa in ("add-content", "ac"):
@@ -637,6 +654,15 @@ def _regla_git(orden: Orden, ctx: _Contexto) -> str | None:
 # --- reglas: mlsas promover y código de Python ----------------------------------------------
 
 
+def _regla_github(orden: Orden, ctx: _Contexto) -> str | None:
+    """Aprobar o unir un pull request es la decisión que el kit deja a una persona."""
+    args = orden.args
+    if orden.programa != "gh" or {"-h", "--help"} & set(args):
+        return None
+    aprueba = args[:2] == ["pr", "review"] and {"-a", "--approve"} & set(args)
+    return "aprobar" if aprueba or args[:2] == ["pr", "merge"] else None
+
+
 def _regla_promover(orden: Orden, ctx: _Contexto) -> str | None:
     """Pasa sólo si la persona dejó escrita la versión antes de abrir el agente.
 
@@ -711,7 +737,14 @@ def _regla_codigo(orden: Orden, ctx: _Contexto) -> str | None:
 
 # --- revisar un comando, un archivo o un parche ---------------------------------------------
 
-_REGLAS = (_regla_secretos, _regla_cambios, _regla_git, _regla_promover, _regla_codigo)
+_REGLAS = (
+    _regla_secretos,
+    _regla_cambios,
+    _regla_git,
+    _regla_github,
+    _regla_promover,
+    _regla_codigo,
+)
 _ANIDADA = re.compile(rf"{_SUBORDEN}|`[^`]*`")
 
 
@@ -731,6 +764,9 @@ def _revisar_texto(texto: str, ctx: _Contexto, powershell: bool, nivel: int = 0)
                 return regla
         if orden.abre == "(" and _LECTURA_NET.search(anterior) and es_secreto(orden.programa):
             return "secretos"
+        if orden.abre == "(" and _ENTORNO_NET.search(anterior):
+            if _ES_VARIABLE.match("".join(orden.palabras[:1])):
+                return "secretos"
         if orden.programa in ("cd", "chdir", "pushd", "set-location", "sl") and orden.args:
             ctx.carpeta = os.path.normpath(os.path.join(ctx.carpeta, orden.args[-1]))
         elif otra is None:

@@ -18,6 +18,8 @@ Códigos de salida (los usan los programadores de tareas para decidir):
 from __future__ import annotations
 
 import errno
+import traceback
+from pathlib import Path
 
 SALIDA_OK = 0
 SALIDA_ERROR = 1
@@ -102,6 +104,27 @@ class DependenciaFaltante(ErrorMLSAS):
 
     def __init__(self, paquete: str, para: str, instalar: str) -> None:
         super().__init__(f"Falta el paquete '{paquete}', necesario para {para}.", instalar)
+
+
+def explicar(error: Exception) -> ErrorMLSAS:
+    """Cualquier error, en palabras de quien lo puede resolver.
+
+    De uno inesperado se dice el tipo y el lugar, nunca su texto: pandas, por ejemplo, copia ahí
+    el valor que no pudo convertir, y lo que se imprime puede llegar a un modelo de lenguaje.
+    """
+    conocido = error if isinstance(error, ErrorMLSAS) else del_disco(error)
+    if conocido:
+        return conocido
+    kit = Path(__file__).parent
+    pasos = [
+        x for x in traceback.extract_tb(error.__traceback__) if Path(x.filename).is_relative_to(kit)
+    ]
+    donde = f" en {Path(pasos[-1].filename).name}, línea {pasos[-1].lineno}" if pasos else ""
+    return ErrorMLSAS(
+        f"Error inesperado: {type(error).__name__}{donde}.",
+        "Repite el comando con la variable MLSAS_DEPURAR=1 para ver el detalle. Ese detalle "
+        "puede traer datos: léelo antes de compartirlo.",
+    )
 
 
 def del_disco(error: Exception) -> ErrorMLSAS | None:

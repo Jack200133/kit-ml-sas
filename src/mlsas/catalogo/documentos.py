@@ -13,6 +13,7 @@ import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -139,10 +140,17 @@ def _texto(ruta: Path) -> Documento:
 
 
 def _separador(texto: str) -> str:
-    """El que aparece en casi todas las líneas; vacío si el archivo no es una tabla."""
-    lineas = [linea for linea in texto.splitlines() if linea.strip()][:30]
+    """El que parte casi todos los renglones; vacío si el archivo no es una tabla.
+
+    Cuenta renglones y no líneas: Excel deja saltos dentro de una celda.
+    """
     for separador in (";", "\t", "|", ","):
-        if lineas and sum(separador in linea for linea in lineas) >= 0.8 * len(lineas):
+        renglones = csv.reader(io.StringIO(texto), delimiter=separador)
+        try:
+            filas = list(islice((fila for fila in renglones if any(fila)), 30))
+        except csv.Error:
+            continue
+        if filas and sum(len(fila) > 1 for fila in filas) >= 0.8 * len(filas):
             return separador
     return ""
 

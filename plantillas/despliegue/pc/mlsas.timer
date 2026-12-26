@@ -1,0 +1,11 @@
+[Unit]
+Description=Horario del modelo {{nombre}}
+
+[Timer]
+# Todos los días hábiles, aunque el modelo sea semanal o mensual: mlsas correr no repite un corte.
+OnCalendar=Mon..Fri *-*-* 06:37:00
+# Si el equipo estaba apagado a esa hora, corre al encenderse.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

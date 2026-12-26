@@ -1,0 +1,75 @@
+# La corrida periódica: lee de SAS, predice, monitorea y abre un aviso si el modelo pide atención.
+#
+# Antes de activarla (los pasos están en la skill ml-desplegar, references/github-actions.md):
+#   1. Repositorio PRIVADO y un runner propio, con la etiqueta "sas", dentro de la red de SAS.
+#      Con un runner propio en un repositorio público, un extraño podría ejecutar código en tu red.
+#   2. Settings > Secrets and variables > Actions. Variables: MLSAS_TRABAJO (una carpeta fija del
+#      runner, fuera de su carpeta _work), SAS_HOST, SAS_USUARIO. Secretos: SAS_CLAVE.
+name: mlsas correr
+
+on:
+  schedule:
+    # {{hora_local}}, de lunes a viernes, escrita en UTC. Un minuto poco común: al
+    # comienzo de cada hora GitHub atrasa corridas, o las descarta.
+    - cron: "{{cron}}"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mlsas
+  cancel-in-progress: false
+
+jobs:
+  correr:
+    runs-on: [self-hosted, sas]
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    outputs:
+      codigo: ${{ steps.correr.outputs.codigo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: mlsas correr
+        id: correr
+        env:
+          # Lo que no exista llega vacío, y vacío cuenta como no definido.
+          MLSAS_TRABAJO: ${{ vars.MLSAS_TRABAJO }}
+          SAS_METODO: ${{ vars.SAS_METODO }}
+          SAS_HOST: ${{ vars.SAS_HOST }}
+          SAS_PUERTO: ${{ vars.SAS_PUERTO }}
+          SAS_USUARIO: ${{ vars.SAS_USUARIO }}
+          SAS_CLAVE: ${{ secrets.SAS_CLAVE }}
+          SAS_AUTHKEY: ${{ vars.SAS_AUTHKEY }}
+          SAS_JAVA: ${{ vars.SAS_JAVA }}
+          SAS_LIB_TRABAJO: ${{ vars.SAS_LIB_TRABAJO }}
+          AVISO_CUANDO: ${{ vars.AVISO_CUANDO }}
+          AVISO_WEBHOOK: ${{ secrets.AVISO_WEBHOOK }}
+        run: python despliegue/actions/en_runner.py correr
+
+  avisar:
+    needs: correr
+    if: needs.correr.outputs.codigo == '3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Abrir o actualizar el aviso
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CORRIDA: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cuerpo="El monitoreo pide que una persona revise el modelo. Resumen: $CORRIDA
+
+          Si los datos están bien y decides reentrenar, corre el flujo \"mlsas reentrenar\"."
+          gh label create monitoreo --color B60205 --description "Avisos del monitoreo" --force
+          numero="$(gh issue list --state open --label monitoreo --json number --jq '.[0].number // empty')"
+          if [ -n "$numero" ]; then
+            gh issue comment "$numero" --body "$cuerpo"
+          else
+            gh issue create --title "El modelo pide atención" --label monitoreo --body "$cuerpo"
+          fi

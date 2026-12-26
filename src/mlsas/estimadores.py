@@ -11,7 +11,13 @@ from typing import Any
 import numpy as np
 
 from . import hilos
-from .errores import DependenciaFaltante, ErrorModelo
+from .errores import DependenciaFaltante, ErrorConfiguracion, ErrorModelo
+
+LOG_CON_NEGATIVOS = (
+    "Hay valores negativos en el objetivo y log1p no los admite.",
+    "Usa modelo.transformacion: ninguna, o decide en SAS qué hacer con ellos (¿devoluciones?).",
+)
+_BLOQUE = 20_000
 
 
 class Lineal:
@@ -33,8 +39,6 @@ class Lineal:
         return np.hstack(partes)
 
     def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None) -> Lineal:
-        from sklearn.linear_model import Ridge
-
         numerica = X[:, ~self.categorica]
         todo_vacio = np.isnan(numerica).all(axis=0)
         self.mediana = np.nanmedian(np.where(todo_vacio, 0.0, numerica), axis=0)
@@ -49,22 +53,50 @@ class Lineal:
         self.valores = [
             np.unique(X[~np.isnan(X[:, c]), c]) for c in np.flatnonzero(self.categorica)
         ]
-        if self.clasificacion:
-            self.modelo: Any = _logistica(self.alfa)
-        else:
-            self.modelo = Ridge(alpha=self.alfa)
-            abajo_y, arriba_y = np.quantile(y, [0.001, 0.999])
-            y = np.clip(y, abajo_y, arriba_y)
-        with hilos.limitar():
-            self.modelo.fit(self._preparar(X), y, sample_weight=w)
-        return self
-
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        matriz = self._preparar(X)
         with hilos.limitar():
             if self.clasificacion:
-                return self.modelo.predict_proba(matriz)[:, 1]
-            return self.modelo.predict(matriz)
+                self._ajustar_logistica(X, y, w)
+            else:
+                self._ajustar_ridge(X, np.clip(y, *np.quantile(y, [0.001, 0.999])), w)
+        return self
+
+    # Las categorías como 0/1 ocupan mucho: 600,000 filas con 200 productos son más de 1 GB, y
+    # scikit-learn copia la matriz. Por eso se trabaja por bloques y nunca existe completa.
+
+    def _ajustar_ridge(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None) -> None:
+        """Lo mismo que ``Ridge(alpha=alfa)``, sumando los productos cruzados por bloques."""
+        w = np.ones(len(y)) if w is None else w
+        total, media_y = w.sum(), np.average(y, weights=w)
+        media = sum(w[b] @ self._preparar(X[b]) for b in _bloques(len(X))) / total
+        cruzado, hacia_y = np.diag(np.full(len(media), self.alfa)), np.zeros(len(media))
+        for b in _bloques(len(X)):
+            centrado = self._preparar(X[b]) - media
+            pesado = centrado * w[b][:, None]
+            cruzado += pesado.T @ centrado
+            hacia_y += pesado.T @ (y[b] - media_y)
+        self.coeficientes = np.linalg.solve(cruzado, hacia_y)
+        self.constante = float(media_y - media @ self.coeficientes)
+
+    def _ajustar_logistica(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None) -> None:
+        from scipy import sparse
+
+        matriz = sparse.vstack(
+            [sparse.csr_matrix(self._preparar(X[b])) for b in _bloques(len(X))], format="csr"
+        )
+        modelo = _logistica(self.alfa).fit(matriz, y, sample_weight=w)
+        self.coeficientes, self.constante = modelo.coef_[0], float(modelo.intercept_[0])
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        with hilos.limitar():
+            lineal = np.concatenate(
+                [self._preparar(X[b]) @ self.coeficientes for b in _bloques(len(X))]
+            )
+        lineal += self.constante
+        return 1 / (1 + np.exp(-lineal)) if self.clasificacion else lineal
+
+
+def _bloques(filas: int) -> list[slice]:
+    return [slice(i, i + _BLOQUE) for i in range(0, filas, _BLOQUE)]
 
 
 def _logistica(alfa: float) -> Any:
@@ -112,10 +144,19 @@ class HGB:
         clase = (
             HistGradientBoostingClassifier if self.clasificacion else HistGradientBoostingRegressor
         )
-        self.modelo = clase(
-            categorical_features=self.categorica if any(self.categorica) else None,
-            **self.parametros,
-        )
+        try:
+            self.modelo = clase(
+                categorical_features=self.categorica if any(self.categorica) else None,
+                **self.parametros,
+            )
+            self.modelo._validate_params()
+        except (TypeError, ValueError) as error:
+            raise _parametro_malo("hgb", error) from error
+        # Hasta la 1.9, la última para Python 3.11, scikit-learn falla si una columna viene toda
+        # vacía. Vuelta constante no entra en ningún corte: al predecir da igual lo que traiga.
+        vacias = np.isnan(X).all(axis=0)
+        if vacias.any():
+            X = np.where(vacias, 0.0, X)
         with hilos.limitar():
             self.modelo.fit(X, y, sample_weight=w)
         return self
@@ -158,21 +199,36 @@ class LightGBM:
     def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None) -> LightGBM:
         try:
             from lightgbm import LGBMClassifier, LGBMRegressor
+            from lightgbm.basic import LightGBMError
         except ImportError as error:
-            raise DependenciaFaltante("lightgbm", "entrenar con LightGBM", "lightgbm") from error
+            raise DependenciaFaltante(
+                "lightgbm",
+                "entrenar con LightGBM",
+                'Instálalo con: python -m pip install "lightgbm>=4.3"',
+            ) from error
         clase = LGBMClassifier if self.clasificacion else LGBMRegressor
         parametros = {"n_jobs": hilos.cuantos(), **self.parametros}
         self.modelo = clase(**parametros)
-        self.modelo.fit(
-            X,
-            y,
-            sample_weight=w,
-            categorical_feature=self.categorica if self.categorica else "auto",
-        )
+        try:
+            self.modelo.fit(
+                X,
+                y,
+                sample_weight=w,
+                categorical_feature=self.categorica if self.categorica else "auto",
+            )
+        except LightGBMError as error:
+            raise _parametro_malo("lightgbm", error) from error
         return self
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         return self.modelo.booster_.predict(X, num_threads=hilos.cuantos())
+
+
+def _parametro_malo(candidato: str, error: Exception) -> ErrorConfiguracion:
+    return ErrorConfiguracion(
+        f"modelo.parametros.{candidato} tiene algo que no se entiende: {error}",
+        "Corrígelo o quítalo de proyecto.yaml: los valores por defecto casi siempre bastan.",
+    )
 
 
 def crear(
@@ -188,5 +244,12 @@ def crear(
     if algoritmo == "lightgbm":
         return LightGBM(categorica, semilla, clasificacion, parametros)
     if algoritmo == "lineal":
-        return Lineal(categorica, clasificacion, **(parametros or {}))
+        parametros = parametros or {}
+        alfa = parametros.get("alfa", 10.0)
+        if set(parametros) - {"alfa"} or not isinstance(alfa, (int, float)) or alfa <= 0:
+            raise ErrorConfiguracion(
+                "modelo.parametros.lineal tiene algo que no se entiende.",
+                "Sólo acepta alfa, un número mayor que 0. Más alto es más prudente.",
+            )
+        return Lineal(categorica, clasificacion, float(alfa))
     raise ErrorModelo(f"Algoritmo desconocido: {algoritmo}")

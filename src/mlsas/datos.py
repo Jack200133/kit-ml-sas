@@ -22,7 +22,7 @@ from .periodos import Periodo, normalizar_fechas
 from .salida import Hallazgo
 
 SIN_DATO = "(sin dato)"
-MINIMO_GRUPO = 11  # no se muestran categorías con menos filas: podrían señalar a una persona
+MINIMO_GRUPO = 11  # no se muestra un grupo con menos casos: podría señalar a una persona
 _ROTO = re.compile("[\u00c2\u00c3][\u0080-\u00bf\u0152-\u2122]|\ufffd")
 _CENTINELAS = (-9999999, -999999, -99999, -9999, 9999999, 99999999, 999999999)
 
@@ -86,15 +86,45 @@ def texto_clave(serie: pd.Series) -> pd.Series:
     ``1``, ``1.0`` y ``" 1 "`` quedan como ``"1"``; los ceros a la izquierda de un texto se
     conservan; los vacíos quedan como ``"(sin dato)"``.
     """
+    serie = _con_su_tipo(serie)
     if pd.api.types.is_bool_dtype(serie):
         serie = serie.astype("Int64")
     if pd.api.types.is_float_dtype(serie):
         enteros = serie.dropna()
-        if np.isfinite(enteros).all() and (enteros == enteros.round()).all():
+        if (enteros.abs() < 2**63).all() and (enteros == enteros.round()).all():
             serie = serie.astype("Int64")
     texto = serie.astype("string").str.strip()
     texto = texto.str.replace(r"^(-?\d+)\.0+$", r"\1", regex=True)
     return texto.mask(texto.isna() | (texto == ""), SIN_DATO).astype(object)
+
+
+def _con_su_tipo(serie: pd.Series) -> pd.Series:
+    """Números, lógicos y fechas que llegaron como objetos sueltos (Decimal, lógicos con vacíos)."""
+    if serie.dtype != object:
+        return serie
+    clase = pd.api.types.infer_dtype(serie, skipna=True)
+    if clase == "boolean":
+        return serie.astype("boolean")
+    if clase in ("integer", "floating", "mixed-integer-float", "decimal", "empty"):
+        return pd.to_numeric(serie, errors="coerce")
+    if clase in ("date", "datetime", "datetime64"):
+        return pd.to_datetime(serie, errors="coerce")
+    return serie
+
+
+def numeros(serie: pd.Series) -> pd.Series:
+    """Convierte a número; un texto que no lo es (``12,5``) detiene en vez de quedar vacío."""
+    salida = pd.to_numeric(serie, errors="coerce")
+    perdidos = salida.isna() & serie.notna()
+    if perdidos.any():
+        texto = serie[perdidos].astype("string").str.strip()
+        cuantos = int((~texto.isin(["", "."])).sum())  # así escribe SAS un vacío
+        if cuantos:
+            raise ErrorDatos(
+                f"La columna '{serie.name}' trae {cuantos:,} valores que no son números.",
+                "Conviértela en SAS con input(): suele ser un texto o un número con coma decimal.",
+            )
+    return salida
 
 
 def normalizar(d: Datos, df: pd.DataFrame) -> pd.DataFrame:
@@ -117,15 +147,14 @@ def normalizar(d: Datos, df: pd.DataFrame) -> pd.DataFrame:
             df[columna] = texto_clave(df[columna])
     df[d.fecha] = normalizar_fechas(df[d.fecha], d.frecuencia, d.inicio_semana)
     if d.objetivo in df:
-        df[d.objetivo] = pd.to_numeric(df[d.objetivo], errors="coerce").astype(float)
+        numero = numeros(df[d.objetivo]).astype(float)
+        df[d.objetivo] = numero.replace([np.inf, -np.inf], np.nan)
     for columna in df.columns:
         if columna in {*d.entidad, *d.categoricas, d.fecha, d.objetivo}:
             continue
-        tipo = df[columna].dtype
-        if pd.api.types.is_bool_dtype(tipo):
-            df[columna] = df[columna].astype(float)
-        elif pd.api.types.is_numeric_dtype(tipo):
-            df[columna] = pd.to_numeric(df[columna], errors="coerce").astype(float)
+        df[columna] = _con_su_tipo(df[columna])
+        if pd.api.types.is_numeric_dtype(df[columna]):  # también los lógicos
+            df[columna] = df[columna].astype(float).replace([np.inf, -np.inf], np.nan)
     return df.sort_values([*d.entidad, d.fecha], kind="stable").reset_index(drop=True)
 
 
@@ -143,8 +172,15 @@ def ultimo_con_objetivo(d: Datos, df: pd.DataFrame, corte: Periodo) -> Periodo:
         )
     ultimo = periodo_de(d, conocido.max())
     if d.maduracion:
-        tope = corte.mas(-d.maduracion)
-        ultimo = min(ultimo, tope)
+        ultimo = min(ultimo, corte.mas(-d.maduracion))
+        primero = periodo_de(d, conocido.min())
+        if ultimo < primero:
+            raise ErrorDatos(
+                f"Con datos.maduracion: {d.maduracion}, sólo se conoce el resultado hasta "
+                f"{ultimo}, y la base empieza en {primero}.",
+                "Pide más historia (sas.historia). Si el objetivo de esta base ya está completo, "
+                "pon datos.maduracion: 0.",
+            )
     return ultimo
 
 
@@ -189,6 +225,13 @@ def validar(
     for columna in [*d.categoricas, *d.conocidas_futuro, *(columnas_modelo or [])]:
         if columna not in df:
             error(columna, "la columna no viene en la base")
+    for campo in ("excluir", "sensibles"):
+        for columna in (c for c in getattr(d, campo) if c not in df):
+            aviso(
+                columna,
+                f"está en datos.{campo}, pero no viene en la base",
+                "¿Está bien escrita? Si la crea src/variables.py, no hagas nada.",
+            )
 
     inicio_corte = pd.Timestamp(corte.inicio)
     ultimo = df[d.fecha].max()
@@ -198,13 +241,28 @@ def validar(
             f"los datos llegan hasta {periodo_de(d, ultimo)} y el corte es {corte}",
             "La fuente todavía no carga ese período; intenta más tarde.",
         )
-    if tipo != "pronostico" and (df[d.fecha] > inicio_corte).any():
+    if tipo == "pronostico":
+        futuras = df[df[d.fecha] > inicio_corte]
+        for columna in (c for c in d.conocidas_futuro if c in df):
+            if not pd.api.types.is_numeric_dtype(df[columna]):
+                error(columna, "está en conocidas_futuro y no es un número", "Conviértela a 0 y 1.")
+            elif futuras[columna].isna().all():
+                error(
+                    columna,
+                    f"está en conocidas_futuro, pero no trae nada después del corte {corte}",
+                    "Agrega en SAS las filas de los períodos que vienen, con el objetivo vacío.",
+                )
+    elif (df[d.fecha] > inicio_corte).any():
         aviso(d.fecha, f"hay filas posteriores al corte {corte}; se ignoran")
 
     if con_objetivo:
         _validar_objetivo(d, df, tipo, corte, error, aviso)
     _validar_columnas(d, df, aviso)
-    _validar_volumen(d, df, inicio_corte, aviso)
+    # En pronóstico puede haber una fila por serie y semana aunque la venta aún no haya cargado.
+    llenas = df[df[d.objetivo].notna()] if tipo == "pronostico" and d.objetivo in df else df
+    _validar_volumen(d, llenas, inicio_corte, aviso)
+    if tipo == "pronostico" and con_objetivo and d.objetivo in df:
+        _validar_total(d, llenas, inicio_corte, aviso)
     return h
 
 
@@ -219,6 +277,14 @@ def _validar_objetivo(
     if conocidos.empty:
         error(d.objetivo, "no hay ningún valor conocido")
         return
+    llega = periodo_de(d, df.loc[conocidos.index, d.fecha].max())
+    # Con filas de períodos futuros la fecha sí llega al corte, y lo que falta se leería como cero.
+    if tipo == "pronostico" and llega < corte and df[d.fecha].max() >= pd.Timestamp(corte.inicio):
+        error(
+            d.objetivo,
+            f"sólo trae valores hasta {llega} y el corte es {corte}",
+            "La fuente todavía no carga ese período; intenta más tarde.",
+        )
     if tipo == "clasificacion":
         valores = sorted(conocidos.unique())
         if valores not in ([0.0, 1.0], [0.0], [1.0]):
@@ -249,7 +315,7 @@ def _validar_objetivo(
 
 def _validar_columnas(d: Datos, df: pd.DataFrame, aviso: Any) -> None:
     propias = {*d.entidad, d.fecha, d.objetivo, *d.excluir}
-    vistas: dict[int, str] = {}
+    vistas: dict[int, str] = {}  # huella de los valores en orden: columna
     for columna in (c for c in df.columns if c not in propias):
         serie = df[columna]
         vacios = float(serie.isna().mean())
@@ -269,7 +335,8 @@ def _validar_columnas(d: Datos, df: pd.DataFrame, aviso: Any) -> None:
                     f"trae {raros[0]:,}, que parece un código de «sin dato»",
                     "Conviértelo a vacío en SAS o en src/variables.py.",
                 )
-            huella = int(pd.util.hash_pandas_object(serie.round(9), index=False).sum() % 2**63)
+            valores = pd.util.hash_pandas_object(serie.round(9), index=False)
+            huella = hash(valores.to_numpy().tobytes())
             if huella in vistas:
                 aviso(columna, f"es idéntica a '{vistas[huella]}'", "Revisa el filtro copiado.")
             vistas.setdefault(huella, columna)
@@ -287,6 +354,14 @@ def _validar_volumen(d: Datos, df: pd.DataFrame, corte: pd.Timestamp, aviso: Any
     por_periodo = df.loc[df[d.fecha] <= corte].groupby(d.fecha).size()
     if len(por_periodo) < 4:
         return
+    esperados = periodo_de(d, por_periodo.index[0]).distancia(periodo_de(d, corte)) + 1
+    faltan = esperados - len(por_periodo)
+    if faltan > 0 and d.frecuencia != "diaria":  # por día es normal: fines de semana y feriados
+        aviso(
+            "filas",
+            f"{faltan} de los {esperados} períodos no traen ninguna fila",
+            "Confirma si de verdad no hubo movimiento o si falta esa carga.",
+        )
     normal = float(por_periodo.iloc[-9:-1].median())
     ultimo = int(por_periodo.iloc[-1])
     if normal and ultimo < 0.7 * normal:
@@ -294,6 +369,21 @@ def _validar_volumen(d: Datos, df: pd.DataFrame, corte: pd.Timestamp, aviso: Any
             "filas",
             f"el último período trae {ultimo:,} filas y lo normal son {normal:,.0f}",
             "Puede ser una carga incompleta: confírmalo antes de usarla.",
+        )
+
+
+def _validar_total(d: Datos, df: pd.DataFrame, corte: pd.Timestamp, aviso: Any) -> None:
+    """Una semana cargada hasta el miércoles trae todas sus filas, pero con la mitad de la venta."""
+    total = df.loc[df[d.fecha] <= corte].groupby(d.fecha)[d.objetivo].sum()
+    normal = float(total.iloc[-9:-1].median()) if len(total) >= 5 else 0.0
+    if normal > 0 and total.iloc[-1] < 0.5 * normal:
+        aviso(
+            d.objetivo,
+            f"el último período suma {total.iloc[-1] / normal:.0%} de lo normal",
+            "Puede ser una carga incompleta, o que en SAS la semana empiece otro día que en "
+            "datos.inicio_semana."
+            if d.frecuencia == "semanal"
+            else "Puede ser una carga incompleta: confírmalo antes de usarla.",
         )
 
 
@@ -311,8 +401,33 @@ def exigir_valida(hallazgos: list[Hallazgo], que: str) -> None:
 # --- resúmenes ------------------------------------------------------------------------------
 
 
-def perfil(d: Datos, df: pd.DataFrame) -> dict[str, Any]:
+def _caso_de_cada_fila(d: Datos, df: pd.DataFrame, pronostico: bool) -> np.ndarray:
+    """A qué caso pertenece cada fila, para no contar dos veces a la misma persona.
+
+    En regresión y clasificación un caso suele ser una persona que aparece una vez por período:
+    tres clientes en 24 meses son tres, no 72. En pronóstico es una serie, casi siempre un
+    producto o una bodega, y cada fila cuenta.
+    """
+    if pronostico:
+        return np.arange(len(df))
+    return df.groupby(d.entidad, sort=False, dropna=False).ngroup().to_numpy()
+
+
+def _alcanzan(casos: np.ndarray) -> bool:
+    return len(pd.unique(casos)) >= MINIMO_GRUPO
+
+
+def _visibles(valores: pd.Series, casos: np.ndarray) -> pd.Series:
+    """Filas de cada valor, sólo de los que tienen detrás suficientes casos distintos."""
+    pares = pd.DataFrame({"valor": valores.to_numpy(), "caso": casos}).drop_duplicates()
+    distintos = pares["valor"].value_counts()
+    conteo = valores.value_counts()
+    return conteo[distintos.reindex(conteo.index).to_numpy() >= MINIMO_GRUPO]
+
+
+def perfil(d: Datos, df: pd.DataFrame, pronostico: bool = False) -> dict[str, Any]:
     """Resumen por columna. Sólo cifras agregadas: nunca filas ni identificadores."""
+    casos = _caso_de_cada_fila(d, df, pronostico)
     columnas = []
     for columna in df.columns:
         serie = df[columna]
@@ -327,23 +442,23 @@ def perfil(d: Datos, df: pd.DataFrame) -> dict[str, Any]:
         elif columna == d.fecha:
             ficha |= {
                 "rol": "fecha",
-                "desde": str(periodo_de(d, serie.min())),
-                "hasta": str(periodo_de(d, serie.max())),
+                "desde": str(periodo_de(d, serie.min())) if serie.notna().any() else None,
+                "hasta": str(periodo_de(d, serie.max())) if serie.notna().any() else None,
                 "periodos": int(serie.nunique()),
             }
         elif pd.api.types.is_numeric_dtype(serie):
             limpio = serie.dropna()
-            cuantiles = limpio.quantile([0.01, 0.25, 0.5, 0.75, 0.99]) if len(limpio) else None
+            mostrar = _alcanzan(casos[serie.notna().to_numpy()])
             ficha |= {
                 "rol": "objetivo" if columna == d.objetivo else "número",
-                "ceros": round(float((limpio == 0).mean()), 4) if len(limpio) else None,
-                "media": _redondo(limpio.mean()) if len(limpio) else None,
+                "ceros": round(float((limpio == 0).mean()), 4) if mostrar else None,
+                "media": _redondo(limpio.mean()) if mostrar else None,
             }
-            if cuantiles is not None:
+            if mostrar:
+                cuantiles = limpio.quantile([0.01, 0.25, 0.5, 0.75, 0.99])
                 ficha |= {f"p{int(q * 100)}": _redondo(v) for q, v in cuantiles.items()}
         else:
-            conteo = texto_clave(serie).value_counts()
-            grandes = conteo[conteo >= MINIMO_GRUPO]
+            grandes = _visibles(texto_clave(serie), casos)
             ficha |= {
                 "rol": "categoría",
                 "distintos": int(serie.nunique()),
@@ -363,8 +478,12 @@ def _redondo(valor: float) -> float | None:
     return float(f"{valor:.6g}")
 
 
-def referencia(d: Datos, df: pd.DataFrame) -> dict[str, Any]:
-    """Distribución de cada columna al entrenar, para detectar después si algo cambió."""
+def referencia(d: Datos, df: pd.DataFrame, pronostico: bool = False) -> dict[str, Any]:
+    """Distribución de cada columna al entrenar, para detectar después si algo cambió.
+
+    Viaja con el modelo a git: tampoco guarda valores que describan a muy pocos casos.
+    """
+    casos = _caso_de_cada_fila(d, df, pronostico)
     propias = {*d.entidad, d.fecha, *d.excluir, *d.sensibles}
     columnas: dict[str, Any] = {}
     por_fecha = df.groupby(d.fecha)
@@ -378,6 +497,9 @@ def referencia(d: Datos, df: pd.DataFrame) -> dict[str, Any]:
             if por_fecha.ngroups > 1 and por_fecha[columna].nunique().max() <= 1:
                 # Vale lo mismo para todos en cada período (mes, feriado): cambia por definición.
                 columnas[columna] = ficha | {"tipo": "calendario", "partes": {}}
+                continue
+            if not _alcanzan(casos[serie.notna().to_numpy()]):
+                columnas[columna] = ficha | {"tipo": "pocos", "partes": {}}
                 continue
             bordes = np.unique(np.quantile(limpio, np.linspace(0, 1, 11)))
             if len(bordes) < 4:  # casi constante o de pocos valores: una clase por valor
@@ -403,8 +525,8 @@ def referencia(d: Datos, df: pd.DataFrame) -> dict[str, Any]:
         elif pd.api.types.is_datetime64_any_dtype(serie):
             continue
         else:
-            conteo = texto_clave(serie).value_counts()
-            comunes = conteo[conteo >= max(MINIMO_GRUPO, 0.001 * len(serie))].head(50)
+            conteo = _visibles(texto_clave(serie), casos)
+            comunes = conteo[conteo >= 0.001 * len(serie)].head(50)
             ficha |= {
                 "tipo": "categoría",
                 "partes": {str(k): float(v) / len(serie) for k, v in comunes.items()},

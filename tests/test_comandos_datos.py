@@ -92,6 +92,15 @@ def test_revisar_programas_sin_conectarse(raiz, mlsas, monkeypatch):
     mensajes = " ".join(h["mensaje"] for h in r["archivos"]["malo.sas"])
     assert "DWH" in mensajes and "fecha_sistema" in mensajes
     assert mlsas("sas", "revisar", "no_existe.sas")[0] == 2
+    # Dentro del proyecto falta además el encabezado, y se dice junto con lo demás.
+    dentro = raiz / "sas" / "historia" / "09_malo.sas"
+    dentro.write_text(malo.read_text(encoding="utf-8"), encoding="utf-8")
+    texto = mlsas("sas", "revisar", str(dentro))[1]
+    assert "no tiene encabezado" in texto and "fecha_sistema" in texto
+    dentro.write_text(
+        "/* mlsas\ndescripción: con acento\ncrea: X\n*/\ndata &LIB..X; run;\n", encoding="utf-8"
+    )
+    assert "encabezado" not in mlsas("sas", "revisar", str(dentro))[1]
     assert not (raiz / "no").exists()
 
 
@@ -110,7 +119,7 @@ def test_egp_guarda_los_programas_como_referencia(raiz, mlsas, proyecto_egp):
     assert "alguien" not in guardado + texto and "Nombre De Persona" not in guardado + texto
     # Lo que se guarda como referencia no se cuela entre los pasos de la extracción.
     assert mlsas("extraer", "--corte", CORTE, "--solo-revisar")[0] == 0
-    assert mlsas("egp", "no_existe.egp")[0] == 1
+    assert mlsas("egp", "no_existe.egp")[0] == 2
 
 
 @pytest.fixture

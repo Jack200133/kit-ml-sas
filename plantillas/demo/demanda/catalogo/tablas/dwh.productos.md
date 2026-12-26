@@ -25,6 +25,7 @@ sensibilidad:
   prohibidas: []
   cuidado: []
 responsable: "equipo de datos maestros"
+verified: [{by: "human:demo", at: "2026-01-05"}]
 ---
 
 # Cuál corte usar

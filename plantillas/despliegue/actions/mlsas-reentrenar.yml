@@ -1,0 +1,58 @@
+# Entrena un modelo nuevo con los datos de la última corrida y, si mejora al actual, lo PROPONE en
+# un pull request. Nada cambia en producción hasta que una persona lo aprueba y lo une.
+#
+# Necesita: Settings > Actions > General > "Allow GitHub Actions to create and approve pull
+# requests". Protege la rama principal y exige una revisión.
+name: mlsas reentrenar
+
+on:
+  workflow_dispatch:
+    inputs:
+      motivo:
+        description: Por qué se reentrena
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: mlsas  # el mismo de la corrida: nunca a la vez
+  cancel-in-progress: false
+
+jobs:
+  reentrenar:
+    runs-on: [self-hosted, sas]
+    timeout-minutes: 1200
+    permissions:
+      contents: write  # sube la rama modelo/VERSION
+    outputs:
+      rama: ${{ steps.reentrenar.outputs.rama }}
+      titulo: ${{ steps.reentrenar.outputs.titulo }}
+      cuerpo: ${{ steps.reentrenar.outputs.cuerpo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Reentrenar, comparar y proponer
+        id: reentrenar
+        env:
+          MLSAS_TRABAJO: ${{ vars.MLSAS_TRABAJO }}
+          MOTIVO: ${{ inputs.motivo }}
+        run: python despliegue/actions/en_runner.py reentrenar
+
+  abrir:
+    needs: reentrenar
+    if: needs.reentrenar.outputs.rama != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Abrir el pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ github.ref_name }}
+          RAMA: ${{ needs.reentrenar.outputs.rama }}
+          TITULO: ${{ needs.reentrenar.outputs.titulo }}
+          CUERPO: ${{ needs.reentrenar.outputs.cuerpo }}
+        run: printf '%s\n' "$CUERPO" | gh pr create --base "$BASE" --head "$RAMA" --title "$TITULO" --body-file -

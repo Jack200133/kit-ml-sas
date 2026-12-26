@@ -88,6 +88,15 @@ def escribir_texto(ruta: Path, texto: str) -> None:
         temporal.unlink(missing_ok=True)
 
 
+def leer_json(ruta: Path) -> dict[str, Any] | None:
+    """Objeto JSON de un archivo del propio kit; ``None`` si falta, está dañado o es otra cosa."""
+    try:
+        contenido = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return contenido if isinstance(contenido, dict) else None
+
+
 def insistir(accion: Callable[[], Any]) -> None:
     """En Windows no se puede reemplazar un archivo mientras otro programa lo lee: se espera."""
     for pausa in (0.1, 0.3, 0.6, 1.0):

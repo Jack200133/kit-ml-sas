@@ -122,9 +122,21 @@ _COMPILADAS = tuple(
 
 _SECRETO = re.compile(r"\{(?:sas|ecd)\w*\}[0-9A-Za-z+/=]+", re.IGNORECASE)
 _CLAVE = re.compile(
-    r"(?i)\b(password|passwd|pwd|pw|omrpw|authkey)(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;)]+)"
+    r"(?i)\b(\w*(?:password|passwd|pwd|pw|token|secret)|proxypass|pass|authkey|api_?key)"
+    r"(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;)]+)"
 )
 _REGISTRO = re.compile(r"^(?:RULE|REGLA):|^\d+\s+CHAR\s|^(?:ZONE|NUMR)\s|^\S+=|_ERROR_=|^\s+\S+=\S")
+# «Invalid numeric data, NOMBRE='Ana'», «INPUT('123',8.)», «converting the varchar value 'Ana'»:
+# el mensaje cita el dato de una fila.
+_CITA_DATOS = re.compile(
+    r"data|datos|argument|function|funci[oó]n|value|valor|convert|literal|duplicate|duplicad", re.I
+)
+_CITADO = re.compile(r"'[^']*'(?!n\b)|\"[^\"]*\"(?!n\b)")
+_ARGUMENTOS = re.compile(r"((?:function|funci[oó]n)\s+\w+\s*)\(.*\)", re.I)
+_NO_ES_FILA = re.compile(
+    r"^(?:MPRINT|MLOGIC|SYMBOLGEN)\(|^\s*(?:real|cpu|user|system) (?:cpu )?time\b"
+    r"|^\s+[\s_\d-]+$|^MLSAS_"
+)
 
 
 @dataclass(frozen=True)
@@ -204,7 +216,7 @@ def leer(texto: str, permitidos: Iterable[str] = ()) -> Bitacora:
 
     for tipo, cuerpo in mensajes(texto):
         if tipo == "ERROR":
-            errores.append(limpiar(cuerpo))
+            errores.append(limpiar(_sin_valores(cuerpo)))
             continue
         encontrada = _FILAS.search(cuerpo)
         if encontrada and tipo == "NOTE":
@@ -223,13 +235,52 @@ def leer(texto: str, permitidos: Iterable[str] = ()) -> Bitacora:
                 break
             if (regla, cuerpo) not in vistos:
                 vistos.add((regla, cuerpo))
-                riesgos.append(Riesgo(regla, gravedad, limpiar(cuerpo), porque))
+                riesgos.append(Riesgo(regla, gravedad, limpiar(_sin_valores(cuerpo)), porque))
             break
         if tipo == "WARNING" and not conocida and not any(a in cuerpo.lower() for a in aceptados):
             if ("warning", cuerpo) not in vistos:
                 vistos.add(("warning", cuerpo))
-                riesgos.append(Riesgo("otro_aviso", "aviso", limpiar(cuerpo)))
+                riesgos.append(Riesgo("otro_aviso", "aviso", limpiar(_sin_valores(cuerpo))))
     return Bitacora(errores, riesgos, tablas)
+
+
+def _sin_valores(cuerpo: str) -> str:
+    """Tapa los datos que SAS o la base de origen citan dentro de un mensaje."""
+    cuerpo = _ARGUMENTOS.sub(r"\1(<oculto>)", cuerpo)
+    return _CITADO.sub("<oculto>", cuerpo) if _CITA_DATOS.search(cuerpo) else cuerpo
+
+
+def para_guardar(texto: str, codigo: str) -> str:
+    """La bitácora de ``codigo`` sin claves ni datos, lista para dejarla en el disco.
+
+    Un ``PUT`` puede escribir cualquier cosa en la bitácora, así que se conserva sólo lo que se
+    reconoce: el eco del programa, los mensajes de SAS y los tiempos.
+    """
+    propias = {" ".join(x.split()) for x in codigo.splitlines()}
+    salida: list[str] = []
+    mensaje = False
+    for linea in texto.splitlines():
+        eco = re.match(r"\d+\s*(?:[!+]\s*)?(.*)$", linea)
+        if not linea.strip():
+            mensaje = False
+        elif m := _PREFIJO.match(linea):
+            mensaje = True
+            linea = linea[: m.start("texto")] + _sin_valores(m["texto"])
+        elif eco and " ".join(eco[1].split()) in propias:
+            mensaje = False
+        elif mensaje and linea[0] in " \t":
+            linea = _CITADO.sub("<oculto>", linea)
+        elif not _NO_ES_FILA.search(linea):
+            mensaje, linea = False, "<renglón oculto: puede traer datos>"
+            if salida[-1:] == [linea]:
+                continue
+        salida.append(linea)
+    return limpiar("\n".join(salida))
+
+
+def sin_claves(texto: str) -> str:
+    """Tapa las contraseñas de SAS, codificadas o escritas tal cual."""
+    return _CLAVE.sub(r"\1\2<oculto>", _SECRETO.sub("<oculto>", texto))
 
 
 def limpiar(texto: str) -> str:
@@ -238,8 +289,7 @@ def limpiar(texto: str) -> str:
     Cuando un paso DATA lee un valor inválido, SAS escribe la fila completa en la bitácora.
     Esa fila puede ser de una persona real, así que no se guarda ni se le muestra al agente.
     """
-    texto = _SECRETO.sub("<oculto>", texto)
-    texto = _CLAVE.sub(r"\1\2<oculto>", texto)
+    texto = sin_claves(texto)
     lineas = texto.splitlines()
     if len(lineas) <= 1:
         return texto

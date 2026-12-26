@@ -58,13 +58,26 @@ def _avisos(avisos: list[Any]) -> list[str]:
     return textos
 
 
+def _debajo(texto: str) -> str:
+    """Renglón gris con los datos de identificación."""
+    return f'<p class="tenue">{graficos.escape(texto)}</p>'
+
+
 def _escribir(carpeta: Path, titulo: str, cuerpo: str, resumen: str) -> None:
-    carpeta.mkdir(parents=True, exist_ok=True)
-    (carpeta / "reporte.html").write_text(graficos.pagina(titulo, cuerpo), encoding="utf-8")
-    (carpeta / "resumen.md").write_text(resumen, encoding="utf-8", newline="\n")
+    salida.escribir_texto(carpeta / "reporte.html", graficos.pagina(titulo, cuerpo))
+    salida.escribir_texto(carpeta / "resumen.md", resumen)
 
 
 # --- entrenamiento --------------------------------------------------------------------------
+
+
+def _contra_la_base(mejora: str) -> tuple[str, str, str]:
+    """La cifra «36.3% menos error», con las palabras en la nota: en grande no caben."""
+    numero, separa, palabras = mejora.partition("% ")
+    nota = "mismos períodos y casos"
+    if separa:
+        return "Contra la línea base", f"{numero}%", f"{palabras}, {nota}"
+    return "Contra la línea base", mejora, nota
 
 
 def entrenamiento(
@@ -81,7 +94,7 @@ def entrenamiento(
 
     partes = [
         f"<h1>{graficos.escape(p.nombre)}</h1>",
-        f'<p class="tenue">Entrenamiento {r["version"]}, datos hasta {r["entrenado_hasta"]}</p>',
+        _debajo(f"Entrenamiento {r['version']}, datos hasta {r['entrenado_hasta']}"),
         graficos.estado(
             "bien" if apto else "mal", "Cumple lo acordado" if apto else "No cumple lo acordado"
         ),
@@ -89,11 +102,7 @@ def entrenamiento(
             [
                 (f"{principal.upper()} en prueba", formato(valor), "con períodos que no vio"),
                 ("Línea base", formato(base), NOMBRE_BASE.get(r["linea_base"]["metodo"], "")),
-                (
-                    "Contra la línea base",
-                    metricas.texto_mejora(principal, valor, base),
-                    "mismos períodos y casos",
-                ),
+                _contra_la_base(metricas.texto_mejora(principal, valor, base)),
                 ("Valor aceptable", metricas.texto(principal, aceptable), "acordado antes"),
             ]
         ),
@@ -280,7 +289,7 @@ def resumen_entrenamiento(p: Proyecto, r: dict[str, Any]) -> str:
     )
     lineas += [
         "",
-        "Error en validación:",
+        "Resultados en validación:",
         "",
         salida.tabla(["candidato", *r["candidatos"][0]["validacion"]], filas),
         "",
@@ -304,8 +313,7 @@ def comparacion(p: Proyecto, c: dict[str, Any], carpeta: Path) -> None:
     cambiar = c["recomendacion"] == "cambiar"
     partes = [
         f"<h1>{graficos.escape(p.nombre)}: ¿cambiar el modelo?</h1>",
-        f'<p class="tenue">Actual {c["campeon"]["version"]} contra nuevo '
-        f"{c['retador']['version']}</p>",
+        _debajo(f"Actual {c['campeon']['version']} contra nuevo {c['retador']['version']}"),
         graficos.estado(
             "bien" if cambiar else "aviso",
             "Se recomienda cambiar" if cambiar else "Se recomienda mantener el actual",
@@ -410,6 +418,13 @@ _ESTADOS = {
 }
 
 
+_FUENTES = {
+    "entregada": "con lo que se entregó",
+    "recalculada": "recalculadas con el mismo modelo",
+    "entregada y recalculada": "una parte, recalculada con el mismo modelo",
+}
+
+
 def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
     """Reporte de cómo va el modelo en producción."""
     d = m["desempeno"]
@@ -418,10 +433,15 @@ def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
     tipo, texto = _ESTADOS[m["estado"]]
     partes = [
         f"<h1>{graficos.escape(p.nombre)}: cómo va el modelo</h1>",
-        f'<p class="tenue">Corte {m["corte"]}, modelo {m["campeon"]["version"]} '
-        f"entrenado hasta {m['campeon']['entrenado_hasta']}</p>",
+        _debajo(
+            f"Corte {m['corte']}, modelo {m['campeon']['version']} "
+            f"entrenado hasta {m['campeon']['entrenado_hasta']}"
+        ),
         graficos.estado(tipo, texto),
+        f"<p><strong>{graficos.escape(m['recomendacion_texto'])}</strong></p>",
     ]
+    if m["alertas"]:
+        partes += ["<h2>Alertas</h2>", graficos.lista(m["alertas"])]
     if d["periodos"]:
         partes.append(
             graficos.cifras(
@@ -429,13 +449,11 @@ def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
                     (f"{principal.upper()} reciente", formato(_num(d["valor"])), d["ventana"]),
                     ("Línea base", formato(_num(d["base"])), "mismos períodos y casos"),
                     ("Límite de alerta", formato(_num(d["limite"])), "definido en proyecto.yaml"),
-                    ("Filas evaluadas", f"{d['filas']:,}", ""),
+                    ("Filas evaluadas", f"{d['filas']:,}", _FUENTES.get(d["fuente"], "")),
                 ]
             )
         )
-    if m["alertas"]:
-        partes += ["<h2>Alertas</h2>", graficos.lista(m["alertas"])]
-    partes.append(f"<p><strong>{graficos.escape(m['recomendacion_texto'])}</strong></p>")
+        partes.append(_debajo(metricas.EXPLICACION[principal]))
     if len(d["periodos"]) > 1:
         partes.append(
             graficos.lineas(
@@ -457,18 +475,18 @@ def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
             "menos de 0.10 es normal, más de 0.25 es un cambio grande.</p>",
             '<div class="tarjeta">',
             graficos.tabla_html(
-                ["Columna", "Cambio (PSI)", "Vacíos ahora", "Vacíos antes", "Estado"],
+                ["Columna", "Estado", "Cambio (PSI)", "Vacíos ahora", "Vacíos antes"],
                 [
                     [
                         x["columna"],
+                        x["estado"],
                         "—" if x["psi"] is None else f"{x['psi']:.2f}",
                         f"{x['vacios']:.1%}",
                         f"{x['vacios_antes']:.1%}",
-                        x["estado"],
                     ]
                     for x in m["entradas"]
                 ],
-                [1, 2, 3],
+                [2, 3, 4],
             ),
             "</div>",
         ]
@@ -493,5 +511,7 @@ def resumen_monitoreo(p: Proyecto, m: dict[str, Any]) -> str:
         )
     lineas += [f"- ALERTA: {a}" for a in m["alertas"]]
     lineas += [f"- {a}" for a in m["avisos"]]
-    lineas += ["", f"Modelo {m['campeon']['version']}."]
+    if lineas[-1]:
+        lineas.append("")
+    lineas.append(f"Modelo {m['campeon']['version']}.")
     return "\n".join(lineas) + "\n"

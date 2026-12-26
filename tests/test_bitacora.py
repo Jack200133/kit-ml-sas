@@ -1,3 +1,5 @@
+import pytest
+
 from mlsas.sas import bitacora
 
 
@@ -17,7 +19,8 @@ def test_cuenta_filas_en_ingles_y_en_espanol():
 
 def test_une_las_notas_partidas_en_varias_lineas():
     b = bitacora.leer(
-        "NOTE: Table WORK.UN_NOMBRE_LARGO created, with 88 rows\n      and 12 columns.\n\n2   QUIT;\n"
+        "NOTE: Table WORK.UN_NOMBRE_LARGO created, with 88 rows\n      and 12 columns.\n\n"
+        "2   QUIT;\n"
     )
     assert b.filas_de("UN_NOMBRE_LARGO") == (88, 12)
 
@@ -49,7 +52,8 @@ def test_las_notas_que_cambian_el_resultado_bloquean():
         "         optional HAVING clause of the associated table-expression referenced a summary\n"
         "         function.\n"
         "NOTE: The query requires remerging summary statistics back with the original data.\n"
-        "NOTE: The execution of this query involves performing one or more Cartesian product joins\n"
+        "NOTE: The execution of this query involves performing one or more "
+        "Cartesian product joins\n"
         "      that can not be optimized.\n"
         "NOTE: Variable salod is uninitialized.\n"
     )
@@ -73,7 +77,10 @@ def test_los_avisos_no_bloquean_y_los_desconocidos_se_informan():
 
 
 def test_se_puede_permitir_un_aviso_por_regla_o_por_texto():
-    texto = "NOTE: The execution of this query involves performing one or more Cartesian product joins.\n"
+    texto = (
+        "NOTE: The execution of this query involves performing one or more "
+        "Cartesian product joins.\n"
+    )
     assert not bitacora.leer(texto).sirve
     assert bitacora.leer(texto, permitidos=["cartesiano"]).sirve
     assert bitacora.leer(texto, permitidos=["more cartesian product"]).sirve
@@ -91,3 +98,42 @@ def test_limpiar_quita_claves_y_filas_de_datos():
     assert "secreta" not in limpio
     assert "AB12CD34" not in limpio
     assert "Invalid numeric data" in limpio
+
+
+@pytest.mark.parametrize(
+    "mensaje",
+    [
+        "NOTE: Invalid numeric data, NOMBRE='Ana Ruiz' , at line 3 column 5.",
+        "NOTE: Invalid argument to function INPUT('Ana Ruiz',8.) at line 4 column 9.",
+        "ERROR: CLI cursor fetch error: Conversion failed when converting the varchar value "
+        "'Ana Ruiz' to data type int.",
+        "WARNING: The value 'Ana Ruiz'\n         is not valid.",
+    ],
+)
+def test_un_mensaje_no_repite_el_dato_de_una_persona(mensaje):
+    b = bitacora.leer(mensaje)
+    dicho = " ".join([*b.errores, *(r.linea for r in b.riesgos)])
+    assert dicho and "Ruiz" not in dicho
+    assert "Ruiz" not in bitacora.para_guardar(mensaje, "")
+
+
+def test_los_nombres_que_ayudan_a_corregir_se_conservan():
+    b = bitacora.leer(
+        "ERROR: File VENTAS.FACTURAS.DATA does not exist.\nERROR: No está 'Mi tabla'n."
+    )
+    assert b.errores == ["File VENTAS.FACTURAS.DATA does not exist.", "No está 'Mi tabla'n."]
+
+
+def test_la_bitacora_guardada_no_trae_lo_que_escribio_un_put():
+    codigo = "data a;\n  set b;\n  put nombre;\nrun;"
+    texto = (
+        "12         data a;\n13           set b;\n14           put nombre;\n15         run;\n\n"
+        "Ana Ruiz\n4021 Luis Mora\n   Eva Sol\n\n"
+        "NOTE: The data set WORK.A has 3 observations and 1 variables.\n"
+        "NOTE: DATA statement used (Total process time):\n"
+        "      real time           0.01 seconds\n      cpu time            0.01 seconds\n"
+    )
+    limpia = bitacora.para_guardar(texto, codigo)
+    assert not any(x in limpia for x in ("Ruiz", "Mora", "Sol"))
+    for queda in ("put nombre;", "WORK.A has 3 observations", "real time", "cpu time"):
+        assert queda in limpia

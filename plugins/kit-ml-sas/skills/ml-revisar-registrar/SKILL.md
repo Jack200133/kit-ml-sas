@@ -23,6 +23,10 @@ mlsas datos validar
 
 `comparar` mide el candidato y el modelo en producción con los mismos datos, y recomienda cambiar (código 3) o mantener (código 0). Si todavía no hay modelo en producción, la comparación es contra la línea base y ya está en el reporte de entrenamiento.
 
+Pide más certeza mientras más candidatos compitieron (90% con uno, 95% con dos): el mejor de varios siempre parece un poco mejor de lo que es. No repitas entrenamientos hasta que diga «cambiar»: cada intento extra es otra oportunidad de ganar por azar, y el comando no puede contarlos.
+
+Si el reporte de entrenamiento avisa que el modelo usa datos sensibles, dilo en la propuesta: aceptarlo es parte de lo que se aprueba.
+
 ## 2. Pide una revisión independiente
 
 Quien construye un modelo ve lo que espera ver. Que lo revise otro contexto, con las rutas y **sin tu opinión**:
@@ -49,7 +53,7 @@ Guarda en MLflow parámetros, métricas, reporte y modelo. Es opcional y repetir
 mlsas proponer VERSION --motivo "baja el error de 27% a 18% y no empeora en productos nuevos" --pr
 ```
 
-Crea la rama `modelo/VERSION` con el cambio, la sube y abre el pull request con la evidencia. Sin `--pr` deja la rama en tu equipo y el texto en `.mlsas/propuestas/VERSION.md`.
+Crea la rama `modelo/VERSION` con el cambio, la sube y abre el pull request con la evidencia. No toca la carpeta de trabajo ni lo que haya sin guardar. Sin `--pr` deja la rama en tu equipo y el texto en `.mlsas/propuestas/VERSION.md`.
 
 - Subir la rama la comparte con el equipo: confirma con la persona la primera vez.
 - Si el candidato no cumple lo acordado, o la comparación recomienda mantener, el comando exige un motivo. Ese motivo es de la persona, no lo inventes.

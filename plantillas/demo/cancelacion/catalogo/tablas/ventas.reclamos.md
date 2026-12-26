@@ -30,6 +30,7 @@ sensibilidad:
   prohibidas: []
   cuidado: [ID_CLIENTE]
 responsable: "equipo de atención al cliente"
+verified: [{by: "human:demo", at: "2026-01-05"}]
 ---
 
 # Cuál corte usar

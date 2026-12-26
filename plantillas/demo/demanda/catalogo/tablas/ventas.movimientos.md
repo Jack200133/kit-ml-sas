@@ -30,6 +30,7 @@ sensibilidad:
   prohibidas: []
   cuidado: []
 responsable: "equipo de datos comerciales"
+verified: [{by: "human:demo", at: "2026-01-05"}]
 ---
 
 # Cuál corte usar

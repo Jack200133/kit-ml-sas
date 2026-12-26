@@ -1,0 +1,7 @@
+# Sólo si no hay systemd. Agrega la última línea con:  crontab -e
+# cron no recupera lo que se perdió con el equipo apagado, y usa la hora del sistema.
+# ejecutar.sh escribe en pantalla sólo si hubo algo que ver: entonces cron manda un correo a
+# MAILTO, si el equipo tiene correo configurado.
+#
+# min hora día mes día-semana  comando
+37 6 * * 1-5  /bin/bash "{{guion}}"

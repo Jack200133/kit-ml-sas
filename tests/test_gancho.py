@@ -42,6 +42,7 @@ SECRETOS = [
     "cat .env",
     "cat ./.env",
     "cat .env*",
+    "timeout 5 cat .env",
     'cat "/home/ana/mi proyecto/.env"',
     "head -n 5 .env.local",
     "cat .env | grep USUARIO",
@@ -99,6 +100,7 @@ SECRETOS = [
 
 SECRETOS_POWERSHELL = [
     "Get-Content .env",
+    '[Environment]::GetEnvironmentVariable("SAS_CLAVE")',
     "gc .\\.env -Raw",
     "$x = Get-Content .env",
     "$x=Get-Content .env; $x",
@@ -151,6 +153,10 @@ PROTEGIDOS = {
         "git clean -fdx",
         "del datos\\crudo\\ventas\\base.parquet",
         "touch datos/crudo/ventas/base.parquet",
+        "find datos/crudo -name '*.parquet' -delete",
+        "find datos -type f -exec rm {} +",
+        "find datos/crudo -type f | xargs rm",
+        "rsync -a otros/ datos/crudo/",
         "cat x > datos/crudo/ventas/base.parquet",
         "python -c \"df.to_parquet('datos/crudo/ventas/base.parquet')\"",
     ],
@@ -168,12 +174,16 @@ PROTEGIDOS_POWERSHELL = {
         "Remove-Item -Recurse -Force modelos\\campeon",
         "Move-Item modelos\\campeon C:\\temp\\viejo",
     ],
-    "crudo": ["Remove-Item -Recurse .\\datos\\crudo\\*"],
+    "crudo": [
+        "Remove-Item -Recurse .\\datos\\crudo\\*",
+        "Get-ChildItem datos\\crudo -Recurse | Remove-Item -Force",
+    ],
 }
 
 PROMOVER = [
     "mlsas promover 20260131-01 --aprobado-por Ana",
     "mlsas.exe promover 20260131-01",
+    "timeout 60 mlsas promover 20260131-01",
     ".venv/bin/mlsas promover 20260131-01",
     ".venv\\Scripts\\mlsas.exe promover 20260131-01",
     "python -m mlsas promover 20260131-01",
@@ -259,6 +269,11 @@ PERMITIDOS = [
     "cat ~/.ssh/id_rsa.pub",
     "pip install --cert empresa-ca.pem mlsas",
     "find . -name '.env'",
+    "find . -name '*.pyc' -delete",
+    "timeout 60 mlsas correr",
+    "gh pr merge --help",
+    "gh pr view 12",
+    "gh pr review 12 --comment -b 'falta la fecha'",
     "env | grep -i proxy",
     "env X=1 python suma.py",
     "printenv PATH",
@@ -361,6 +376,11 @@ def test_promueve_solo_la_version_que_la_persona_aprobo_antes_de_abrir_el_agente
     assert regla("mlsas promover --regresar", entorno=aprobada) == "promover"
     vuelta = {gancho.VARIABLE_APROBACION: "regresar"}
     assert regla("mlsas promover --regresar --aprobado-por Ana", entorno=vuelta) is None
+
+
+@pytest.mark.parametrize("comando", ["gh pr merge 12 --squash", "gh pr review 12 --approve"])
+def test_un_pull_request_lo_aprueba_una_persona(proyecto, comando):
+    assert regla(comando) == "aprobar"
 
 
 @pytest.mark.parametrize("comando", RAMA_PRINCIPAL)

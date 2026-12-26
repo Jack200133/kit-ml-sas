@@ -33,7 +33,7 @@ Usa la misma receta de `proyecto.yaml` y `src/variables.py` con los datos nuevos
 - Código 0: conviene mantener el actual. Es un resultado normal: por azar, un modelo nuevo a veces sale un poco mejor y al mes siguiente un poco peor, y cambiar por cambiar sólo agrega riesgo.
 - Código 2 o 4: faltan datos o todavía no maduran. No lo fuerces.
 
-Para evaluar sólo períodos que ninguno vio, hace falta historia suficiente. Si el comando avisa que hubo pocos cortes, dilo junto con el resultado.
+Para evaluar sólo períodos que ninguno vio, hace falta historia suficiente. Justo después de aprobar un modelo todavía no la hay: se comparan las recetas y, si no cambiaste nada, dirá que son la misma. Si el comando avisa que hubo pocos cortes, dilo junto con el resultado.
 
 ## 3. Si el nuevo tampoco cumple
 

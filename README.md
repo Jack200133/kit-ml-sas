@@ -139,8 +139,9 @@ Son ayudas, no una barrera: la protección de verdad es una cuenta de SAS con s�
 | | Hoy |
 |---|---|
 | Entrenar, comparar, aprobar, predecir y monitorear | recorrido completo con datos inventados |
-| Extracción, catálogo, instalador y proyecto nuevo | terminándose |
-| Despliegue y servidor MCP | por escribir |
+| Extracción, catálogo, instalador y proyecto nuevo | con un SAS simulado; el instalador, con los tres agentes reales |
+| Servidor MCP | en Linux con los tres agentes reales, sobre datos inventados |
+| Despliegue | PC y Docker con el SAS simulado; Posit Connect y GitHub Actions, sin un servidor real |
 | Conexión con un servidor SAS real, por IOM o COM | **sin probar** |
 
 ## Documentos

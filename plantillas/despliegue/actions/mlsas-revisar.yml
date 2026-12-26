@@ -1,0 +1,48 @@
+# Revisa cada pull request en un runner de GitHub, sin acceso a SAS ni a ningún secreto.
+# Si cambia el modelo, deja la evidencia en la página de esta corrida para quien aprueba.
+name: mlsas revisar
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mlsas-revisar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2  # hace falta la versión anterior para saber si cambió el modelo
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "{{version_python}}"
+      - name: Instalar
+        working-directory: despliegue/actions
+        run: python -m pip install --quiet -r requisitos.txt pytest
+      - name: Acuerdo del caso
+        run: python -m mlsas caso
+      - name: Pruebas del proyecto
+        # Entre ellas, que el modelo sea el mismo que se propuso (su huella) y que se pueda abrir.
+        run: python -m pytest -q
+      - name: Evidencia del modelo
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- modelos/campeon.yaml; then
+            echo "Este cambio no toca el modelo en producción."
+            exit 0
+          fi
+          for archivo in modelos/campeon/comparacion-resumen.md modelos/campeon/entrenamiento-resumen.md; do
+            if [ -f "$archivo" ]; then
+              cat "$archivo" >> "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

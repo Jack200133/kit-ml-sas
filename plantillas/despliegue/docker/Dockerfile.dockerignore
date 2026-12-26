@@ -1,0 +1,27 @@
+# Lista de permitidos: todo queda fuera de la imagen, salvo lo que se nombra aquí.
+*
+!proyecto.yaml
+!src
+!sas
+!modelos/campeon
+!modelos/campeon.yaml
+!despliegue/docker/requisitos.txt
+!despliegue/docker/*.whl
+!despliegue/docker/certificados
+
+# Y aun dentro de lo permitido, nunca claves ni datos.
+**/.env
+**/.env.*
+**/.authinfo
+**/_authinfo
+**/sascfg_personal.py
+**/*.key
+**/*.pfx
+**/*.p12
+**/*.egp
+**/*.sas7bdat
+**/*.parquet
+**/*.csv
+**/*.xls*
+**/*.sqlite
+**/__pycache__

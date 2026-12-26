@@ -54,11 +54,13 @@ def _corte(p: Any, args: argparse.Namespace) -> Any:
 
 
 def _predecir(args: argparse.Namespace) -> int:
-    from .. import prediccion, promocion, salida
+    from .. import candado, prediccion, promocion, salida
 
     p = cargar(args)
     promocion.exigir_aprobado(p)
-    s = prediccion.predecir(p, _corte(p, args), anotar(args))
+    # Comparte el candado con «mlsas correr»: los dos escriben la misma carpeta de salida.
+    with candado.tomar(p.estado / "candado", "mlsas predecir"):
+        s = prediccion.predecir(p, _corte(p, args), anotar(args))
     r = prediccion.resumen(p, s)
     filas = []
     for clave, valor in r.items():
@@ -110,4 +112,5 @@ def _correr(args: argparse.Namespace) -> int:
     if r["repetida"]:
         texto += "\nEste corte ya se había corrido; no se repitió."
     emitir(args, r, texto)
-    return SALIDA_ATENCION if r["estado"] == "atencion" else 0
+    # Se programa todos los días: una alerta ya avisada no debe marcar error hasta el otro corte.
+    return SALIDA_ATENCION if r["estado"] == "atencion" and not r["repetida"] else 0

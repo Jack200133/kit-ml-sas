@@ -43,9 +43,7 @@ def buscar(p: Proyecto | None, texto: str, maximo: int = MAXIMO) -> dict[str, An
     """Tablas que hablan de ``texto``, de la que más a la que menos, con sus mejores columnas."""
     catalogo = Catalogo.abrir(p)
     if not catalogo.tablas:
-        raise ErrorConfiguracion(
-            "El catálogo está vacío.", "Empieza con: mlsas catalogo escanear LIBRERIA"
-        )
+        raise ErrorConfiguracion("Todavía no hay tablas en el catálogo.", catalogo.como_empezar())
     pedidas = palabras(texto)
     patrones = {raiz: _patron(raiz) for raiz in pedidas}
     if not patrones:

@@ -31,6 +31,8 @@ INICIOS_SEMANA = ("lunes", "domingo")
 
 _MESES_SAS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 _ORIGEN_SAS = date(1960, 1, 1)
+# Con ceros a la izquierda y nada más: «2026-1-1» sin separadores se leería como 202611.
+_FECHA = r"(\d{4})[-/]?(\d{2})(?:[-/]?(\d{2}))?"
 
 
 def fecha_sas(fecha: date) -> str:
@@ -89,15 +91,15 @@ class Periodo:
         cls, texto: str | int, frecuencia: str, inicio_semana: str = "lunes"
     ) -> Periodo:
         """Acepta ``2026-01``, ``202601``, ``2026-01-31``, ``20260131`` y ``2026-W05`` (ISO)."""
-        limpio = re.sub(r"[-/]", "", str(texto).strip()).upper()
+        limpio = str(texto).strip().upper()
         fecha: date | None = None
         try:
-            if semana := re.fullmatch(r"(\d{4})W(\d{2})", limpio):
+            if semana := re.fullmatch(r"(\d{4})-?W(\d{2})", limpio):
                 fecha = date.fromisocalendar(int(semana[1]), int(semana[2]), 1)
-            elif re.fullmatch(r"\d{8}", limpio):
-                fecha = date(int(limpio[:4]), int(limpio[4:6]), int(limpio[6:]))
-            elif re.fullmatch(r"\d{6}", limpio) and frecuencia == "mensual":
-                fecha = date(int(limpio[:4]), int(limpio[4:]), 1)
+            elif (partes := re.fullmatch(_FECHA, limpio)) and (
+                partes[3] or frecuencia == "mensual"
+            ):
+                fecha = date(int(partes[1]), int(partes[2]), int(partes[3] or 1))
         except ValueError:
             fecha = None
         if fecha is None:
@@ -196,17 +198,19 @@ def normalizar_fechas(serie: pd.Series, frecuencia: str, inicio_semana: str = "l
     elif pd.api.types.is_datetime64_any_dtype(serie):
         fechas = serie.dt.tz_localize(None) if serie.dt.tz is not None else serie
     else:
-        texto = serie.astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
-        texto = texto.str.replace(r"[-/]", "", regex=True)
-        es_mes = texto.str.fullmatch(r"\d{6}").fillna(False)
-        texto = texto.where(~es_mes, texto + "01")
-        fechas = pd.to_datetime(texto.str.slice(0, 8), format="%Y%m%d", errors="coerce")
+        texto = serie.astype("string").str.strip().str.replace(r"\.0+$", "", regex=True)
+        # Después del día puede venir la hora, separada por un espacio o una T.
+        partes = texto.str.extract(rf"^{_FECHA}(?:[ T].*)?$")
+        texto = partes[0] + partes[1] + partes[2].fillna("01")
+        fechas = pd.to_datetime(texto, format="%Y%m%d", errors="coerce")
 
-    fechas = fechas.dt.normalize()
+    # SAS usa 31DEC9999 para «sin fecha de fin», y pandas no la puede guardar.
+    fuera = (fechas < pd.Timestamp("1700-01-01")) | (fechas > pd.Timestamp("2200-01-01"))
+    fechas = fechas.mask(fuera).astype("datetime64[ns]").dt.normalize()
     if frecuencia == "mensual":
         fechas = fechas - pd.to_timedelta(fechas.dt.day - 1, unit="D")
     elif frecuencia == "semanal":
         dia = fechas.dt.day_of_week
         corrimiento = dia if inicio_semana == "lunes" else (dia + 1) % 7
         fechas = fechas - pd.to_timedelta(corrimiento, unit="D")
-    return fechas.astype("datetime64[ns]").rename(serie.name)
+    return fechas.rename(serie.name)

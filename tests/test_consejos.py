@@ -33,7 +33,7 @@ def reglas(codigo: str) -> list[str]:
         ("like_comillas_dobles", sql('select A from V.T where N like "%AGUA%"')),
         ("agrupa_sin_resumir", sql("select A from V.T group by A")),
         ("comentario_abierto", "/* nota *\n" + sql("select A from V.T")),
-        ("comilla_abierta", sql("select A from V.T where N = 'hola")),
+        ("mensaje_con_datos", "data _null_; set V.T; putlog 'ERROR: repetido ' ID=; run;"),
         ("fecha_a_mano", sql("select A from V.T where F >= '01JAN2026'd")),
         ("fecha_a_mano", sql("select A from V.T where PERIODO = 202601")),
         ("ruta_fija", "libname V 'C:\\datos';"),
