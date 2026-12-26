@@ -5,6 +5,7 @@ Las versiones siguen [SemVer](https://semver.org/lang/es/): mientras empiece con
 ## 0.1.1 (26 de diciembre de 2026)
 
 - Si tu `sascfg_personal.py` trae un `classpath` con los archivos de Java de otro saspy, la conexión ya no se queda colgada. Los del cifrado AES que tenías ahí se aprovechan.
+- `mlsas diagnostico` abrevia tu carpeta personal, que en Windows lleva tu usuario. Así puedes compartir lo que dice.
 
 ## 0.1.0 (diciembre de 2026)
 

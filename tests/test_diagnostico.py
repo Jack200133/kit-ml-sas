@@ -146,6 +146,22 @@ def test_sin_sesion_y_env_fuera_de_un_proyecto(entorno, carpeta, capsys, monkeyp
     assert CLAVE not in salida
 
 
+def test_la_carpeta_personal_se_abrevia(entorno, carpeta, capsys, monkeypatch):
+    """Suele llamarse como el usuario de SAS, y esta salida se comparte para pedir ayuda."""
+    entorno("falso", SAS_USUARIO="", SAS_CLAVE="", SAS_AUTHKEY="mi_llave")
+    casa = Path.home()
+    monkeypatch.setattr("sys.executable", str(casa / "venv" / "python").upper())
+    assert principal(["diagnostico", "--sin-sesion", "--json"]) == 2
+    salida = capsys.readouterr().out
+    hallazgos = {h["donde"]: h["mensaje"] for h in json.loads(salida)["hallazgos"]}
+    corta = "%USERPROFILE%" if os.name == "nt" else "~"
+    assert hallazgos["Python"].endswith(os.path.join(corta, "VENV", "PYTHON"))
+    assert os.path.join(corta, conexion.archivo_authinfo().name) in hallazgos["conexión"]
+    monkeypatch.setenv("HOME", "/")
+    monkeypatch.setenv("USERPROFILE", "C:\\")
+    assert diagnostico._sin_carpeta_personal("/usr/bin C:\\java") == "/usr/bin C:\\java"
+
+
 def test_env_en_git(entorno, carpeta, capsys):
     entorno("falso", SAS_METODO="simulado", SAS_SIMULADO=str(carpeta / "s.sqlite"))
     (carpeta / ".env").write_text("SAS_PUERTO=8591\n", encoding="utf-8")

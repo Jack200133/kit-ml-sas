@@ -8,6 +8,7 @@ Nunca muestra valores de variables, sólo si están.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -66,17 +67,21 @@ class Diagnostico:
     codigo: int = SALIDA_OK
     hallazgos: list[Hallazgo] = field(default_factory=list)
 
+    def _anotar(self, nivel: str, donde: str, mensaje: str, que_hacer: str = "") -> None:
+        textos = (_sin_carpeta_personal(t) for t in (mensaje, que_hacer))
+        self.hallazgos.append(Hallazgo(nivel, donde, *textos))
+
     def bien(self, donde: str, mensaje: str) -> None:
-        self.hallazgos.append(Hallazgo("ok", donde, mensaje))
+        self._anotar("ok", donde, mensaje)
 
     def nota(self, donde: str, mensaje: str) -> None:
-        self.hallazgos.append(Hallazgo("nota", donde, mensaje))
+        self._anotar("nota", donde, mensaje)
 
     def aviso(self, donde: str, mensaje: str, que_hacer: str = "") -> None:
-        self.hallazgos.append(Hallazgo("aviso", donde, mensaje, que_hacer))
+        self._anotar("aviso", donde, mensaje, que_hacer)
 
     def error(self, donde: str, mensaje: str, que_hacer: str = "") -> None:
-        self.hallazgos.append(Hallazgo("error", donde, mensaje, que_hacer))
+        self._anotar("error", donde, mensaje, que_hacer)
         self.codigo = SALIDA_CONFIGURACION
 
     def fallo(self, donde: str, error: ErrorMLSAS) -> None:
@@ -95,6 +100,15 @@ class Diagnostico:
         if self.metodo == "simulado":  # que un «todo bien» no parezca una conexión con SAS
             final = _PRACTICA if self.codigo == SALIDA_OK else f"{final}\n{_PRACTICA}"
         return "\n".join([*map(str, self.hallazgos), "", final])
+
+
+def _sin_carpeta_personal(texto: str) -> str:
+    """En Windows lleva el usuario, casi siempre el de SAS, y esta salida se comparte."""
+    casa = Path.home()
+    if casa == casa.parent:  # en un contenedor puede ser la raíz
+        return texto
+    corta = "%USERPROFILE%" if os.name == "nt" else "~"
+    return re.sub(re.escape(str(casa)) + r"(?![\w.-])", lambda _: corta, texto, flags=re.I)
 
 
 def revisar(p: Proyecto | None, carpeta: Path, sin_sesion: bool = False) -> Diagnostico:
