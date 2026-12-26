@@ -425,9 +425,13 @@ def cargar(ruta: Path | str | None = None) -> Proyecto:
     if not isinstance(crudo, dict):
         raise ErrorConfiguracion(f"{ARCHIVO} debe contener secciones (caso:, datos:, ...).")
     cargar_env(raiz)
-    return desde_dict(crudo, raiz)
+    p = desde_dict(crudo, raiz)
+    if propia := os.environ.get("SAS_LIB_TRABAJO", "").strip():
+        p.sas.libreria_trabajo = propia  # cada persona suele tener la suya
+    return p
 
 
+_SECRETOS = ("SAS_CLAVE", "SMTP_CLAVE", "AVISO_WEBHOOK")
 _LINEA_ENV = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
@@ -457,6 +461,24 @@ def cargar_env(raiz: Path) -> None:
     for clave, valor in leer_env(raiz / ".env").items():
         if valor != "" and not os.environ.get(clave):
             os.environ[clave] = valor
+    for clave in _SECRETOS:
+        archivo = os.environ.get(f"{clave}_ARCHIVO", "").strip()
+        if archivo and not os.environ.get(clave):
+            os.environ[clave] = _leer_secreto(clave, Path(archivo).expanduser())
+
+
+def _leer_secreto(clave: str, archivo: Path) -> str:
+    """Secreto montado como archivo (Docker, Kubernetes). ``utf-8-sig``: Windows agrega un BOM."""
+    try:
+        valor = archivo.read_text(encoding="utf-8-sig").strip("\r\n")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ErrorConfiguracion(
+            f"No se pudo leer el archivo de {clave}_ARCHIVO ({type(error).__name__}).",
+            "Revisa que exista, que esté en UTF-8 y que este usuario pueda leerlo.",
+        ) from None
+    if not valor:
+        raise ErrorConfiguracion(f"El archivo de {clave}_ARCHIVO está vacío.")
+    return valor
 
 
 # --- revisión -------------------------------------------------------------------------------
