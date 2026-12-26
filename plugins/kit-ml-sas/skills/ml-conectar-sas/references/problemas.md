@@ -1,10 +1,11 @@
 # Problemas al conectar con SAS
 
-Busca aquí el texto del error. `mlsas diagnostico` ya traduce la mayoría; esta tabla sirve cuando el mensaje viene de otro programa o hace falta más contexto.
+Busca aquí el texto del error. `mlsas diagnostico` ya traduce la mayoría; esta tabla sirve cuando el mensaje viene de otro programa o hace falta más contexto. Con `SAS_METODO=cfg`, lo que aquí es `SAS_HOST`, `SAS_PUERTO`, `SAS_JAVA` y `SAS_APPSERVER` se cambia en el `sascfg_personal.py` de la persona: `iomhost`, `iomport`, `java` y `appserver`.
 
 | Lo que se ve | Causa | Qué hacer |
 |---|---|---|
 | `No server is available at that port on that machine` | servidor o puerto equivocado, o sin VPN | conecta la VPN; confirma `SAS_HOST`; el puerto es el del Workspace Server (8591), no 8561 ni 8581 |
+| `The machine name is not valid` | la red no conoce ese servidor: falta la VPN o el nombre está mal | conecta la VPN; confirma `SAS_HOST` |
 | `The user ID or password is incorrect`, `0x8007052E` | clave mal escrita o vencida; cuenta sin permiso; varios servidores en el puerto | **no reintentes**: prueba la clave en Enterprise Guide. Si ahí funciona, falta `DOMINIO\` en el usuario o, con `iom`, `SAS_APPSERVER` |
 | `0x80070532` | la clave venció | cámbiala como siempre y actualiza `.env` o `_authinfo` |
 | `0x80070005`, `access denied` | la cuenta no puede abrir sesiones | pide permiso para el Workspace Server |

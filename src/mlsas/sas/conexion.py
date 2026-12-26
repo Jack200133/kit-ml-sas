@@ -491,6 +491,11 @@ _SIN_SERVIDOR = (
     "No hay un servidor de SAS en ese servidor y puerto.",
     "Revisa la VPN, SAS_HOST y SAS_PUERTO (Workspace Server: 8591; no 8561 ni 8581).",
 )
+_SIN_RED = (
+    SASNoDisponible,
+    "No se llega al servidor de SAS.",
+    "Conecta la VPN y vuelve a intentar. Si ya está conectada, revisa SAS_HOST y SAS_PUERTO.",
+)
 _SIN_CLASE = (
     ErrorConfiguracion,
     "No están instalados los componentes COM de SAS para este Python.",
@@ -517,6 +522,12 @@ _SIN_CREDENCIALES = (
     "Escribe SAS_USUARIO y SAS_CLAVE en .env, o guárdalos en el archivo authinfo y pon "
     "SAS_AUTHKEY=default."
 )
+_EN_SASCFG = {
+    "SAS_HOST": "iomhost",
+    "SAS_PUERTO": "iomport",
+    "SAS_JAVA": "java",
+    "SAS_APPSERVER": "appserver",
+}
 # El orden importa: saspy agrega al final textos genéricos sobre Java aunque la causa sea otra.
 _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, str]], ...] = (
     (
@@ -557,6 +568,13 @@ _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, 
     ("No server is available at that port", _SIN_SERVIDOR),
     ("0x8004274D", _SIN_SERVIDOR),
     ("-2147211443", _SIN_SERVIDOR),
+    ("machine name is not valid", _SIN_RED),
+    # COM termina con el código de red de Windows, como el de arriba (10061, conexión rechazada):
+    # 10060 es que no contestó y 11001, que nadie conoce ese nombre.
+    ("0x8004274C", _SIN_RED),
+    ("-2147211444", _SIN_RED),
+    ("0x80042AF9", _SIN_RED),
+    ("-2147210503", _SIN_RED),
     ("status from the peer", _OTRO_PROGRAMA),
     ("encryption algorithms", _SIN_CIFRADO),
     ("encryption key exchange", _SIN_CIFRADO),
@@ -658,13 +676,21 @@ def explicar(texto: str) -> ErrorMLSAS:
     minusculas = texto.lower()
     for pista, (clase, mensaje, que_hacer) in _PISTAS:
         if pista.lower() in minusculas:
-            return clase(mensaje, que_hacer)
+            return clase(mensaje, _en_su_archivo(que_hacer))
     return ErrorConexion(
         "SAS no abrió la sesión y no dijo una causa conocida.",
         "Antes de repetir, entra a Enterprise Guide con ese usuario: si la clave está mal, varios "
         "intentos bloquean la cuenta. Con MLSAS_DEPURAR=1 se ve el mensaje completo de saspy; "
         "revísalo antes de compartirlo.",
     )
+
+
+def _en_su_archivo(consejo: str) -> str:
+    """Con ``cfg``, el servidor y Java no salen de .env sino del archivo de la persona."""
+    if metodo_configurado() != "cfg":
+        return consejo
+    suyo = re.sub("|".join(_EN_SASCFG), lambda x: f"'{_EN_SASCFG[x[0]]}'", consejo)
+    return consejo if suyo == consejo else f"{suyo} Eso se cambia en tu sascfg_personal.py."
 
 
 def es_falta_de_clase(error: ErrorMLSAS) -> bool:

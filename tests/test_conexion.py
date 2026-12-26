@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import os
+import re
 import socket
 import sys
 import threading
@@ -455,7 +456,7 @@ def test_cfg_sin_clave_usa_la_de_env(monkeypatch, entorno, proyecto, puerto, met
     monkeypatch.setenv("SAS_CLAVE", "mala")
     with pytest.raises(ErrorConexion, match="^SAS rechazó") as error:
         SesionSaspy(proyecto)
-    assert "persona" not in str(error.value)
+    assert not re.search(r"\bpersona\b", str(error.value))
 
 
 def test_metodo_automatico(monkeypatch):
@@ -538,6 +539,8 @@ def test_java_de_sashome_en_windows(monkeypatch, tmp_path):
             SASNoDisponible,
             "8591",
         ),
+        ('log on to the server "x:1". The machine name is not valid.', SASNoDisponible, "VPN"),
+        ("com_error: (None, 0, -2147210503)", SASNoDisponible, "VPN"),
         ("0x80070532", ErrorConexion, "venció"),
         ("None of the requested encryption algorithms are supported", ErrorConfiguracion, "rutil"),
         ("NameError: name 'dynamic' is not defined", ErrorConfiguracion, "pywin32"),
@@ -547,6 +550,18 @@ def test_java_de_sashome_en_windows(monkeypatch, tmp_path):
 def test_explicar(texto, clase, palabra):
     error = conexion.explicar(texto)
     assert type(error) is clase and palabra in str(error) and "host.privado" not in str(error)
+
+
+def test_con_cfg_el_consejo_es_sobre_su_archivo(monkeypatch):
+    texto = "Attempted to run program java"
+    assert "SAS_JAVA" in conexion.explicar(texto).que_hacer
+    monkeypatch.setenv("SAS_METODO", "cfg")
+    consejo = conexion.explicar(texto).que_hacer
+    assert "Pon en 'java' la ruta" in consejo and consejo.endswith("en tu sascfg_personal.py.")
+    assert "'iomhost' y 'iomport'" in conexion.explicar("machine name is not valid").que_hacer
+    assert (
+        "SAS_USUARIO y SAS_CLAVE en .env" in conexion.explicar("No OMR User id provided").que_hacer
+    )
 
 
 @pytest.mark.parametrize(
