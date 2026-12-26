@@ -1,0 +1,20 @@
+{
+  "name": "kit-ml-sas",
+  "interface": {
+    "displayName": "Modelos con datos de SAS"
+  },
+  "plugins": [
+    {
+      "name": "kit-ml-sas",
+      "source": {
+        "source": "local",
+        "path": "./plugins/kit-ml-sas"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Data"
+    }
+  ]
+}

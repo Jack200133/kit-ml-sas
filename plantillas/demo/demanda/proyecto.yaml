@@ -1,0 +1,60 @@
+# Proyecto de práctica: un distribuidor pronostica cuánto venderá cada producto en cada bodega.
+# Los datos son inventados. Este archivo dice qué se predice, con qué datos y cómo se mide.
+
+caso:
+  nombre: demo-demanda
+  tipo: pronostico
+  descripcion: Unidades que venderá cada producto en cada bodega durante las próximas 4 semanas.
+  decision: Cuánto comprar y a qué bodega enviarlo, cada lunes.
+  poblacion: Productos con al menos una venta dentro de la historia que se extrae.
+  duenos:
+    negocio: Compras
+    tecnico: Analítica
+    aprueba: Gerencia de operaciones
+
+datos:
+  entidad: [cod_producto, cod_bodega]     # una serie por cada combinación
+  fecha: semana
+  frecuencia: semanal
+  inicio_semana: lunes
+  objetivo: unidades                      # ventas menos devoluciones
+  unidad: unidades
+  categoricas: [categoria]
+  # Lo que ya se sabe de las semanas que vienen. Todo lo demás se usa sólo hasta el corte.
+  conocidas_futuro: [descuento, semana_de_pago]
+  rellenar: cero                          # una semana sin movimientos es una semana sin ventas
+
+sas:
+  libreria_trabajo: TRABAJO               # única librería donde se crean tablas
+  librerias_lectura: [VENTAS, DWH]
+  historia: 120                           # semanas que se extraen, contando el corte
+  parametros:
+    HORIZONTE: 4                          # llega a los programas como &HORIZONTE
+  conjuntos:
+    historia:
+      carpeta: sas/historia
+      tabla: BASE
+
+validacion:
+  esquema: origen_movil                   # se prueba varias veces «parado» en una fecha pasada
+  horizonte: 4                            # el mismo valor que HORIZONTE
+  cortes: 3
+  prueba: 1
+
+metrica:
+  principal: wape                         # error total / venta total: 0.20 es 20%
+  aceptable: 0.24
+  alerta: 0.30
+  secundarias: [mae, mase]
+
+linea_base:
+  metodo: estacional                      # lo mismo que se vendió esa semana del año pasado
+  periodo: 52
+
+modelo:
+  candidatos: [hgb, lineal]
+  semilla: 42
+
+produccion:
+  espera_dias: 0                          # las ventas del domingo ya están el lunes
+  tabla_sas: TRABAJO.PRONOSTICO_DEMANDA

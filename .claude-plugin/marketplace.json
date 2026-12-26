@@ -1,0 +1,18 @@
+{
+  "name": "kit-ml-sas",
+  "owner": {
+    "name": "kit-ml-sas"
+  },
+  "metadata": {
+    "description": "Skills en español para crear, revisar y mantener modelos de machine learning con datos de SAS"
+  },
+  "plugins": [
+    {
+      "name": "kit-ml-sas",
+      "source": "./plugins/kit-ml-sas",
+      "version": "0.1.0",
+      "description": "Un modelo de machine learning con datos de SAS, de punta a punta: definir el caso, conectar, catalogar tablas, extraer, entrenar, revisar, desplegar, monitorear y reentrenar",
+      "category": "data"
+    }
+  ]
+}

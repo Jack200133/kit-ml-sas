@@ -17,6 +17,8 @@ Códigos de salida (los usan los programadores de tareas para decidir):
 
 from __future__ import annotations
 
+import errno
+
 SALIDA_OK = 0
 SALIDA_ERROR = 1
 SALIDA_CONFIGURACION = 2
@@ -100,3 +102,18 @@ class DependenciaFaltante(ErrorMLSAS):
 
     def __init__(self, paquete: str, para: str, instalar: str) -> None:
         super().__init__(f"Falta el paquete '{paquete}', necesario para {para}.", instalar)
+
+
+def del_disco(error: Exception) -> ErrorMLSAS | None:
+    """Disco lleno o archivo sin permiso, en palabras de quien lo puede resolver."""
+    if not isinstance(error, OSError):
+        return None
+    if error.errno in (errno.ENOSPC, errno.EDQUOT):
+        return ErrorMLSAS("No queda espacio en el disco.", "Libera espacio y repite el comando.")
+    if isinstance(error, PermissionError) or error.errno == errno.EROFS:
+        return ErrorMLSAS(
+            f"No hay permiso para escribir o leer {error.filename or 'un archivo'}.",
+            "Si está abierto en otro programa, como Excel, ciérralo. Si no, revisa los permisos "
+            "de la carpeta.",
+        )
+    return None

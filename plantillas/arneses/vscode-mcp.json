@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "mlsas": {
+      "type": "stdio",
+      "command": "mlsas",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

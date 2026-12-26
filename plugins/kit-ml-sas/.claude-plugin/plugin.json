@@ -1,0 +1,16 @@
+{
+  "name": "kit-ml-sas",
+  "version": "0.1.0",
+  "description": "Un modelo de machine learning con datos de SAS, de punta a punta: definir el caso, conectar, catalogar tablas, extraer, entrenar, revisar, desplegar, monitorear y reentrenar",
+  "author": {
+    "name": "kit-ml-sas"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sas",
+    "saspy",
+    "machine-learning",
+    "pronostico",
+    "mlops"
+  ]
+}

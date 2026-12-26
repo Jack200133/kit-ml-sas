@@ -1,0 +1,12 @@
+# env_vars son nombres, no valores: Codex no le pasa al servidor las variables que no estén aquí.
+[mcp_servers.mlsas]
+command = "mlsas"
+args = ["mcp"]
+startup_timeout_sec = 30
+tool_timeout_sec = 600
+env_vars = [
+  "JAVA_HOME", "MLSAS_CATALOGO", "MLSAS_PROYECTO", "MLSAS_TRABAJO", "SAS_APPSERVER", "SAS_AUTHKEY",
+  "SAS_CFGFILE", "SAS_CFGNAME", "SAS_CLASS_ID", "SAS_CLAVE", "SAS_CLAVE_ARCHIVO", "SAS_ENCODING",
+  "SAS_HOST", "SAS_JAVA", "SAS_LIB_TRABAJO", "SAS_LIMITE_ABRIR", "SAS_LIMITE_PASO", "SAS_METODO",
+  "SAS_PUERTO", "SAS_SIMULADO", "SAS_USUARIO",
+]

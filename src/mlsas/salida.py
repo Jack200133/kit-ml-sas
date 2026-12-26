@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import sys
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -70,9 +73,30 @@ def volcar_json(valor: Any, ruta: Path | None = None) -> str:
     """Texto JSON legible; si se da ``ruta``, también lo escribe en UTF-8."""
     texto = json.dumps(a_json(valor), ensure_ascii=False, indent=2)
     if ruta is not None:
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_text(texto + "\n", encoding="utf-8")
+        escribir_texto(ruta, texto + "\n")
     return texto
+
+
+def escribir_texto(ruta: Path, texto: str) -> None:
+    """Escribe en UTF-8 y de una sola vez: quien lea a la mitad ve el archivo anterior."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    temporal = ruta.with_name(f"{ruta.name}.{os.getpid()}.tmp")
+    try:
+        temporal.write_text(texto, encoding="utf-8", newline="\n")
+        insistir(lambda: os.replace(temporal, ruta))
+    finally:
+        temporal.unlink(missing_ok=True)
+
+
+def insistir(accion: Callable[[], Any]) -> None:
+    """En Windows no se puede reemplazar un archivo mientras otro programa lo lee: se espera."""
+    for pausa in (0.1, 0.3, 0.6, 1.0):
+        try:
+            accion()
+            return
+        except PermissionError:
+            time.sleep(pausa)
+    accion()
 
 
 def numero(valor: Any, decimales: int = 3) -> str:
@@ -87,7 +111,7 @@ def numero(valor: Any, decimales: int = 3) -> str:
         real = float(valor)
     except (TypeError, ValueError):
         return str(valor)
-    if real != real:
+    if not math.isfinite(real):
         return "—"
     if real == int(real) and abs(real) >= 1000:
         return f"{int(real):,}"
@@ -96,7 +120,7 @@ def numero(valor: Any, decimales: int = 3) -> str:
 
 def tabla(encabezados: Sequence[str], filas: Iterable[Sequence[Any]]) -> str:
     """Tabla de texto alineada, también válida como tabla de Markdown."""
-    cuerpo = [[numero(c) if isinstance(c, float) else str(c) for c in fila] for fila in filas]
+    cuerpo = [[_celda(c) for c in fila] for fila in filas]
     anchos = [
         max([len(str(e)), 3, *(len(fila[i]) for fila in cuerpo)]) for i, e in enumerate(encabezados)
     ]
@@ -108,3 +132,9 @@ def tabla(encabezados: Sequence[str], filas: Iterable[Sequence[Any]]) -> str:
 
     separador = "|" + "|".join("-" * (a + 2) for a in anchos) + "|"
     return "\n".join([linea(encabezados), separador, *(linea(fila) for fila in cuerpo)])
+
+
+def _celda(valor: Any) -> str:
+    """Una barra o un salto de línea dentro de un nombre partiría la tabla."""
+    texto = numero(valor) if isinstance(valor, float) else str(valor)
+    return " ".join(texto.split()).replace("|", "\\|")

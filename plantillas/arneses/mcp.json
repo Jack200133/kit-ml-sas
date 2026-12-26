@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "mlsas": {
+      "type": "stdio",
+      "command": "mlsas",
+      "args": [
+        "mcp"
+      ],
+      "timeout": 600000,
+      "tools": [
+        "*"
+      ]
+    }
+  }
+}

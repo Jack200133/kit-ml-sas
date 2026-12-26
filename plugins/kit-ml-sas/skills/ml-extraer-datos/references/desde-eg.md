@@ -1,0 +1,47 @@
+# Traer un proceso de Enterprise Guide
+
+Muchas veces el proceso ya existe en un `.egp`. Sirve como **fuente de conocimiento** (qué tablas, qué filtros, qué cruces), no como programa listo para automatizar.
+
+## 1. Extraer lo que tiene adentro
+
+```text
+mlsas egp C:\ruta\proyecto.egp
+```
+
+Lee el archivo sin abrir SAS ni Enterprise Guide y deja en `sas/referencia/` un `.sas` por tarea, en orden, y un `INDICE.md`. Quita rutas de usuario y claves codificadas. El índice dice cómo terminó cada tarea la última vez y qué pasos son manuales.
+
+El `.egp` no se sube al repositorio: guarda nombres de personas, equipos y a veces claves codificadas. El `.gitignore` del proyecto ya lo excluye.
+
+## 2. Leer el índice antes que el código
+
+| Marca | Qué significa para ti |
+|---|---|
+| terminó en error | lo que sigue pudo usar una tabla vieja: ese resultado no es referencia |
+| editado después de correr | el código que ves no produjo la tabla que la persona conoce |
+| no hay registro de que se haya corrido | puede ser un intento abandonado: pregunta |
+| importa o exporta un archivo | paso manual: hay que decidir de dónde saldrá ese dato en automático |
+
+## 3. Preguntar lo que el código no dice
+
+Dos o tres preguntas, no más:
+
+- ¿Cuál tarea produce la tabla final que ustedes usan?
+- ¿Qué se cambia a mano cada mes (fechas, nombres de tabla)?
+- ¿Qué archivo de Excel entra, quién lo hace y cada cuánto?
+
+## 4. Reescribir, no copiar
+
+Convierte la cadena en unos pocos programas en `sas/<conjunto>/`, con encabezado:
+
+- Quita ramas que no llegan a la tabla final.
+- Cambia fechas escritas a mano y `TODAY()` por las macros del kit.
+- Cambia cada librería personal de destino por `&LIB`.
+- Junta las consultas visuales encadenadas que sólo agregan una columna cada una.
+- Reemplaza un Excel de apoyo por una tabla que alguien mantenga, o por un parámetro si son pocos valores.
+- Revisa cada `SELECT DISTINCT` y cada cruce con [sql-seguro.md](sql-seguro.md): casi siempre tapan un problema.
+
+## 5. Comprobar contra lo anterior
+
+Con el **mismo corte**, compara filas y totales entre la tabla de siempre y la nueva. Donde no coincidan, averigua cuál tiene razón y anótalo en `docs/decisiones.md`; a veces es la vieja la que estaba mal. Sin esta comparación nadie va a confiar en el proceso nuevo, y con razón.
+
+Lo que aprendiste de cada tabla (filtros, trampas, cruces) va al catálogo, no sólo al programa.

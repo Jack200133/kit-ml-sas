@@ -1,0 +1,12 @@
+# Mismos bytes en Windows, Linux y macOS: las skills se comprueban por su huella.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.egp binary
+*.joblib binary
+*.parquet binary
+*.png binary
+*.xlsx binary
+*.zip binary

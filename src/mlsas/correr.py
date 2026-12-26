@@ -38,7 +38,7 @@ _DIAS_DE_RETRASO = 2
 def corte_actual(p: Proyecto, hoy: date | None = None) -> Periodo:
     """Último período que ya cerró y que la fuente ya debería tener."""
     return Periodo.ultimo_cerrado(
-        p.datos.frecuencia, hoy or date.today(), p.produccion.espera_dias, p.datos.inicio_semana
+        hoy or date.today(), p.datos.frecuencia, p.produccion.espera_dias, p.datos.inicio_semana
     )
 
 

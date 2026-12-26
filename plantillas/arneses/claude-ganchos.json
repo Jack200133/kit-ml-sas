@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor|Read|Grep|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "mlsas",
+            "args": [
+              "gancho"
+            ],
+            "bash": "command -v mlsas >/dev/null 2>&1 || exit 0; mlsas gancho; [ $? -eq 2 ] && exit 2; exit 0",
+            "powershell": "if (Get-Command mlsas -ErrorAction SilentlyContinue) { mlsas gancho; if ($LASTEXITCODE -eq 2) { exit 2 } }; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
