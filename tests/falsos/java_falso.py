@@ -21,9 +21,12 @@ def conectar(nombre):
     return socket.create_connection(("127.0.0.1", int(opcion(nombre))))
 
 
-if "java_atascado" in MODOS:  # arranca y nunca se conecta con saspy
-    time.sleep(600)
-if "java_muere" in MODOS:
+# Java toma cada clase del primer .jar que la trae; el de un saspy viejo no conoce -cancelport.
+puentes = [j for j in opcion("-classpath").split(os.pathsep) if j.endswith("saspyiom.jar")]
+puente = next(filter(os.path.isfile, puentes), None)
+if "java_atascado" in MODOS or (puente and "viejo" in puente):
+    time.sleep(600)  # arranca y nunca se conecta con saspy
+if "java_muere" in MODOS or not puente:
     sys.stderr.write("Error: Could not find or load main class pyiom.saspy2j\n")
     sys.exit(1)
 entrada, salida, bitacora = (conectar(x) for x in ("-stdinport", "-stdoutport", "-stderrport"))

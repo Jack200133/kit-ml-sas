@@ -11,7 +11,7 @@ Busca aquí el texto del error. `mlsas diagnostico` ya traduce la mayoría; esta
 | `0x80070005`, `access denied` | la cuenta no puede abrir sesiones | pide permiso para el Workspace Server |
 | `No SAS process attached. SAS process has terminated unexpectedly` | mensaje genérico de saspy | la causa real sale antes; vuelve a correr `mlsas diagnostico` y lee el primer error |
 | `Attempted to run program`, `No such file or directory` | no encuentra Java | pon la ruta completa de `java.exe` en `SAS_JAVA` |
-| `None of the requested encryption algorithms are supported`, `encryption key exchange` | el servidor cifra con AES y faltan tres archivos que saspy no trae | copia `sas.rutil.jar`, `sas.rutil.nls.jar` y `sastpj.rutil.jar` desde SASHome (carpeta `SASVersionedJarRepository`) a `saspy/java/iomclient` dentro del entorno de Python. Se pierden al reinstalar saspy |
+| `None of the requested encryption algorithms are supported`, `encryption key exchange` | el servidor cifra con AES y faltan tres archivos que saspy no trae | copia `sas.rutil.jar`, `sas.rutil.nls.jar` y `sastpj.rutil.jar` desde SASHome (carpeta `SASVersionedJarRepository`) a `saspy/java/iomclient` dentro del entorno de Python. Se pierden al reinstalar saspy. Con `cfg`, si `sascfg_personal.py` está en la carpeta del saspy de siempre, el kit los toma de ahí |
 | `name 'dynamic' is not defined`, `No module named 'win32com'` | falta pywin32 | `python -m pip install pywin32` |
 | `Class not registered`, `Invalid class string` | no están los componentes COM de SAS | faltan Enterprise Guide o SAS Integration Technologies Client; usa `SAS_METODO=iom` |
 | `could not create a tunnel` | una variable de entorno interfiere | borra `SAS_IOM_PROXYLIST` |

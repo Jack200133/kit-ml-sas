@@ -625,6 +625,8 @@ def _en_su_archivo(mensaje: str, consejo: str) -> str:
         suyo += " Eso se cambia en tu sascfg_personal.py."
     if mensaje in (_CLAVE_MALA[1], _CLAVE_VENCIDA[1]):
         suyo += " Si tu sascfg_personal.py trae usuario y clave, se usan ésos y no los de .env."
+    if mensaje == _SIN_CIFRADO[1]:
+        suyo += " Si ya te conectas con otro saspy, cópialos de su carpeta java/iomclient."
     return suyo
 
 

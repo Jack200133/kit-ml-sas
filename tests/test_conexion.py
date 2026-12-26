@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import os
+import re
 import socket
 import sys
 import threading
@@ -494,6 +495,27 @@ def test_cfg_no_muestra_lo_que_trae(cfg, proyecto, capfd):
     visto = capfd.readouterr().err
     assert "Attempted to run" in visto
     assert not any(x in visto for x in (USUARIO, CLAVE, "persona", "127.0.0.1"))
+
+
+@pytest.mark.parametrize("metodo", ["falso", "iom"])
+def test_cfg_con_los_jar_de_otro_saspy(cfg, proyecto, metodo, capfd):
+    """Van primero los de este saspy; de los otros, sólo lo que éste no trae."""
+    vecina = proyecto.raiz / "java" / "iomclient"
+    otra = proyecto.raiz / "saspy viejo"
+    for archivo in (otra / "saspyiom.jar", otra / "extra.jar", vecina / "sas.rutil.jar"):
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        archivo.touch()
+    escritos = [str(otra / "saspyiom.jar"), str(otra / "extra.jar"), str(otra / "no_existe.jar")]
+    cfg(metodo, classpath=os.pathsep.join(escritos), **SUYAS)
+    with SesionSaspy(proyecto) as s:
+        assert s.metodo == "iom"
+    if metodo == "falso":
+        usado = re.search("classpath (.+) fin", capfd.readouterr().err)[1].split(os.pathsep)
+        assert usado == [
+            str(FALSOS / "sin_saspy" / "saspy" / "java" / "saspyiom.jar"),
+            *escritos[1:],
+            str(vecina / "sas.rutil.jar"),
+        ]
 
 
 @pytest.mark.parametrize(

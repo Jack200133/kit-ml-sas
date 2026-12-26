@@ -27,6 +27,7 @@ class SASsession:
         assert clave not in texto, "clave en un archivo"
         assert "SAS_CLAVE" not in os.environ, "clave en el entorno de Java"
         print(f"conectando a {cfg.get('iomhost')} como {usuario} con {clave}")
+        print(f"classpath {cfg.get('classpath')} fin")
         if "cuelga_al_abrir" in MODOS:
             time.sleep(600)
         if "java_muere" in MODOS:

@@ -198,7 +198,7 @@ def _abrir_cfg(p: Proyecto | None) -> SesionDirecta:
             "SAS_CFGNAME no está en el archivo de SAS_CFGFILE.",
             "Escribe uno de los nombres de SAS_config_names.",
         )
-    suyo = _con_credenciales(suyo)
+    suyo = _con_java(_con_credenciales(suyo), ruta.parent)
     os.environ.pop("SAS_CLAVE", None)
     return _iniciar(suyo, **{k: v for k, v in todo.items() if not k.startswith("__")})
 
@@ -250,6 +250,26 @@ def _con_credenciales(suyo: dict[str, Any]) -> dict[str, Any]:
     mios = {"omruser": usuario, "user": usuario, "omrpw": clave, "pw": clave}
     suyo = {k: v for k, v in suyo.items() if k != "authkey"}  # ya se leyó
     return suyo | {k: v for k, v in mios.items() if v}
+
+
+def _con_java(suyo: dict[str, Any], carpeta: Path) -> dict[str, Any]:
+    """Los .jar de este saspy, y después los que agregó la persona.
+
+    Con el saspyiom.jar de otra versión la conexión se queda colgada, y un classpath escrito a mano
+    apunta al saspy de siempre. Los del cifrado AES no vienen con saspy: si el archivo está en la
+    carpeta de aquel saspy, ahí mismo pueden estar.
+    """
+    if not suyo.get("java"):
+        return suyo
+    import saspy
+
+    java = Path(saspy.__file__).parent / "java"
+    propios = [java / "saspyiom.jar", *sorted(java.glob("*/*.jar"))]
+    escritos = str(suyo.get("classpath") or "").split(os.pathsep)
+    vecinos = [str(j) for j in sorted(carpeta.glob("java/iomclient/*.jar"))]
+    nombres = {j.name.lower() for j in propios}
+    demas = [j for j in escritos + vecinos if j and Path(j).name.lower() not in nombres]
+    return suyo | {"classpath": os.pathsep.join([*map(str, propios), *dict.fromkeys(demas)])}
 
 
 # --- la sesión ----------------------------------------------------------------------------------
