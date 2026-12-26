@@ -108,7 +108,8 @@ def texto_clave(serie: pd.Series) -> pd.Series:
         if (enteros.abs() < 2**63).all() and (enteros == enteros.round()).all():
             serie = serie.astype("Int64")
     # Se limpia cada valor distinto y no cada fila: con millones de filas ocupa la décima parte.
-    codigos, distintos = pd.factorize(serie.astype("string"), use_na_sentinel=False)
+    # Con pyarrow, porque en otros textos pandas compara sólo hasta el primer carácter nulo.
+    codigos, distintos = pd.factorize(serie.astype("string[pyarrow]"), use_na_sentinel=False)
     texto = pd.Series(distintos, dtype="string").str.strip()
     texto = texto.str.replace(r"^(-?\d+)\.0+$", r"\1", regex=True)
     texto = texto.mask(texto.isna() | (texto == ""), SIN_DATO).astype(object)

@@ -8,11 +8,15 @@ cuentan las filas.
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import logging
 import os
 import re
+import runpy
 import sys
+import traceback
 import uuid
 import warnings
 from collections.abc import Iterator
@@ -96,18 +100,6 @@ class _Mensajes(logging.Handler):
         self.lineas = [*self.lineas[-200:], registro.getMessage()]
 
 
-def _archivo_cfg(contenido: dict[str, Any], carpeta: Path) -> Path:
-    ruta = carpeta / "sascfg_mlsas.py"
-    ruta.write_text(
-        "SAS_config_names = ['mlsas']\n"
-        # Con lock_down en True, saspy no logra conectar por COM.
-        "SAS_config_options = {'lock_down': False, 'verbose': False, 'prompt': False}\n"
-        f"mlsas = {contenido!r}\n",
-        encoding="utf-8",
-    )
-    return ruta
-
-
 def cfg_propia(p: Proyecto | None) -> tuple[Path, str]:
     """El ``sascfg_personal.py`` de la persona y el nombre de la configuración que usa."""
     indicada = variable("SAS_CFGFILE")
@@ -139,57 +131,125 @@ def abrir(p: Proyecto | None = None) -> SesionDirecta:
     s = conexion.servidor()
     # Que Java y lo demás que se abra no reciba la clave en su entorno.
     os.environ.pop("SAS_CLAVE", None)
-    secretos = [*s.hosts, s.usuario, s.usuario.rpartition("\\")[2], s.clave]
     java = conexion.buscar_java() if metodo == "iom" else ""
     hosts = conexion.probar_red(s)
     if metodo == "com":
         try:
-            return _abrir_com(s, hosts[0], secretos)
+            return _abrir_com(s, hosts[0])
         except ErrorMLSAS as error:
             if conexion.metodo_configurado() != "auto" or not conexion.es_falta_de_clase(error):
                 raise
             print("COM no está instalado; se intenta con Java (IOM).", file=sys.stderr)
             java = conexion.buscar_java()
-    return _abrir_iom(s, hosts, java, secretos)
+    return _abrir_iom(s, hosts, java)
 
 
-def _abrir_com(s: conexion.Servidor, host: str, secretos: list[str]) -> SesionDirecta:
+def _abrir_com(s: conexion.Servidor, host: str) -> SesionDirecta:
     datos = {"provider": "sas.iomprovider", "iomhost": host, "iomport": s.puerto}
     _opcionales(datos, class_id="SAS_CLASS_ID", encoding="SAS_ENCODING")
-    # Los nombres 'user' y 'pw' son los que entiende COM al abrir; con otros los ignora.
-    return _iniciar(datos, secretos, user=s.usuario, pw=s.clave)
+    return _iniciar(datos | {"omruser": s.usuario, "omrpw": s.clave})
 
 
-def _abrir_iom(
-    s: conexion.Servidor, hosts: list[str], java: str, secretos: list[str]
-) -> SesionDirecta:
+def _abrir_iom(s: conexion.Servidor, hosts: list[str], java: str) -> SesionDirecta:
     datos = {"java": java, "iomhost": hosts, "iomport": s.puerto, "timeout": 60}
     _opcionales(datos, appserver="SAS_APPSERVER", encoding="SAS_ENCODING")
-    return _iniciar(datos, secretos, omruser=s.usuario, omrpw=s.clave)
+    return _iniciar(datos | {"omruser": s.usuario, "omrpw": s.clave})
 
 
 def _opcionales(datos: dict[str, Any], **variables: str) -> None:
     datos |= {clave: variable(v) for clave, v in variables.items() if variable(v)}
 
 
-def _iniciar(datos: dict[str, Any], secretos: list[str], **credenciales: str) -> SesionDirecta:
+_CFG: dict[str, Any] = {}
+
+
+def _iniciar(datos: dict[str, Any], **ademas: Any) -> SesionDirecta:
+    """saspy sólo acepta un archivo; éste lee los datos de la memoria: la clave no va al disco."""
+    hosts = datos.get("iomhost") or []
+    conexion.ocultar(*([hosts] if isinstance(hosts, str) else hosts))
+    claves = ("omruser", "omrpw", "user", "pw")
+    conexion.ocultar(*(str(datos[c]) for c in claves if datos.get(c)))
+    opciones = {**(ademas.get("SAS_config_options") or {}), "verbose": False, "prompt": False}
+    # Con lock_down en True, saspy no logra conectar por COM.
+    ademas["SAS_config_options"] = opciones | {"lock_down": False}
+    _CFG.clear()
+    _CFG.update(ademas, SAS_config_names=["mlsas"], mlsas=datos)
     with carpeta_temporal() as carpeta:
-        cfg = _archivo_cfg(datos, carpeta)
-        return SesionDirecta(secretos, cfgfile=str(cfg), **credenciales)
+        puente = carpeta / "sascfg_mlsas.py"
+        puente.write_text(f"from {__name__} import _CFG\nglobals().update(_CFG)\n", "utf-8")
+        return SesionDirecta(puente)
+
+
+# --- el sascfg_personal.py de la persona ---------------------------------------------------------
 
 
 def _abrir_cfg(p: Proyecto | None) -> SesionDirecta:
     ruta, nombre = cfg_propia(p)
-    datos, secretos = {"cfgname": nombre} if nombre else {}, []
-    if variable("SAS_AUTHKEY") or (variable("SAS_USUARIO") and os.environ.get("SAS_CLAVE")):
-        # Si el archivo no trae la clave, saspy la pide por el teclado, y aquí nadie contesta.
-        # IOM la recibe con unos nombres y COM con otros; cada uno pasa por alto los del otro.
-        usuario, clave = conexion.credenciales()
-        datos |= {"omruser": usuario, "omrpw": clave, "user": usuario, "pw": clave}
-        secretos = [usuario, usuario.rpartition("\\")[2], clave]
-    if "SAS_CLAVE" not in ruta.read_text("utf-8", "replace"):  # hay quien la lee desde ahí
-        os.environ.pop("SAS_CLAVE", None)
-    return SesionDirecta(secretos, cfgfile=str(ruta), **datos)
+    todo = _ejecutar(ruta)
+    nombres = todo.get("SAS_config_names") or []
+    if not nombre and len(nombres) > 1:
+        raise ErrorConfiguracion(
+            "El archivo de SAS_CFGFILE tiene varias configuraciones.",
+            "Di cuál usar con SAS_CFGNAME.",
+        )
+    suyo = todo.get(nombre or "".join(nombres))
+    if (nombre and nombre not in nombres) or not isinstance(suyo, dict):
+        raise ErrorConfiguracion(
+            "SAS_CFGNAME no está en el archivo de SAS_CFGFILE.",
+            "Escribe uno de los nombres de SAS_config_names.",
+        )
+    suyo = _con_credenciales(suyo)
+    os.environ.pop("SAS_CLAVE", None)
+    return _iniciar(suyo, **{k: v for k, v in todo.items() if not k.startswith("__")})
+
+
+def _ejecutar(ruta: Path) -> dict[str, Any]:
+    """Lo que define el archivo de la persona, corrido en su lugar.
+
+    saspy corre una copia en otra carpeta, y ahí el archivo no encuentra a sus vecinos.
+    """
+    sys.path.append(str(ruta.parent))
+    try:
+        # Nada de lo que diga se muestra: por una ruta con una sola barra, Python avisa copiando
+        # la línea entera, y ahí puede ir la clave.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return runpy.run_path(str(ruta))
+    except Exception as error:
+        pasos = traceback.walk_tb(error.__traceback__)
+        lineas = [n for marco, n in pasos if marco.f_code.co_filename == str(ruta)]
+        linea = lineas[-1] if lineas else getattr(error, "lineno", None)
+        raise ErrorConfiguracion(
+            f"El archivo de SAS_CFGFILE falla{f' en la línea {linea}' if linea else ''} "
+            f"({type(error).__name__}).",
+            "Pruébalo con: python ruta\\sascfg_personal.py",
+        ) from None
+
+
+def _con_credenciales(suyo: dict[str, Any]) -> dict[str, Any]:
+    """Completa el usuario y la clave si faltan: saspy los pediría por un teclado que aquí no hay.
+
+    Si el archivo trae los dos, se usan ésos aunque en .env haya otros.
+    """
+    usuario, clave = suyo.get("omruser") or suyo.get("user"), suyo.get("omrpw") or suyo.get("pw")
+    if suyo.get("sspi") or (usuario and clave):
+        return suyo
+    if llave := suyo.get("authkey") or variable("SAS_AUTHKEY"):
+        usuario, clave = conexion.de_authinfo(llave)
+    else:
+        usuario = variable("SAS_USUARIO") or usuario
+        clave = os.environ.get("SAS_CLAVE") or clave
+    faltan = [n for n, v in (("SAS_USUARIO", usuario), ("SAS_CLAVE", clave)) if not v]
+    if faltan and suyo.get("iomhost"):
+        que = " ni ".join(n.removeprefix("SAS_").lower() for n in faltan)
+        raise ErrorConfiguracion(
+            f"El archivo de SAS_CFGFILE no trae {que}.",
+            f"Escribe {' y '.join(faltan)} en .env, o guarda usuario y clave en el archivo "
+            "authinfo y pon SAS_AUTHKEY=default.",
+        )
+    # IOM y COM los leen con unos nombres, y SAS Viya con otros.
+    mios = {"omruser": usuario, "user": usuario, "omrpw": clave, "pw": clave}
+    suyo = {k: v for k, v in suyo.items() if k != "authkey"}  # ya se leyó
+    return suyo | {k: v for k, v in mios.items() if v}
 
 
 # --- la sesión ----------------------------------------------------------------------------------
@@ -198,7 +258,7 @@ def _abrir_cfg(p: Proyecto | None) -> SesionDirecta:
 class SesionDirecta(Sesion):
     """saspy por COM o IOM, sólo en el hilo principal (COM lo exige)."""
 
-    def __init__(self, secretos: list[str], **argumentos: Any) -> None:
+    def __init__(self, cfg: Path) -> None:
         import saspy
         from saspy.sasexceptions import SASIOConnectionTerminated
 
@@ -209,11 +269,11 @@ class SesionDirecta(Sesion):
         registro.setLevel(logging.INFO)
         try:
             # prompt=False: sin esto preguntaría por el teclado y se quedaría esperando.
-            self._sas = saspy.SASsession(prompt=False, results="TEXT", **argumentos)
+            self._sas = saspy.SASsession(cfgfile=str(cfg), prompt=False, results="TEXT")
         except Exception as error:
             texto = "\n".join([*self._mensajes.lineas, f"{type(error).__name__}: {error}"])
             if os.environ.get("MLSAS_DEPURAR"):
-                print(conexion.tapar(texto, secretos), file=sys.stderr)
+                print(conexion.tapar(texto), file=sys.stderr)
             raise conexion.explicar(texto) from None
         self.metodo = str(self._sas.sascfg.mode).lower()
         self.version = str(self._sas.sasver).strip()

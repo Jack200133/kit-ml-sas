@@ -48,6 +48,7 @@ def _validar(p, df, corte=None, **opciones) -> dict[str, str]:
         (pd.Series([date(2026, 1, 1)], dtype=object), ["2026-01-01"]),
         (pd.Series(["a", None], dtype="category"), ["a", SD]),
         ([" NORTE ", "Norte"], ["NORTE", "Norte"]),
+        (["A\0", "A", "A\0b"], ["A\0", "A", "A\0b"]),
     ],
 )
 def test_texto_clave(valores, esperado):

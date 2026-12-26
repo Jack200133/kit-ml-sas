@@ -23,8 +23,8 @@ SAS_CFGFILE=C:\ruta\sascfg_personal.py
 SAS_CFGNAME=el_nombre_que_ya_usas
 ```
 
-- **¿Dónde está ese archivo?** Pregúntaselo al Python donde ya te funciona: `python -c "import saspy; print(saspy.SAScfg)"`.
-- **¿Te pide usuario y clave al conectar?** El kit no pregunta por el teclado: escríbelos en `SAS_USUARIO` y `SAS_CLAVE`, o usa [authinfo](#mejor-la-clave-fuera-del-proyecto). Si el archivo ya los trae, déjalos vacíos.
+- **¿Dónde está ese archivo?** Pregúntaselo al Python donde ya te funciona, en la carpeta donde lo usas: `python -c "import saspy; print(saspy.SAScfg)"`. Si contesta `sascfg.py`, sin `_personal`, es el ejemplo de saspy y no el tuyo: prueba en otra carpeta.
+- **¿Te pide usuario y clave al conectar?** El kit no pregunta por el teclado: escríbelos en `SAS_USUARIO` y `SAS_CLAVE`, o usa [authinfo](#mejor-la-clave-fuera-del-proyecto). Si tu archivo ya trae los dos, se usan ésos y no los de `.env`.
 - **Vale para tu equipo.** Para Docker, Posit Connect o el equipo de otra persona, usa `SAS_HOST` y lo que sigue.
 
 Con eso, `mlsas diagnostico` ya puede abrir la sesión y puedes saltar a [Problemas comunes](#problemas-comunes).
@@ -97,6 +97,8 @@ En tu computadora conviene usar el archivo `authinfo`, que vive en tu carpeta de
 Cuando cambies tu clave de SAS, cámbiala también ahí.
 
 ## Problemas comunes
+
+Con `SAS_METODO=cfg`, `SAS_HOST`, `SAS_PUERTO`, `SAS_JAVA` y `SAS_APPSERVER` no se leen: cambia `iomhost`, `iomport`, `java` y `appserver` en tu `sascfg_personal.py`.
 
 | Lo que dice | Qué suele ser |
 |---|---|

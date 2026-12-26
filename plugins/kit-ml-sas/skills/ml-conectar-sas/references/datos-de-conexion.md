@@ -63,7 +63,7 @@ Es mejor que `.env` en la computadora de una persona: la clave queda en su carpe
 
    En macOS o Linux: `chmod 600 ~/.authinfo`.
 
-Trampas del formato: la clave va sin comillas y, si tiene acentos, el archivo se guarda en UTF-8. Con `SAS_METODO=cfg` lo lee saspy, que es más estricto: sin renglones vacíos antes, sin espacios en la clave y sin BOM. Si Windows le agregó `.txt` al nombre, no se encuentra: activa «Extensiones de nombre de archivo» en el Explorador para verlo.
+Trampas del formato: la clave va sin comillas y, si tiene acentos, el archivo se guarda en UTF-8. Si Windows le agregó `.txt` al nombre, no se encuentra: activa «Extensiones de nombre de archivo» en el Explorador para verlo.
 
 ## Varios servidores
 
@@ -79,8 +79,8 @@ SAS_CFGFILE=C:\ruta\sascfg_personal.py
 SAS_CFGNAME=nombre_de_la_configuracion
 ```
 
-- El Python donde ya funciona dice dónde está: `python -c "import saspy; print(saspy.SAScfg)"`.
-- Si saspy pide usuario y clave al conectar, aquí nadie contesta: la persona los escribe en `SAS_USUARIO` y `SAS_CLAVE`, o usa authinfo con `SAS_AUTHKEY`. Si el archivo ya los trae, se dejan vacíos.
+- El Python donde ya funciona dice dónde está, si se le pregunta en la carpeta donde se usa: `python -c "import saspy; print(saspy.SAScfg)"`. `sascfg.py`, sin `_personal`, es el ejemplo de saspy.
+- Si saspy pide usuario y clave al conectar, aquí nadie contesta: la persona los escribe en `SAS_USUARIO` y `SAS_CLAVE`, o usa authinfo con `SAS_AUTHKEY`. Si el archivo trae los dos, se usan ésos y no los de `.env`: una clave nueva se cambia ahí.
 - Si tiene la clave escrita, sugiere moverla a `_authinfo`. No abras el archivo para comprobarlo: pregunta.
 - Sólo sirve en ese equipo. Para Docker, Posit Connect o el de otra persona, llena `SAS_HOST` y usa `iom`.
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import os
-import re
 import socket
 import sys
 import threading
@@ -399,7 +398,7 @@ def test_authinfo(entorno, contenido):
 
 def test_authinfo_que_no_sirve(entorno):
     entorno("falso", SAS_AUTHKEY="default")
-    with pytest.raises(ErrorConfiguracion, match="no se puede leer"):
+    with pytest.raises(ErrorConfiguracion, match="No se puede leer"):
         conexion.credenciales()
     conexion.archivo_authinfo().write_text("default DOMINIO\\ana secreto", encoding="utf-8")
     with pytest.raises(ErrorConfiguracion, match="no tiene una línea válida") as error:
@@ -407,56 +406,131 @@ def test_authinfo_que_no_sirve(entorno):
     assert "secreto" not in str(error.value)
 
 
-def test_cfg_de_la_persona(entorno, proyecto):
-    entorno(
-        "falso",
-        SAS_METODO="cfg",
-        SAS_HOST="",
-        SAS_CFGFILE="sascfg_personal.py",
-        SAS_USUARIO="",
-        SAS_CLAVE="",
-    )
-    with pytest.raises(ErrorConfiguracion, match="SAS_CFGFILE"):
-        SesionSaspy(proyecto)
-    (proyecto.raiz / "sascfg_personal.py").write_text(
-        "SAS_config_names = ['a', 'b']\n"
-        "a = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'mala'}\n"
-        "b = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'buena'}\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ErrorConexion):
-        SesionSaspy(proyecto)
-    os.environ["SAS_CFGNAME"] = "b"
-    try:
-        with SesionSaspy(proyecto) as s:
-            assert s.metodo == "iom"
-    finally:
-        del os.environ["SAS_CFGNAME"]
+@pytest.fixture
+def cfg(entorno, proyecto, puerto):
+    """``cfg("iom", omruser="ana")`` deja elegido un sascfg_personal.py con esa configuración."""
+
+    def preparar(metodo: str, antes: str = "", env: dict | None = None, **suya: str) -> None:
+        sin_nada = {"SAS_USUARIO": "", "SAS_CLAVE": "", "SAS_HOST": ""}
+        propio = {"SAS_METODO": "cfg", "SAS_CFGFILE": "sascfg_personal.py"}
+        entorno(metodo, **sin_nada | propio | (env or {}))
+        suya |= {"iomhost": "127.0.0.1", "iomport": puerto}
+        suya |= {"provider": "x"} if metodo == "com" else {"java": os.environ["SAS_JAVA"]}
+        (proyecto.raiz / "sascfg_personal.py").write_text(
+            f"{antes}\nSAS_config_names = ['mia']\nmia = {suya!r}\n", encoding="utf-8"
+        )
+
+    return preparar
+
+
+SUYAS = {"omruser": USUARIO, "omrpw": CLAVE}
+SOBRAS = {"SAS_USUARIO": "otra", "SAS_CLAVE": "mala"}
 
 
 @pytest.mark.parametrize("metodo", METODOS)
-def test_cfg_sin_clave_usa_la_de_env(monkeypatch, entorno, proyecto, puerto, metodo):
-    """Muchos escriben su clave cuando saspy la pide; el kit no puede preguntar."""
-    sin_nada = {"SAS_USUARIO": "", "SAS_CLAVE": "", "SAS_HOST": ""}
-    entorno(metodo, SAS_METODO="cfg", SAS_CFGFILE="sascfg_personal.py", **sin_nada)
-    suya = {"iomhost": "127.0.0.1", "iomport": puerto}
-    suya |= {"provider": "x"} if metodo == "com" else {"java": os.environ["SAS_JAVA"]}
-    (proyecto.raiz / "sascfg_personal.py").write_text(
-        f"SAS_config_names = ['mia']\nSAS_config_options = {{'lock_down': False}}\nmia = {suya}\n",
-        encoding="utf-8",
+@pytest.mark.parametrize(
+    ("suya", "env"),
+    [
+        ({}, {"SAS_USUARIO": USUARIO, "SAS_CLAVE": CLAVE}),
+        ({"omruser": USUARIO}, {"SAS_CLAVE": CLAVE}),
+        (SUYAS, SOBRAS),
+        (SUYAS, {"SAS_AUTHKEY": "no_existe"}),
+        ({"authkey": "mi_llave"}, SOBRAS),
+    ],
+)
+def test_cfg_completa_lo_que_falta_y_respeta_lo_demas(cfg, proyecto, metodo, suya, env):
+    cfg(metodo, env=env, **suya)
+    conexion.archivo_authinfo().write_text(
+        f"\ufeff\nmi_llave user {USUARIO} password {CLAVE}\n", encoding="utf-8"
     )
-    if metodo != "com":  # COM no avisa que faltan: los manda vacíos
-        with pytest.raises(ErrorConfiguracion, match="no trae usuario") as error:
-            SesionSaspy(proyecto)
-        assert "SAS_USUARIO y SAS_CLAVE" in str(error.value)
-    monkeypatch.setenv("SAS_USUARIO", USUARIO)
-    monkeypatch.setenv("SAS_CLAVE", CLAVE)
     with SesionSaspy(proyecto) as s:
         assert s.metodo == ("com" if metodo == "com" else "iom")
-    monkeypatch.setenv("SAS_CLAVE", "mala")
+
+
+@pytest.mark.parametrize("metodo", METODOS)
+def test_cfg_sin_credenciales(cfg, proyecto, metodo):
+    cfg(metodo)
+    with pytest.raises(ErrorConfiguracion, match="no trae usuario ni clave") as error:
+        SesionSaspy(proyecto)
+    assert "SAS_USUARIO y SAS_CLAVE" in str(error.value)
+    cfg(metodo, omruser=USUARIO)
+    with pytest.raises(ErrorConfiguracion, match="no trae clave") as error:
+        SesionSaspy(proyecto)
+    assert "Escribe SAS_CLAVE en" in str(error.value)
+    cfg(metodo, omruser=USUARIO, omrpw="mala")
     with pytest.raises(ErrorConexion, match="^SAS rechazó") as error:
         SesionSaspy(proyecto)
-    assert not re.search(r"\bpersona\b", str(error.value))
+    assert "se usan ésos y no los de .env" in str(error.value) and USUARIO not in str(error.value)
+
+
+@pytest.mark.parametrize("metodo", METODOS)
+def test_cfg_que_lee_de_otro_lado(cfg, proyecto, metodo):
+    """Con módulos y archivos vecinos, y la clave en una variable que arma por partes."""
+    antes = """import os
+from pathlib import Path
+from claves_vecinas import usuario
+assert Path(__file__).with_name("proyecto.yaml").is_file()
+mia = dict(omrpw=os.environ["SAS_" + "CLAVE"], omruser=usuario)"""
+    (proyecto.raiz / "claves_vecinas.py").write_text(f"usuario = {USUARIO!r}\n", encoding="utf-8")
+    cfg(metodo, antes, {"SAS_CLAVE": CLAVE})
+    archivo = proyecto.raiz / "sascfg_personal.py"
+    texto = archivo.read_text("utf-8").replace("\nmia = {", "\nmia |= {")
+    archivo.write_text(texto, encoding="utf-8")
+    with SesionSaspy(proyecto) as s:
+        assert s.librerias()
+
+
+def test_cfg_no_muestra_lo_que_trae(cfg, proyecto, capfd):
+    """Python avisa de una ruta con una sola barra copiando la línea, y ahí puede ir la clave."""
+    clave = "Clave-del-archivo"
+    antes = f"otra = 'C:\\Program Files\\java', {clave!r}\nprint({clave!r})"
+    cfg("falso", antes, SOBRAS, **SUYAS)
+    with SesionSaspy(proyecto):
+        pass
+    assert clave not in capfd.readouterr().err
+    cfg("falso", env={"FALSO_MODO": "java_muere", "MLSAS_DEPURAR": "1"}, **SUYAS)
+    with pytest.raises(ErrorConfiguracion, match="^Java no arrancó"):
+        SesionSaspy(proyecto)
+    visto = capfd.readouterr().err
+    assert "Attempted to run" in visto
+    assert not any(x in visto for x in (USUARIO, CLAVE, "persona", "127.0.0.1"))
+
+
+@pytest.mark.parametrize(
+    ("contenido", "dice"),
+    [
+        ("a = 1\nimport no_existe\n", "falla en la línea 2 (ModuleNotFoundError)"),
+        ("a = 'secreto'\nb = {'secreto'\nc = = 1\n", "(SyntaxError)"),
+        ("import os\n\na = os.environ['NO_ESTA']\n", "falla en la línea 3 (KeyError)"),
+        ("SAS_config_names = ['a', 'b']\na = b = {}\n", "varias configuraciones"),
+        ("SAS_config_names = ['a']\n", "SAS_CFGNAME no está"),
+        ("nada = 1\n", "SAS_CFGNAME no está"),
+    ],
+)
+def test_cfg_que_no_sirve(cfg, proyecto, contenido, dice):
+    cfg("falso")
+    (proyecto.raiz / "sascfg_personal.py").write_text(contenido, encoding="utf-8")
+    with pytest.raises(ErrorConfiguracion) as error:
+        SesionSaspy(proyecto)
+    assert dice in str(error.value) and "secreto" not in str(error.value)
+
+
+def test_cfg_elegida(monkeypatch, cfg, proyecto):
+    cfg("falso", "otra = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'mala'}", **SUYAS)
+    archivo = proyecto.raiz / "sascfg_personal.py"
+    archivo.write_text(archivo.read_text("utf-8").replace("['mia']", "['otra', 'mia']"), "utf-8")
+    monkeypatch.setenv("SAS_CFGNAME", "mia")
+    with SesionSaspy(proyecto) as s:
+        assert s.metodo == "iom"
+    monkeypatch.setenv("SAS_CFGNAME", "otra")
+    with pytest.raises(ErrorConexion):
+        SesionSaspy(proyecto)
+    monkeypatch.setenv("SAS_CFGNAME", "ninguna")
+    with pytest.raises(ErrorConfiguracion, match="SAS_CFGNAME no está"):
+        SesionSaspy(proyecto)
+    monkeypatch.setenv("SAS_CFGFILE", "")
+    with pytest.raises(ErrorConfiguracion, match="necesita SAS_CFGFILE"):
+        SesionSaspy(proyecto)
 
 
 def test_metodo_automatico(monkeypatch):
@@ -559,9 +633,6 @@ def test_con_cfg_el_consejo_es_sobre_su_archivo(monkeypatch):
     consejo = conexion.explicar(texto).que_hacer
     assert "Pon en 'java' la ruta" in consejo and consejo.endswith("en tu sascfg_personal.py.")
     assert "'iomhost' y 'iomport'" in conexion.explicar("machine name is not valid").que_hacer
-    assert (
-        "SAS_USUARIO y SAS_CLAVE en .env" in conexion.explicar("No OMR User id provided").que_hacer
-    )
 
 
 @pytest.mark.parametrize(

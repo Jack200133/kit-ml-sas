@@ -53,38 +53,30 @@ class _Tapado:
 
     def __init__(self, destino: TextIO) -> None:
         self._destino = destino
-        self._secretos: list[str] = []
-
-    def aprender(self) -> None:
-        """Se llama antes de abrir: después la clave ya no está en el entorno."""
-        valores = [
-            *conexion.variable("SAS_HOST").split(","),
-            conexion.variable("SAS_USUARIO"),
-            os.environ.get("SAS_CLAVE", ""),
-        ]
-        try:
-            valores += conexion.credenciales()
-        except ErrorMLSAS:
-            pass
-        self._secretos = [
-            f for v in valores if v.strip() for f in {v.strip(), v.strip().rpartition("\\")[2]}
-        ]
 
     def write(self, texto: str) -> int:
-        return self._destino.write(self.tapar(texto))
-
-    def tapar(self, texto: str) -> str:
-        return conexion.tapar(texto, self._secretos)
+        return self._destino.write(conexion.tapar(texto))
 
     def __getattr__(self, nombre: str) -> Any:
         return getattr(self._destino, nombre)
 
 
-def _abrir(proyecto: str | None, tapado: _Tapado) -> Sesion:
+def _aprender_secretos() -> None:
+    """Se llama antes de abrir: después la clave ya no está en el entorno."""
+    conexion.ocultar(
+        *conexion.variable("SAS_HOST").split(","),
+        conexion.variable("SAS_USUARIO"),
+        os.environ.get("SAS_CLAVE", ""),
+    )
+    with contextlib.suppress(ErrorMLSAS):
+        conexion.ocultar(*conexion.credenciales())
+
+
+def _abrir(proyecto: str | None) -> Sesion:
     from .. import config
 
     p = config.cargar(proyecto) if proyecto else None
-    tapado.aprender()
+    _aprender_secretos()
     if conexion.metodo_configurado() == "simulado":
         from .simulador import SesionSimulada
 
@@ -135,8 +127,7 @@ def _leer_pedidos(entrada: IO[bytes], pedidos: queue.SimpleQueue[dict | None]) -
 
 def principal() -> None:
     entrada, respuesta = _tomar_canales()
-    tapado = _Tapado(sys.stderr)
-    sys.stdout = sys.stderr = tapado  # type: ignore[assignment]
+    sys.stdout = sys.stderr = _Tapado(sys.stderr)  # type: ignore[assignment]
     pedidos: queue.SimpleQueue[dict | None] = queue.SimpleQueue()
     threading.Thread(target=_leer_pedidos, args=(entrada, pedidos), daemon=True).start()
     sesion: Sesion | None = None
@@ -151,7 +142,7 @@ def principal() -> None:
             {
                 "error": {
                     "clase": type(error).__name__,
-                    "mensaje": tapado.tapar(error.mensaje),
+                    "mensaje": conexion.tapar(error.mensaje),
                     "que_hacer": error.que_hacer,
                 }
             }
@@ -161,7 +152,7 @@ def principal() -> None:
         op, argumentos = str(pedido.get("op")), pedido.get("args") or {}
         try:
             if op == "abrir":
-                sesion = _abrir(argumentos.get("proyecto"), tapado)
+                sesion = _abrir(argumentos.get("proyecto"))
                 contestar(
                     {
                         "ok": {
@@ -193,7 +184,7 @@ def principal() -> None:
             sesion.cerrar()
     if pedido is not None:
         contestar({"ok": True})
-    tapado.flush()
+    sys.stderr.flush()
     os._exit(0)  # saspy vuelve a cerrar al salir y podría esperar otra vez
 
 

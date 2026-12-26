@@ -23,7 +23,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,7 +96,7 @@ def servidor() -> Servidor:
 def credenciales() -> tuple[str, str]:
     """Usuario y clave de ``.env`` o del archivo authinfo. Nunca se preguntan por teclado."""
     if llave := variable("SAS_AUTHKEY"):
-        return _de_authinfo(llave)
+        return de_authinfo(llave)
     usuario, clave = variable("SAS_USUARIO"), os.environ.get("SAS_CLAVE", "")
     faltan = [n for n, v in (("SAS_USUARIO", usuario), ("SAS_CLAVE", clave)) if not v]
     if faltan:
@@ -112,14 +112,14 @@ def archivo_authinfo() -> Path:
     return Path.home() / ("_authinfo" if _EN_WINDOWS else ".authinfo")
 
 
-def _de_authinfo(llave: str) -> tuple[str, str]:
+def de_authinfo(llave: str) -> tuple[str, str]:
     archivo = archivo_authinfo()
     formato = f"Una sola línea: {llave} user DOMINIO\\usuario password LaClave"
     try:
         crudo = archivo.read_bytes()
     except OSError:
         raise ErrorConfiguracion(
-            f"SAS_AUTHKEY está definida, pero no se puede leer {archivo}.",
+            f"No se puede leer {archivo}, donde deben estar tu usuario y tu clave.",
             f"Créalo con el Bloc de notas (sin .txt al final). {formato}",
         ) from None
     try:
@@ -486,6 +486,11 @@ _CLAVE_MALA = (
     "Enterprise Guide. Si ahí funciona, escribe el usuario como DOMINIO\\usuario o, "
     "con iom, define SAS_APPSERVER.",
 )
+_CLAVE_VENCIDA = (
+    ErrorConexion,
+    "La clave de SAS venció.",
+    "Cámbiala como siempre y actualiza .env o el archivo authinfo.",
+)
 _SIN_SERVIDOR = (
     SASNoDisponible,
     "No hay un servidor de SAS en ese servidor y puerto.",
@@ -518,10 +523,6 @@ _JAVA = (
     "Java no arrancó o se cerró antes de conectar.",
     "Pon en SAS_JAVA la ruta completa del programa java (versión 8 o más nueva).",
 )
-_SIN_CREDENCIALES = (
-    "Escribe SAS_USUARIO y SAS_CLAVE en .env, o guárdalos en el archivo authinfo y pon "
-    "SAS_AUTHKEY=default."
-)
 _EN_SASCFG = {
     "SAS_HOST": "iomhost",
     "SAS_PUERTO": "iomport",
@@ -530,22 +531,8 @@ _EN_SASCFG = {
 }
 # El orden importa: saspy agrega al final textos genéricos sobre Java aunque la causa sea otra.
 _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, str]], ...] = (
-    (
-        "0x80070532",
-        (
-            ErrorConexion,
-            "La clave de SAS venció.",
-            "Cámbiala como siempre y actualiza .env o el archivo authinfo.",
-        ),
-    ),
-    (
-        "-2147023566",
-        (
-            ErrorConexion,
-            "La clave de SAS venció.",
-            "Cámbiala como siempre y actualiza .env o el archivo authinfo.",
-        ),
-    ),
+    ("0x80070532", _CLAVE_VENCIDA),
+    ("-2147023566", _CLAVE_VENCIDA),
     ("password is incorrect", _CLAVE_MALA),
     ("0x8007052E", _CLAVE_MALA),
     ("-2147023570", _CLAVE_MALA),
@@ -604,67 +591,11 @@ _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, 
         ),
     ),
     (
-        "unexpected keyword argument 'file'",
-        (
-            ErrorConfiguracion,
-            "El archivo de SAS_CFGFILE bloquea la conexión por COM.",
-            "Agrégale: SAS_config_options = {'lock_down': False, 'prompt': False}",
-        ),
-    ),
-    (
-        "OMR User id provided",
-        (
-            ErrorConfiguracion,
-            "El archivo de SAS_CFGFILE no trae usuario.",
-            _SIN_CREDENCIALES,
-        ),
-    ),
-    (
-        "User password provided",
-        (
-            ErrorConfiguracion,
-            "El archivo de SAS_CFGFILE no trae clave.",
-            _SIN_CREDENCIALES,
-        ),
-    ),
-    (
-        "Did not find key",
-        (
-            ErrorConfiguracion,
-            "El archivo authinfo no tiene la clave pedida.",
-            "Revisa que la primera palabra de la línea sea el 'authkey'.",
-        ),
-    ),
-    (
-        "SAS Config name provided",
-        (
-            ErrorConfiguracion,
-            "SAS_CFGNAME no está en el archivo de SAS_CFGFILE.",
-            "Escribe uno de los nombres de SAS_config_names.",
-        ),
-    ),
-    (
-        "can only concatenate str",
-        (
-            ErrorConfiguracion,
-            "El archivo de SAS_CFGFILE tiene varias configuraciones.",
-            "Di cuál usar con SAS_CFGNAME.",
-        ),
-    ),
-    (
         "SASConfigNotValidError",
         (
             ErrorConfiguracion,
             "El archivo de SAS_CFGFILE no es válido.",
             "Compáralo con el ejemplo de saspy.",
-        ),
-    ),
-    (
-        "SyntaxError",
-        (
-            ErrorConfiguracion,
-            "El archivo de SAS_CFGFILE tiene un error de Python.",
-            "Pruébalo con: python ruta\\sascfg_personal.py",
         ),
     ),
     ("Attempted to run program", _JAVA),
@@ -676,7 +607,7 @@ def explicar(texto: str) -> ErrorMLSAS:
     minusculas = texto.lower()
     for pista, (clase, mensaje, que_hacer) in _PISTAS:
         if pista.lower() in minusculas:
-            return clase(mensaje, _en_su_archivo(que_hacer))
+            return clase(mensaje, _en_su_archivo(mensaje, que_hacer))
     return ErrorConexion(
         "SAS no abrió la sesión y no dijo una causa conocida.",
         "Antes de repetir, entra a Enterprise Guide con ese usuario: si la clave está mal, varios "
@@ -685,12 +616,16 @@ def explicar(texto: str) -> ErrorMLSAS:
     )
 
 
-def _en_su_archivo(consejo: str) -> str:
-    """Con ``cfg``, el servidor y Java no salen de .env sino del archivo de la persona."""
+def _en_su_archivo(mensaje: str, consejo: str) -> str:
+    """Con ``cfg``, el servidor, Java y quizá la clave no salen de .env sino de otro archivo."""
     if metodo_configurado() != "cfg":
         return consejo
     suyo = re.sub("|".join(_EN_SASCFG), lambda x: f"'{_EN_SASCFG[x[0]]}'", consejo)
-    return consejo if suyo == consejo else f"{suyo} Eso se cambia en tu sascfg_personal.py."
+    if suyo != consejo:
+        suyo += " Eso se cambia en tu sascfg_personal.py."
+    if mensaje in (_CLAVE_MALA[1], _CLAVE_VENCIDA[1]):
+        suyo += " Si tu sascfg_personal.py trae usuario y clave, se usan ésos y no los de .env."
+    return suyo
 
 
 def es_falta_de_clase(error: ErrorMLSAS) -> bool:
@@ -715,10 +650,19 @@ def _por_el_puerto(error: BaseException) -> ErrorConfiguracion | None:
     return puerto_de_otro(puerto, error.mensaje, antes if isinstance(error, ErrorConexion) else "")
 
 
-def tapar(texto: str, secretos: Iterable[str]) -> str:
+_SECRETOS: set[str] = set()
+
+
+def ocultar(*valores: str) -> None:
+    """Servidores, usuarios y claves que ``tapar`` quita desde ahora."""
+    for valor in (v.strip() for v in valores):
+        _SECRETOS.update(filter(None, (valor, valor.rpartition("\\")[2])))
+
+
+def tapar(texto: str) -> str:
     """Quita servidor, usuario y clave de un texto."""
     texto = re.sub(r'(?i)((?:server|user(?: id)?)\s+")[^"]+(")', r"\1<oculto>\2", texto)
-    formas = {f for s in secretos if s for f in (s, repr(s)[1:-1], json.dumps(s)[1:-1])}
+    formas = {f for s in _SECRETOS for f in (s, repr(s)[1:-1], json.dumps(s)[1:-1])}
     for forma in sorted(formas, key=len, reverse=True):
         # Un usuario o una clave muy cortos aparecen dentro de palabras normales.
         patron = re.escape(forma)

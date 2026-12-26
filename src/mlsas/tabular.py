@@ -89,7 +89,7 @@ class EstimadorTabular:
             X[:, i] = numeros(df[columna]).to_numpy(dtype=float, na_value=np.nan)
         for i, columna in enumerate(self.categoricas, len(self.numericas)):
             mapa = self.codigos[columna]
-            valores, distintos = pd.factorize(texto_clave(df[columna]))
+            valores, distintos = pd.factorize(texto_clave(df[columna]).astype("string[pyarrow]"))
             codigos = [mapa.get(str(v), mapa[OTROS]) for v in distintos]
             X[:, i] = np.array(codigos, dtype=float)[valores]
         return X
