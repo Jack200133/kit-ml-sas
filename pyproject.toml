@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kit-ml-sas"
-version = "0.1.0"
+version = "0.1.1"
 description = "Modelos de machine learning de punta a punta con datos de SAS, para usar con Claude Code, Codex o GitHub Copilot."
 readme = "README.md"
 license = "MIT"
