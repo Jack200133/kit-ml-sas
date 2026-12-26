@@ -250,8 +250,9 @@ def probar_red(s: Servidor) -> list[str]:
         raise puerto_de_otro(s.puerto, que_paso, si_es="conecta la VPN")
     raise SASNoDisponible(
         que_paso,
-        "Conecta la VPN y vuelve a intentar. Si Enterprise Guide sí conecta, confirma SAS_HOST y "
-        "SAS_PUERTO: es el del Workspace Server (8591), no el 8561 ni el 8581.",
+        "Conecta la VPN y vuelve a intentar. Si Enterprise Guide sí conecta, corre ahí  "
+        "%put &SYSTCPIPHOSTNAME;  y escribe ese nombre en SAS_HOST. SAS_PUERTO es el del Workspace "
+        "Server (8591), no el 8561 ni el 8581.",
     )
 
 

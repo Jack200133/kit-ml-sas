@@ -336,7 +336,8 @@ def buscar_raiz(desde: Path | str | None = None) -> Path:
             return carpeta
     raise ErrorConfiguracion(
         f"No encuentro {ARCHIVO} en {inicio} ni en las carpetas de arriba.",
-        "Entra a la carpeta del proyecto o crea uno con: mlsas nuevo mi-proyecto --tipo regresion",
+        "Entra a la carpeta del proyecto. Si todavía no existe: mlsas nuevo mi-proyecto --tipo "
+        f"TIPO, o mlsas nuevo . --tipo TIPO para usar esta carpeta. TIPO es {', '.join(TIPOS)}.",
     )
 
 

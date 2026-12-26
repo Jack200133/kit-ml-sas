@@ -64,6 +64,8 @@ El filtro equivocado no da error: devuelve cero filas.
 
 ## Ejemplo completo
 
+El archivo se llama como la tabla, en minúsculas: ésta es `catalogo/tablas/ventas.facturas_det.md`. `mlsas catalogo escanear` lo crea con las columnas y sin responder; si todavía no hay conexión, créalo tú con este formato, `status: draft` y la marca `SUPUESTO:` en lo que nadie haya confirmado.
+
 ````markdown
 ---
 type: Tabla SAS

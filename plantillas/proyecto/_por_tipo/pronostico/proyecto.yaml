@@ -41,7 +41,7 @@ sas:
   librerias_lectura: []           # las que se consultan. Ejemplo: [VENTAS, DWH]
   historia: {{historia}}                   # cuántos períodos se traen, contando el corte
   # parametros:                   # valores que llegan a los programas SAS como macros
-  #   HORIZONTE: {{horizonte}}
+  #   BODEGA_TRASLADOS: "'B99'"   # en el programa: BODEGA ne &BODEGA_TRASLADOS
   conjuntos:
     historia:                     # programas de sas/historia/; el último crea la tabla BASE
       carpeta: sas/historia

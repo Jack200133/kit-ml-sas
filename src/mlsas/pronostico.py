@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from . import estimadores
-from .datos import anunciados, cierres, numeros
+from .datos import anunciados, cierran, cierres, numeros
 from .errores import ErrorDatos, ErrorModelo
 from .periodos import Periodo
 
@@ -127,6 +127,10 @@ class Panel:
         self.anunciado = self.fechas.isin(
             anunciados(visto, a.fecha, self.futuras, self.fechas[self.cerrado])
         )
+        # Períodos por venir en que no abre nadie: el modelo da casi cero y se entrega cero.
+        self.cierra = np.zeros(forma[1], dtype=bool)
+        if a.rellenar == "cero" and a.objetivo in df:
+            self.cierra = cierran(a, df, self.fechas, pd.Timestamp(ultimo.inicio))
         self.sin_saber: dict[str, np.ndarray] = {}
         if a.rellenar == "cero" and self.futuras:
             grupos = self._grupos()
@@ -530,11 +534,12 @@ class Pronosticador:
         for h in range(1, self.a.horizonte + 1):
             X = self._matriz_al_predecir(variables.tabla(origen, h), panel)
             y = self._decodificar(self.estimador.predict(X), escala)
+            abre = 0.0 if panel.cierra[panel.o_ultimo + h] else 1.0
             parte = panel.entidades.copy()
             parte[self.a.fecha] = panel.fechas[panel.o_ultimo + h]
             parte["horizonte"] = h
-            parte["prediccion"] = np.maximum(y, 0) if self.no_negativo else y
-            parte["escala"] = escala
+            parte["prediccion"] = abre * (np.maximum(y, 0) if self.no_negativo else y)
+            parte["escala"] = abre * escala  # sin escala, su rango probable también es cero
             parte["vigente"] = panel.vigentes(panel.o_ultimo)[:, 0]
             partes.append(parte)
         salida = pd.concat(partes, ignore_index=True)
@@ -571,8 +576,8 @@ class Pronosticador:
         def rango(errores: pd.Series) -> tuple[float, float]:
             return float(errores.quantile(cola)), float(errores.quantile(1 - cola))
 
-        relativo = (evaluado["real"] - evaluado["prediccion"]) / evaluado["escala"]
-        relativo = relativo.dropna()
+        abre = evaluado[evaluado["escala"] > 0]
+        relativo = ((abre["real"] - abre["prediccion"]) / abre["escala"]).dropna()
         if len(relativo) < _PARA_UN_RANGO:
             return
         for franja, grupo in relativo.groupby(self._franja(evaluado)):

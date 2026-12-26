@@ -32,6 +32,20 @@ def test_sin_modelo_se_explica_el_siguiente_paso(crear_proyecto):
         campeon.exigir(p)
 
 
+@pytest.mark.parametrize("tipo", ["regresion", "pronostico"])
+def test_con_un_candidato_se_dice_donde_esta_su_reporte(crear_proyecto, guardar_candidato, tipo):
+    """Quien pide el pronóstico antes de aprobar lo encuentra, en total, en ese reporte."""
+    p = crear_proyecto(tipo)
+    guardar_candidato(p, "20260601-080000")
+    guardar_candidato(p, "20260602-080000")
+    with pytest.raises(ErrorModelo) as error:
+        campeon.exigir(p)
+    dice = error.value.que_hacer
+    assert "reportes/entrenamiento/20260602-080000/reporte.html" in dice
+    assert "mlsas proponer 20260602-080000" in dice
+    assert ("los totales por venir" in dice) == (tipo == "pronostico")
+
+
 def test_se_abre_el_aprobado(aprobado):
     modelo, ficha = campeon.cargar(aprobado)
     assert modelo.version == ficha["version"] == "v1"

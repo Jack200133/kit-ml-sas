@@ -43,7 +43,7 @@ La persona copia `.env.example` como `.env` y completa `SAS_HOST`, `SAS_PUERTO` 
 mlsas diagnostico
 ```
 
-- Código 0: funciona. Dice versión y codificación de SAS. Si termina con «Estás en modo de práctica», **no** es SAS: cambia `SAS_METODO`.
+- Código 0: funciona. Dice versión y codificación de SAS. Si termina con «Estás en modo de práctica», **no** es SAS, aunque los números se parezcan a los suyos. Si la persona cree que sí, díselo antes de seguir: `SAS_METODO=simulado` viene de `.env` o de una variable del equipo que alguien dejó puesta. Lo que salga así es un ensayo, y no se aprueba para usarlo.
 - Código 2: hay algo que corregir (clave, servidor, puerto, permiso, Java). Repetir no ayuda. Con el puerto 8561 u 8581 sale este código: son de otros servicios de SAS.
 - Código 4: SAS no contestó. Revisa la VPN y vuelve a intentar más tarde.
 
@@ -64,6 +64,8 @@ sas:
   librerias_lectura: [VENTAS, DWH]     # las que el proyecto necesita, no todas las que se ven
   libreria_trabajo: TRABAJO            # donde el kit crea sus tablas; WORK si no hay otra
 ```
+
+En modo de práctica, la librería de trabajo sale en la lista después de escribirla aquí.
 
 El kit sólo acepta crear o borrar tablas en la librería de trabajo. Es una protección contra descuidos, no contra todo: lo que de verdad impide dañar algo es que **la cuenta de SAS sólo tenga lectura** en las demás. Si la cuenta puede escribir en todas, dilo y sugiere pedir una de lectura, sobre todo para la corrida programada.
 

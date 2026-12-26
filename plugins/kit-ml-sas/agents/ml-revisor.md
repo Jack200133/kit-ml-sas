@@ -30,6 +30,7 @@ No supongas que está bien porque el número es bueno, ni busques defectos por c
    - ¿La mejora aparece en la mayoría de los cortes o la hace uno solo?
    - ¿La línea base es la forma real en que hoy se decide, o una fácil de ganar?
    - ¿Se eligió algo mirando el error de prueba? Compara `docs/decisiones.md` con los reportes.
+   - En pronóstico, los totales que vienen (`por_venir` en `resultados.json`), ¿siguen a los últimos reales? ¿Un feriado o una temporada sale como las anteriores?
 4. **El uso.**
    - Sesgo: ¿predice de más o de menos en total?
    - Segmentos donde empeora aunque el promedio mejore.

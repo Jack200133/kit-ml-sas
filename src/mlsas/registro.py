@@ -45,7 +45,8 @@ def _importar() -> Any:
         raise DependenciaFaltante(
             "mlflow",
             "anotar modelos",
-            f'Instálalo con: python -m pip install "mlflow{VERSION_MLFLOW}"',
+            f'Instálalo con: python -m pip install "mlflow{VERSION_MLFLOW}". Es opcional: sin él, '
+            "los modelos y su historia quedan en git, y puedes seguir con mlsas proponer.",
         ) from error
     import logging
 

@@ -7,7 +7,7 @@
 - [Ejemplo 1: base de un pronóstico semanal](#ejemplo-1-base-de-un-pronóstico-semanal)
 - [Ejemplo 2: base mensual de clientes](#ejemplo-2-base-mensual-de-clientes)
 - [Ejemplo 3: pronóstico de clientes que entran y salen](#ejemplo-3-pronóstico-de-clientes-que-entran-y-salen)
-- [Si el pronóstico es diario](#si-el-pronóstico-es-diario)
+- [Ejemplo 4: pronóstico diario con feriados](#ejemplo-4-pronóstico-diario-con-feriados)
 - [Parámetros propios](#parámetros-propios)
 
 ## Encabezado
@@ -37,6 +37,7 @@ Con corte 2026-01, frecuencia mensual e historia de 24:
 | `&DESDE_AAAAMM`, `&HASTA_AAAAMM` | `202402`, `202601` | períodos numéricos; si son texto, `"&HASTA_AAAAMM"` |
 | `&CORTE_INI`, `&CORTE_FIN` | `'01JAN2026'd`, `'31JAN2026'd` | primer y último día del corte |
 | `&CORTE` | `202601` | nombres de tabla: `DWH.CLIENTES_&CORTE` |
+| `&HORIZONTE` | `3` | sólo en pronóstico, el de `validacion.horizonte`: hasta dónde traer lo que ya se sabe de los períodos que vienen |
 
 Las que son fechas ya traen comillas. No las encierres entre comillas ni las redefinas. `mlsas extraer --solo-revisar` termina con estos valores, listos para copiar y probar un programa en Enterprise Guide.
 
@@ -44,7 +45,7 @@ El SAS simulado del demo sólo entiende `PROC SQL`: los ejemplos con pasos `DATA
 
 ## Ejemplo 1: base de un pronóstico semanal
 
-`sas/historia/01_ventas.sas` es el del `SKILL.md`: unidades por semana, producto y bodega. El segundo arma todas las semanas de cada uno, con ventas o sin ellas, y las 4 que se van a pronosticar, porque ahí irán las promociones ya planificadas:
+`sas/historia/01_ventas.sas` es el del `SKILL.md`: unidades por semana, producto y bodega. El segundo arma todas las semanas de cada uno, con ventas o sin ellas, y las que se van a pronosticar, porque ahí irán las promociones ya planificadas:
 
 ```sas
 /* mlsas
@@ -57,7 +58,7 @@ avisos_permitidos: cartesiano
 */
 /* El cartesiano es a propósito: cada producto y bodega se repite en cada semana. */
 data WORK.CALENDARIO;
-  do i = 0 to intck('week.2', &DESDE, &CORTE_FIN) + 4;
+  do i = 0 to intck('week.2', &DESDE, &CORTE_FIN) + &HORIZONTE;
     SEMANA = intnx('week.2', &DESDE, i, 'b');
     output;
   end;
@@ -225,12 +226,84 @@ datos:
 - No agregues los meses sin compra en SAS. El kit pone el cero al medir, y así quien dejó de comprar cuenta en el error: si sólo se midiera a quienes siguieron, saldría mejor de lo que es.
 - Cualquier valor distinto de cero es movimiento, también una devolución. Si no debe contar, déjala fuera en el programa.
 - Quien nunca ha comprado no aparece: un pronóstico necesita historia.
+- Si agregas un dato que también ocurre en meses sin compra (visitas, reclamos), esos meses sí necesitan su fila, con `COMPRA` vacía: arma la lista de clientes y meses como en el ejemplo 1 y pega ahí las dos tablas. Sin la fila se pierde el dato justo cuando más dice. No cambia a quién se pronostica: `vigencia` sólo mira la compra.
 
-## Si el pronóstico es diario
+## Ejemplo 4: pronóstico diario con feriados
 
-- **El día en que siempre se cierra** no necesita filas. Si un domingo nunca trae datos, la corrida del lunes lo toma como cerrado y sigue. Usa `rellenar: cero`; con `nada`, el modelo no sabe que ese día se cierra y le pone un número.
-- **Un feriado en que nadie vendió** no cuenta como venta cero, para que el modelo no lo repita el mismo día de la semana siguiente. La corrida de la mañana siguiente termina en «todavía no» (código 4), porque un feriado se ve igual que una carga que no llegó; la próxima sigue sola. Si hace falta ese mismo día: `mlsas correr --corte` con el último día que sí trae datos.
-- **Para que pronostique cero en los feriados que vienen,** hay que avisarle: una columna `FERIADO` (1 o 0) y `conocidas_futuro: [feriado]`. Arma los días como el segundo programa del ejemplo 1, con `'day'` en vez de `'week.2'` y 7 en vez de 4: los feriados pasados también llevan su fila, con el objetivo vacío. Sin ella, el modelo nunca vio uno. Hacen falta varios en la historia.
+`sas/historia/01_ventas.sas` es como el del `SKILL.md`, pero por día: deja `VENTAS_DIA`, con `f.FECHA_FACTURA as FECHA`. El segundo arma todos los días de cada producto y bodega con la tabla del calendario, que también dice cuáles son feriados:
+
+```sas
+/* mlsas
+descripcion: Una fila por producto, bodega y día, desde su primera venta hasta el último por pronosticar
+crea: DIAS
+llave: FECHA, PRODUCTO, BODEGA
+filas_minimas: 100
+fecha: FECHA
+avisos_permitidos: cartesiano
+*/
+/* El cartesiano es a propósito: cada producto y bodega se repite en cada día. */
+proc sql noremerge;
+  create table &LIB..SERIES as
+  select PRODUCTO, BODEGA, min(FECHA) as PRIMERA format=date9.
+  from &LIB..VENTAS_DIA
+  group by PRODUCTO, BODEGA;
+
+  create table &LIB..DIAS as
+  select c.FECHA, s.PRODUCTO, s.BODEGA,
+         case when c.ES_FERIADO = 'S' then 1 else 0 end as FERIADO
+  from &LIB..SERIES as s
+  inner join DWH.CALENDARIO as c on c.FECHA >= s.PRIMERA
+  where c.FECHA between &DESDE and &CORTE_FIN + &HORIZONTE;
+quit;
+```
+
+El tercero abre cada promoción en sus días y pega las ventas:
+
+```sas
+/* mlsas
+descripcion: Base del pronóstico diario, con feriados y descuentos planificados
+crea: BASE
+llave: FECHA, PRODUCTO, BODEGA
+filas_minimas: 100
+fecha: FECHA
+avisos_permitidos: cartesiano
+*/
+/* El cartesiano es a propósito: cada promoción se repite en cada día, de DESDE a HASTA. */
+proc sql noremerge;
+  /* si dos promociones se enciman, queda el descuento mayor: una fila por producto y día */
+  create table &LIB..PROMO_DIA as
+  select c.FECHA, p.PRODUCTO, max(p.DESCUENTO) as DESCUENTO
+  from VENTAS.PROMOCIONES as p
+  inner join DWH.CALENDARIO as c on c.FECHA between p.DESDE and p.HASTA
+  where c.FECHA between &DESDE and &CORTE_FIN + &HORIZONTE
+  group by c.FECHA, p.PRODUCTO;
+
+  create table &LIB..BASE as
+  select d.FECHA, d.PRODUCTO, d.BODEGA, v.UNIDADES, d.FERIADO,
+         coalesce(m.DESCUENTO, 0) as DESCUENTO
+  from &LIB..DIAS as d
+  left join &LIB..VENTAS_DIA as v
+    on v.FECHA = d.FECHA and v.PRODUCTO = d.PRODUCTO and v.BODEGA = d.BODEGA
+  left join &LIB..PROMO_DIA as m on m.FECHA = d.FECHA and m.PRODUCTO = d.PRODUCTO;
+quit;
+```
+
+En `proyecto.yaml`:
+
+```yaml
+datos:
+  entidad: [producto, bodega]
+  fecha: fecha
+  frecuencia: diaria
+  objetivo: unidades
+  rellenar: cero                           # un día sin ventas es cero, no un dato perdido
+  conocidas_futuro: [feriado, descuento]
+```
+
+- **El día en que siempre se cierra** sale en cero exacto, y la corrida del día siguiente lo toma como cerrado y sigue. Necesita `rellenar: cero`; con `nada`, el modelo no sabe que ese día se cierra y le pone un número.
+- **Los feriados que vienen** también salen en cero si `FERIADO` los marca y en los anteriores no vendió nadie. Hacen falta dos o más en la historia. El modelo no los confunde con el mismo día de la semana siguiente.
+- **Sin esa columna,** el modelo les pone un número como a cualquier día, y la corrida de la mañana siguiente termina en «todavía no» (código 4): un feriado se ve igual que una carga que no llegó. La próxima sigue sola. Si hace falta ese mismo día: `mlsas correr --corte` con el último que sí trae datos.
+- **Sin tabla de calendario,** arma los días como en el ejemplo 1, con `'day'` en vez de `'week.2'`, y pide la lista de feriados a quien la lleve.
 - **Si no corre todos los días,** el horizonte cubre los días sin corrida. De lunes a viernes, la del viernes pronostica por lo menos hasta el lunes.
 
 ## Parámetros propios

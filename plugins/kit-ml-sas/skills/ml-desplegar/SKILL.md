@@ -47,7 +47,7 @@ Si piden varios, prepara los que quieran, pero **deja programado uno solo**. Con
 
 ## 2. Antes de programar nada
 
-1. `mlsas estado`: el paso 5 debe estar hecho. Sin modelo aprobado no hay qué desplegar. Si arriba dice «Datos inventados» y esto no es una práctica, dilo ya: hay que extraer, entrenar y aprobar uno con el SAS de verdad. Uno de práctica no corre con él.
+1. `mlsas estado`: el paso 5 debe estar hecho. Sin modelo aprobado no hay qué desplegar. Si arriba dice «Datos inventados» y esto no es una práctica, dilo ya: pregunta si el proyecto real está en otra carpeta. Si no existe, hay que crearlo y extraer, entrenar y aprobar con el SAS de verdad; uno de práctica no se convierte.
 2. `mlsas correr --sin-publicar --sin-avisar` a mano y en este equipo. Si aquí no funciona, programado tampoco. No escribe en SAS, pero con `produccion.publicar_csv: true` sí reemplaza el CSV de ese corte.
 3. Acuerda con la persona **dónde se publica** (`produccion.tabla_sas`, un CSV o ambos) y quién lo lee. Una predicción que nadie abre no sirve. Cómo se lee: [references/usar-predicciones.md](references/usar-predicciones.md).
 4. Pregunta **el horario**: a qué hora están listos los datos en SAS, a qué hora se usa el resultado y, en una PC, si a esa hora la sesión queda abierta o el equipo se bloquea o se apaga. Cambia cómo se registra la tarea.
@@ -104,7 +104,7 @@ En `docs/ficha-modelo.md`: dónde corre, a qué hora, con qué cuenta, dónde se
 
 ## Si piden la lista
 
-«Dame los clientes con más riesgo» se contesta con la ruta del archivo o el nombre de la tabla, no con filas en la conversación. Qué dice cada columna, cómo abrirlo en Excel y cómo cruzarlo con nombres: [references/usar-predicciones.md](references/usar-predicciones.md).
+«Dame los clientes con más riesgo» se contesta con la ruta del archivo o el nombre de la tabla, no con filas en la conversación. Qué dice cada columna, cómo cruzarlo con nombres y cómo dejarlo listo cada mes: [references/usar-predicciones.md](references/usar-predicciones.md).
 
 ## Cambiar el modelo después
 

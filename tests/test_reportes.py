@@ -140,3 +140,54 @@ def test_resumen_de_entrenamiento(con_modelo):
     assert "**Cumple lo acordado.** AUC" in texto and "(ganador)" in texto
     v = p.validacion
     assert f"con {v.cortes} cortes de validación y se midió en {v.prueba} de prueba" in texto
+    assert f"Le gana a la línea base en {v.cortes} de {v.cortes} cortes de validación." in texto
+
+
+def test_ensena_lo_que_pronostica(con_modelo):
+    """Quien aprueba ve los totales que vienen al lado de los últimos reales."""
+    p = con_modelo("pronostico")
+    [version] = [x["version"] for x in entrenamiento.listar(p)]
+    r = entrenamiento.cargar_resultados(p, version)
+    html = p.carpeta_reporte("entrenamiento", version) / "reporte.html"
+    texto = _leer(html.read_text(encoding="utf-8")).texto
+    resumen = reportes.resumen_entrenamiento(p, r)
+    assert "Lo que pronostica" in texto and "lo último que pasó y lo que sigue" in texto
+    assert f"Lo que pronostica al corte {r['por_venir']['desde']}, para 12 casos," in resumen
+    antes, despues = r["por_venir"]["recientes"][-4:], r["por_venir"]["periodos"]
+    assert len(despues) == 4 and r["por_venir"]["recientes"][-5]["periodo"] not in resumen
+    for x in antes:
+        assert re.search(rf"\| {x['periodo']} +\| {x['real']:,.0f} +\| +\| +\|", resumen)
+    for x in despues:
+        assert x["periodo"] in texto
+        assert re.search(rf"\| {x['periodo']} +\| +\| {x['modelo']:,.0f} ", resumen)
+    assert "días de cierre" not in resumen
+
+    r["por_venir"]["periodos"] = [
+        {"periodo": f"2025-07-{dia:02d}", "modelo": 0.0 if dia == 6 else 1234567.0, "base": None}
+        for dia in range(1, 21)
+    ]
+    resumen = reportes.resumen_entrenamiento(p, r)
+    assert "1,234,567" in resumen and "2025-07-14" in resumen and "2025-07-15" not in resumen
+    assert "Los otros 6 están en el reporte." in resumen
+    assert "En cero, los días de cierre (2025-07-06)." in resumen
+
+
+def test_dice_en_cuantos_cortes_gana(con_modelo):
+    """Un buen promedio puede venir de un solo corte."""
+    p = con_modelo("regresion")
+    [version] = [x["version"] for x in entrenamiento.listar(p)]
+    r = entrenamiento.cargar_resultados(p, version)
+    html = p.carpeta_reporte("entrenamiento", version) / "reporte.html"
+    base = {x["corte"]: x["mae"] for x in r["linea_base"]["por_corte"]}
+    assert list(base) == [c["nombre"] for c in r["cortes"]]
+    texto = _leer(html.read_text(encoding="utf-8")).texto
+    assert all(metricas.texto("mae", valor) in texto for valor in base.values())
+
+    [ganador] = [c for c in r["candidatos"] if c["nombre"] == r["ganador"]]
+    for corte in ganador["por_corte"][1:]:
+        corte["mae"] = 1e9
+    n = len(ganador["por_corte"])
+    assert f"Le gana a la línea base en 1 de {n} cortes" in reportes.resumen_entrenamiento(p, r)
+    for corte in ganador["por_corte"][1:]:
+        corte["mae"] = None  # sin nada que medir: no cuenta como perdido
+    assert "Le gana a la línea base en el corte de" in reportes.resumen_entrenamiento(p, r)

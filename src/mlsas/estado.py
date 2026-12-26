@@ -7,6 +7,7 @@ saben qué se hizo antes.
 from __future__ import annotations
 
 import math
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,11 @@ _COMO = {"atencion": "pide atención", "sin_evaluar": "todavía sin evaluar"}
 # Un corte cerrado el viernes corre el lunes: antes de tres días no se puede hablar de atraso.
 _DIAS_DE_GRACIA = 3
 _DEL_CASO = ("caso.", "metrica.", "linea_base.")
+COPIAR_ENV = "Copia .env.example con el nombre .env, escribe ahí tu conexión con tu editor"
+DE_VERDAD = (
+    "Esto es una práctica: lo de aquí no corre con tu SAS. Para usarlo de verdad, en tu proyecto "
+    "(mlsas nuevo crea uno) pon tu conexión en .env, extrae, entrena y aprueba otra vez."
+)
 
 
 def revisar(p: Proyecto, hoy: date | None = None) -> dict[str, Any]:
@@ -162,23 +168,32 @@ def _datos(p: Proyecto, por_probar: bool) -> dict:
         return _paso(nombre, skill, HECHO, texto)
     programas = sorted(p.ruta("sas").glob("*/*.sas")) if p.ruta("sas").is_dir() else []
     fichas = list(p.ruta("catalogo", "tablas").glob("*.md"))
+    aparte = "; falta .env con tu conexión" if (sin_conexion := _sin_conexion(p)) else ""
+    conectar = f"{COPIAR_ENV} y prueba: mlsas diagnostico"
     if programas:
         return _paso(
             nombre,
-            "ml-extraer-datos",
+            skill if sin_conexion else "ml-extraer-datos",
             EN_CURSO,
-            f"{len(programas)} programa(s) SAS, sin datos extraídos",
-            "Extrae los datos: mlsas extraer",
+            f"{len(programas)} programa(s) SAS, sin datos extraídos{aparte}",
+            conectar if sin_conexion else "Extrae los datos: mlsas extraer",
         )
     if fichas:
         return _paso(
             nombre,
             "ml-extraer-datos",
             EN_CURSO,
-            f"{len(fichas)} tabla(s) documentada(s)",
+            f"{len(fichas)} tabla(s) documentada(s){aparte}",
             "Escribe los programas de sas/",
         )
-    return _paso(nombre, skill, FALTA, "sin programas SAS ni datos", "Prueba: mlsas diagnostico")
+    siguiente = conectar if sin_conexion else "Prueba: mlsas diagnostico"
+    return _paso(nombre, skill, FALTA, f"sin programas SAS ni datos{aparte}", siguiente)
+
+
+def _sin_conexion(p: Proyecto) -> bool:
+    """¿Nadie ha escrito a qué SAS conectarse? Un servidor puede darlo sin archivo ``.env``."""
+    dado = any(os.environ.get(x, "").strip() for x in ("SAS_HOST", "SAS_CFGFILE"))
+    return not (dado or practicando() or p.ruta(".env").is_file())
 
 
 def _no_sirve(p: Proyecto) -> str:
@@ -390,7 +405,8 @@ def _aprobacion(p: Proyecto, ramas: list[str], usadas: set[str]) -> dict:
             nombre, skill, EN_CURSO, f"{ficha['version']} propuesto, sin aprobar", siguiente
         )
     quien = aprobacion.get("por") or aprobacion.get("medio") or "sin constancia"
-    return _paso(nombre, skill, HECHO, f"{ficha['version']}, aprobó: {quien}")
+    inventados = "; con datos inventados" if ficha.get("datos_simulados") else ""
+    return _paso(nombre, skill, HECHO, f"{ficha['version']}, aprobó: {quien}{inventados}")
 
 
 def _cual_proponer(p: Proyecto, usadas: set[str]) -> str:

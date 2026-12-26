@@ -249,6 +249,95 @@ def test_por_dia_un_domingo_cerrado_no_detiene_la_corrida_del_lunes(p, dia):
     assert "No hay nada que corregir" in e.value.que_hacer
 
 
+PANADERIA = """/* mlsas
+descripcion: Unidades por día y producto
+crea: VENTAS_DIA
+llave: DIA, PRODUCTO
+fecha: DIA
+*/
+proc sql;
+  create table &LIB..VENTAS_DIA as
+  select t.FECHA as DIA format=date9., t.PRODUCTO, sum(t.UNIDADES) as UNIDADES
+  from VENTAS.DIARIO as t
+  where t.FECHA between &DESDE and &HASTA
+  group by t.FECHA, t.PRODUCTO;
+quit;
+"""
+CON_FERIADOS = """/* mlsas
+descripcion: Una fila por día y producto, también de los que vienen
+crea: BASE
+llave: DIA, PRODUCTO
+fecha: DIA
+avisos_permitidos: cartesiano
+*/
+proc sql;
+  create table &LIB..BASE as
+  select c.FECHA as DIA format=date9., p.PRODUCTO, v.UNIDADES, c.FERIADO
+  from VENTAS.CALENDARIO as c
+  inner join VENTAS.PRODUCTOS as p on p.PRECIO > 0
+  left join &LIB..VENTAS_DIA as v on v.DIA = c.FECHA and v.PRODUCTO = p.PRODUCTO
+  where c.FECHA between &DESDE and &CORTE_FIN + 7;
+quit;
+"""
+
+
+@pytest.fixture
+def panaderia(p):
+    """Vende todos los días menos los domingos y los feriados, y su calendario los anuncia."""
+    p.datos.fecha, p.datos.frecuencia, p.sas.historia = "dia", "diaria", 60
+    p.datos.conocidas_futuro = ["feriado"]
+    programa(p, "01_ventas.sas", PANADERIA)
+    programa(p, "02_base.sas", CON_FERIADOS)
+    dias = pd.date_range("2025-11-03", "2026-02-10")
+    feriados = pd.to_datetime(["2025-12-08", "2025-12-25", "2026-01-01", "2026-01-15"])
+    calendario = pd.DataFrame({"FECHA": dias, "FERIADO": dias.isin(feriados).astype(float)})
+    with SesionSimulada.desde_entorno(p) as s:
+        productos = s.leer("VENTAS", "PRODUCTOS")["PRODUCTO"]
+        abre = dias[(dias.day_of_week != 6) & ~dias.isin(feriados) & (dias < "2026-01-21")]
+        filas = [(x, producto, 5.0 + x.day_of_week) for x in abre for producto in productos]
+        s.subir(pd.DataFrame(filas, columns=["FECHA", "PRODUCTO", "UNIDADES"]), "VENTAS", "DIARIO")
+        s.subir(calendario, "VENTAS", "CALENDARIO")
+    return p
+
+
+@pytest.mark.parametrize("en_cero", [False, True])
+def test_por_dia_el_siguiente_a_un_feriado_tambien_corre(panaderia, en_cero):
+    """La base dice que ese día fue feriado, y los feriados de antes tampoco trajeron ventas."""
+    p = panaderia
+    if en_cero:
+        programa(p, "02_base.sas", CON_FERIADOS.replace(
+            "v.UNIDADES,", "coalesce(v.UNIDADES, 0) as UNIDADES,"))  # fmt: skip
+    dicho = []
+    m = extraccion.extraer(p, "historia", p.periodo("2026-01-15"), anotar=dicho.append)
+    assert "se toma como cerrado" in " ".join(dicho)
+    # Retomar desde el segundo paso no olvida que al primero le faltaba ese día.
+    dicho.clear()
+    extraccion.extraer(p, "historia", p.periodo("2026-01-15"), anotar=dicho.append, desde=2)
+    assert "se toma como cerrado" in " ".join(dicho) and len(m["pasos"]) == 2
+    base = datos.cargar(p, "historia", p.periodo("2026-01-15")).df
+    avisos = datos.validar(p.datos, base, "pronostico", p.periodo("2026-01-15"), en_marcha=True)
+    assert [x for x in avisos if x.gravedad == "error" or "suma" in x.mensaje] == []
+
+    # Un jueves cualquiera sin ventas es una carga que no llegó, y se dice hasta dónde hay.
+    for desde in (None, 2):
+        with pytest.raises(DatosNoListos, match="VENTAS_DIA llega hasta 2026-01-20") as e:
+            extraer(p, p.periodo("2026-01-22"), desde=desde)
+        assert "--corte 2026-01-20" in e.value.que_hacer and "feriado" in e.value.que_hacer
+    # Y si por eso falla otro paso, lo primero que se dice es que faltan los datos.
+    programa(p, "02_base.sas", CON_FERIADOS.replace("FERIADO", "NO_EXISTE"))
+    with pytest.raises(DatosNoListos, match="llega hasta 2026-01-20"):
+        extraer(p, p.periodo("2026-01-22"))
+
+
+def test_sin_quien_anuncie_el_feriado_se_detiene_enseguida(panaderia):
+    p = panaderia
+    p.datos.conocidas_futuro = []
+    programa(p, "02_base.sas", CON_FERIADOS.replace("BASE as", "BASE as error"))
+    with pytest.raises(DatosNoListos, match="llega hasta 2026-01-14") as e:
+        extraer(p, p.periodo("2026-01-15"))
+    assert "datos.conocidas_futuro" in e.value.que_hacer
+
+
 def test_un_paso_que_falla_no_deja_pasar_la_tabla_de_la_corrida_anterior(p, corte):
     extraer(p, corte)
     programa(p, "01_ventas.sas", VENTAS.replace("&LIB..VENTAS_SEMANA as", "&LIB..OTRA as"))
@@ -447,6 +536,7 @@ def test_macros_de_un_corte_mensual(tmp_path):
         "HASTA_DT": "'01FEB2026:00:00:00'dt",
         "DESDE_AAAAMM": "202402",
         "HASTA_AAAAMM": "202601",
+        "HORIZONTE": "1",
         "ZONA": "NORTE",
         "DESDE_ALTA": "'31JAN2020'd",
         "NUEVOS": "1",
@@ -459,6 +549,20 @@ def test_macros_de_un_corte_semanal(tmp_path):
     assert m["CORTE"] == "20260126" and m["CORTE_FIN"] == "'01FEB2026'd"
     assert m["DESDE"] == "'05JAN2026'd" and m["HASTA_DT"] == "'02FEB2026:00:00:00'dt"
     assert "%let CORTE = 20260126;\n" in extraccion.como_let(m)
+
+
+def test_el_horizonte_llega_solo_y_no_se_contradice(tmp_path):
+    """Con otro número, las promociones de los últimos períodos se perderían sin aviso."""
+    p = _proyecto(tmp_path, parametros={"HORIZONTE": 3})
+    p.validacion.horizonte = 3
+    assert extraccion.macros(p, "historia", p.periodo("2026-01-26"))["HORIZONTE"] == "3"
+    p.validacion.horizonte = 7
+    with pytest.raises(ErrorConfiguracion, match="HORIZONTE: 3 y validacion.horizonte es 7"):
+        extraccion.macros(p, "historia", p.periodo("2026-01-26"))
+    p.sas.parametros = {}
+    assert extraccion.macros(p, "historia", p.periodo("2026-01-26"))["HORIZONTE"] == "7"
+    p.caso.tipo, p.sas.parametros = "clasificacion", {"HORIZONTE": 3}  # ahí significa otra cosa
+    assert extraccion.macros(p, "historia", p.periodo("2026-01-26"))["HORIZONTE"] == "3"
 
 
 @pytest.mark.parametrize(

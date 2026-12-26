@@ -456,7 +456,7 @@ def test_un_feriado_en_que_todo_cerro_no_es_venta_cero(en_cero):
     avisado = _ajustes(**por_dia, conocidas_futuro=["feriado"])
     panel = pronostico.Panel(df, avisado, Periodo.desde_texto(corte, "diaria"))
     r = pronostico.Pronosticador(avisado, "hgb", {"max_iter": 60}).ajustar(panel).predecir(panel)
-    assert total(r, "2025-06-11") < 0.1 * normal
+    assert total(r, "2025-06-11") == 0
     assert total(r, "2025-06-10") > 0.9 * normal
     # Y como se le avisó, se le mide.
     real = panel.observado()
@@ -575,6 +575,63 @@ def test_bandas(caso):
     assert list(arriba[[1, 2]]) == pytest.approx([1.28, 2.56], rel=0.1)
     assert (r.bajo >= 0).all()
     assert ((r.bajo <= r.prediccion) & (r.prediccion <= r.alto)).all()
+    # Un día de cierre lleva escala cero. Si al final hubo venta, no dice nada de los demás.
+    antes = dict(m.bandas)
+    cerrado = evaluado.assign(escala=0.0, prediccion=0.0, real=5.0)
+    m.aprender_bandas(pd.concat([evaluado, cerrado], ignore_index=True))
+    assert m.bandas == antes
+
+
+def _cierra(df, corte="2025-06-08", **cambios) -> list[str]:
+    """Los días por venir que se dan por cerrados."""
+    a = _ajustes(
+        frecuencia="diaria", temporada=7, horizonte=7, conocidas_futuro=["feriado"], **cambios
+    )
+    panel = pronostico.Panel(df, a, Periodo.desde_texto(corte, "diaria"))
+    return [f"{x:%m-%d}" for x in panel.fechas[panel.cierra]]
+
+
+def test_los_dias_en_que_nunca_abre_nadie_salen_en_cero():
+    """El modelo reparte un poco de venta hasta en un domingo cerrado, y alguien la prepara."""
+    corte = "2025-06-08"
+    df = _con_feriados(corte)
+    domingo, pasado = df.f.dt.day_of_week == 6, df.f <= corte
+    df["y"] = df.y.mask(domingo)
+    assert (
+        _cierra(df) == _cierra(df[df.y.notna() | (df.feriado == 1) | ~pasado]) == ["06-11", "06-15"]
+    )
+    a = _ajustes(frecuencia="diaria", temporada=7, horizonte=7, conocidas_futuro=["feriado"])
+    panel = pronostico.Panel(df, a, Periodo.desde_texto(corte, "diaria"))
+    m = pronostico.Pronosticador(a, "hgb", {"max_iter": 20}).ajustar(panel)
+    m.bandas = {-1: (-0.5, 0.5)}
+    por_dia = m.predecir(panel).groupby("f")[["bajo", "prediccion", "alto"]].sum()
+    cerrados = por_dia.index.isin(pd.to_datetime(["2025-06-11", "2025-06-15"]))
+    assert (por_dia[cerrados] == 0).all(axis=None) and (por_dia[~cerrados] > 100).all(axis=None)
+
+    # Basta una excepción, o que haya pasado una sola vez, para dejárselo al modelo.
+    abrio = df.assign(y=df.y.mask((df.f == "2025-05-01") & (df.e == 3), 4.0))
+    assert _cierra(abrio) == ["06-15"]
+    una = df.assign(feriado=df.feriado.where((df.f == "2025-06-04") | ~pasado, 0.0))
+    assert _cierra(una) == ["06-15"]
+    assert _cierra(df.assign(y=df.y.mask((df.f == "2025-05-04") & (df.e == 3), 4.0))) == ["06-11"]
+    # Una promoción que sólo hubo en domingo no dice nada de un miércoles.
+    promo = df.assign(feriado=(df.f.isin(pd.to_datetime(["2025-05-18", "2025-06-01"]))) * 1.0)
+    promo.loc[promo.f == "2025-06-11", "feriado"] = 1.0
+    assert _cierra(promo) == ["06-15"]
+    # Si un hueco no es un cero, tampoco se sabe que ese día sea cero.
+    assert _cierra(df, rellenar="nada") == []
+
+
+def test_vender_poco_no_es_cerrar():
+    """Dos productos que casi no se mueven: que ninguno se venda en dos martes es suerte."""
+    azar = np.random.default_rng(3)
+    dias = pd.date_range("2025-01-06", "2025-06-15")
+    df = pd.MultiIndex.from_product([range(2), dias], names=["e", "f"]).to_frame(index=False)
+    df["y"] = np.where(df.f <= "2025-06-08", (azar.random(len(df)) < 0.15) * 3.0, np.nan)
+    df["feriado"] = 0.0
+    sin_venta = df[df.f <= "2025-06-08"].groupby("f").y.sum().loc[lambda s: s == 0].index
+    df.loc[df.f.isin([sin_venta[5], sin_venta[40], pd.Timestamp("2025-06-11")]), "feriado"] = 1.0
+    assert _cierra(df) == []
 
 
 def test_por_dia_el_rango_depende_del_dia_de_la_semana():

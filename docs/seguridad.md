@@ -7,11 +7,11 @@ Un agente de código lee lo que imprime la terminal y lo manda a un modelo de le
 | Llega al modelo de lenguaje | No debe llegar |
 |---|---|
 | nombres de tablas, columnas y etiquetas | filas |
-| conteos, promedios, percentiles redondeados | valores de grupos con menos de 11 casos (\*) |
+| conteos, totales, promedios, percentiles redondeados | valores de grupos con menos de 11 casos (\*) |
 | tus programas SAS y el código del proyecto | contraseñas |
 | las fichas del catálogo | el archivo `.env` |
 
-(\*) Un caso es lo que pusiste en `datos.entidad`: un cliente con 24 meses de historia cuenta una vez. En un pronóstico el caso es un producto o una bodega, no una persona, y ahí se cuentan filas. **Si tu pronóstico es por persona, marca en `datos.sensibles` las columnas que la describen.**
+(\*) Un caso es lo que pusiste en `datos.entidad`: un cliente con 24 meses de historia cuenta una vez. En un pronóstico el caso es un producto o una bodega, no una persona: ahí se cuentan filas, y el total de cada período se muestra siempre. **Si tu pronóstico es por persona, marca en `datos.sensibles` las columnas que la describen.**
 
 Los nombres de tablas también son información de tu empresa. Antes de usar un agente en el trabajo, confirma que esté permitido y con qué contrato.
 

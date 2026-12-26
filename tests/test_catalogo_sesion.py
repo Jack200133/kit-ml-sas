@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import date, datetime
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -451,6 +452,42 @@ def test_perfil_queda_guardado_y_ver_lo_muestra(sas, carpeta):
     visto = lectura.como_texto(lectura.ver(None, "clientes_mes"))
     assert "[perfil 2026-09: no se repite]" in visto and "2026-09: 1,000" in visto
     assert ficha.read_text(encoding="utf-8") == texto  # el perfil tampoco toca la ficha
+
+
+def test_perfil_mide_el_periodo_que_le_sirve_al_proyecto(sas, carpeta):
+    """Una tabla de facturas es diaria, y a un modelo mensual no le dice nada un solo día."""
+    escanear(sas)
+    ficha = carpeta / "tablas" / "dwh.clientes_mes.md"
+    texto = ficha.read_text(encoding="utf-8")
+    assert "granularidad: mes" in texto
+    ficha.write_text(texto.replace("granularidad: mes", "granularidad: dia"), encoding="utf-8")
+    d = perfilar(sas, corte="2026-10")
+    assert d["corte"] == "2026-10" and "'01OCT2026'd and '31OCT2026'd" in d["filtro"]
+    assert perfilar(sas, corte="2026-10-31")["corte"] == "2026-10-31"  # un día, si se pide
+
+    cual = perfil._granularidad
+    mensual, semanal = (SimpleNamespace(datos=SimpleNamespace(frecuencia=x)) for x in
+                        ("mensual", "semanal"))  # fmt: skip
+    assert (cual("dia", None, ""), cual("dia", semanal, ""), cual("dia", mensual, "")) == (
+        "dia", "semana", "mes")  # fmt: skip
+    assert cual("mes", semanal, "") == "mes" and cual("trimestre", mensual, "2026-10") == (
+        "trimestre"
+    )
+
+
+def test_probar_otra_clave_no_acusa_a_la_de_la_ficha(sas, carpeta):
+    escanear(sas)
+    ficha = carpeta / "tablas" / "dwh.clientes_mes.md"
+    texto = ficha.read_text(encoding="utf-8")
+    ficha.write_text(texto.replace("clave: [] ", "clave: [ID_CLIENTE] "), encoding="utf-8")
+
+    def avisos() -> str:
+        return " ".join(h.mensaje for h in validar.validar(None, "clientes_mes")["hallazgos"])
+
+    perfilar(sas, corte="2026-10", clave=["SEGMENTO"])
+    assert "SE REPITE" not in avisos()
+    perfilar(sas, corte="2026-10", clave=())
+    assert "en el perfil de 2026-10 la clave SE REPITE" in avisos()
 
 
 def test_perfil_pide_la_columna_de_corte_si_no_la_sabe(sas, carpeta):

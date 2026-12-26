@@ -3,6 +3,9 @@
 Copia ``plantillas/proyecto`` y, encima, lo que cambia según el tipo de modelo
 (``plantillas/proyecto/_por_tipo/<tipo>``). Un archivo que ya existe no se toca nunca: por eso
 sirve también sobre un repositorio en marcha, y repetir el comando sólo completa lo que falte.
+
+La excepción es pedir otro tipo: mientras nadie haya escrito en los archivos que dependen de él,
+se rehacen. Quien empieza suele saber qué tipo es hasta que define el caso.
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ _EN_PALABRAS = {
     "regresion": "regresión (estima un valor)",
     "clasificacion": "clasificación (estima una probabilidad)",
 }
+# Los escribe cada equipo a su gusto: del tipo sólo llevan esta frase.
+_LO_MENCIONAN, _MENCION = ("AGENTS.md", "README.md"), "odelo de {} con datos de SAS"
 _FRECUENCIA = {"pronostico": "semanal", "regresion": "mensual", "clasificacion": "mensual"}
 # La historia alcanza para los cortes de validación más un ciclo completo de la línea base.
 _PRONOSTICO: dict[str, dict[str, Any]] = {
@@ -68,6 +73,8 @@ class Resultado:
     creados: list[str] = field(default_factory=list)
     ya_estaban: list[str] = field(default_factory=list)
     con_bloque: list[str] = field(default_factory=list)  # tuyos, con un bloque marcado del kit
+    tipo_anterior: str = ""
+    rehechos: list[str] = field(default_factory=list)  # por cambiar de tipo
     git: str = ""
     arneses: list[str] = field(default_factory=list)
     archivos_de_arneses: int = 0
@@ -181,9 +188,9 @@ def crear(
             f"No existe la frecuencia '{frecuencia}'.", f"Usa: {', '.join(FRECUENCIAS)}."
         )
     destino = Path(carpeta).expanduser().resolve()
-    _exigir_mismo_tipo(destino, tipo)
+    antes = _de_otro_tipo(destino, tipo)
     variables = {
-        "nombre": _nombre_valido(nombre or destino.name),
+        "nombre": _nombre_valido(nombre or antes.get("nombre") or destino.name),
         "tipo": tipo,
         "frecuencia": frecuencia or _FRECUENCIA[tipo],
     }
@@ -192,10 +199,14 @@ def crear(
     # Se ensaya primero: si algo impide instalar las skills, que no quede un proyecto a medias.
     ensayo = _ensayar(destino, para)
     archivos = _archivos(variables)
+    otros = _con_otro_tipo(destino, tipo, antes, archivos) if antes else {}
+    r.tipo_anterior, r.rehechos = antes.get("tipo", ""), list(otros)
     r.creados = [x for x in archivos if not (destino / x).exists()]
-    r.ya_estaban = [x for x in archivos if x not in r.creados]
+    r.ya_estaban = [x for x in archivos if x not in r.creados and x not in otros]
     if not simular:
         destino.mkdir(parents=True, exist_ok=True)
+        for relativa, texto in otros.items():
+            salida.escribir_texto(destino / relativa, texto)
         r.creados = copiar_base(destino, variables)
     _preparar_git(r, git)
     if not simular and para != []:
@@ -238,18 +249,47 @@ def _para(arneses: Iterable[str] | None) -> list[str] | None:
     return []
 
 
-def _exigir_mismo_tipo(destino: Path, tipo: str) -> None:
+def _de_otro_tipo(destino: Path, tipo: str) -> dict[str, str]:
+    """Con qué se creó el proyecto que ya está ahí, si es de otro tipo. Vacío si no lo es."""
     if destino.exists() and not destino.is_dir():
         raise ErrorConfiguracion(f"{destino} es un archivo, no una carpeta.", "Elige otro nombre.")
     if not (destino / config.ARCHIVO).is_file():
-        return
-    actual = config.cargar(destino).tipo
-    if actual != tipo:
+        return {}
+    p = config.cargar(destino)
+    if p.tipo == tipo:
+        return {}
+    return {"nombre": p.nombre, "tipo": p.tipo, "frecuencia": p.datos.frecuencia}
+
+
+def _con_otro_tipo(
+    destino: Path, tipo: str, antes: dict[str, str], archivos: dict[str, str]
+) -> dict[str, str]:
+    """El texto nuevo de lo que cambia con el tipo, si nadie ha escrito en esos archivos."""
+    nuevos, tocados = {}, [config.ARCHIVO]
+    if antes["tipo"] in config.TIPOS and antes["frecuencia"] in FRECUENCIAS:
+        tocados = []
+        for relativa, viejo in _archivos(antes).items():
+            ruta, nuevo = destino / relativa, archivos.get(relativa, viejo)
+            if nuevo == viejo or not ruta.is_file():
+                continue
+            texto = ruta.read_text(encoding="utf-8")
+            if relativa in _LO_MENCIONAN:
+                nuevos[relativa] = texto.replace(
+                    _MENCION.format(_EN_PALABRAS[antes["tipo"]]),
+                    _MENCION.format(_EN_PALABRAS[tipo]),
+                )
+            elif texto == viejo:
+                nuevos[relativa] = nuevo
+            else:
+                tocados.append(relativa)
+    if tocados:
         raise ErrorConfiguracion(
-            f"{destino} ya tiene un proyecto de tipo '{actual or 'sin definir'}'.",
-            "Crea otra carpeta con el tipo correcto y pasa lo que ya escribiste (docs, catalogo y "
-            ".env). Con el tipo cambian proyecto.yaml, src y sas.",
+            f"{destino} ya tiene un proyecto de tipo '{antes['tipo'] or 'sin definir'}', y "
+            f"{', '.join(tocados)} ya no está como se creó.",
+            "Crea otra carpeta con el tipo correcto y pasa lo que ya hiciste (docs, catalogo, "
+            "sas/referencia y .env). Con el tipo cambian proyecto.yaml, src y sas.",
         )
+    return nuevos
 
 
 def _ensayar(destino: Path, para: list[str] | None) -> instalador.Resultado | None:
@@ -346,6 +386,11 @@ def como_texto(r: Resultado) -> str:
     if r.simulado:
         titulo = f"SIMULACIÓN: no se escribió nada.\n{titulo}"
     partes = [titulo]
+    if r.rehechos:
+        partes.append(
+            f"Era de tipo {r.tipo_anterior}. Cambió lo que depende de eso, donde nadie había "
+            "escrito todavía:\n" + "\n".join(f"  {x}" for x in r.rehechos)
+        )
     if r.creados:
         partes.append("Archivos nuevos:\n" + "\n".join(f"  {x}" for x in r.creados))
     if r.ya_estaban:

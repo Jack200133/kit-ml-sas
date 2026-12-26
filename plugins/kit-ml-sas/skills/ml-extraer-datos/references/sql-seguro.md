@@ -70,6 +70,16 @@ case when FECHA < &CAMBIO_DESCUENTO then DESCUENTO else DESCUENTO / 100 end as D
 El error más caro. Pregunta por cada columna: **¿este valor ya existía, así, al cierre del corte?**
 
 - Un maestro sin fecha (clientes, productos) dice cómo están **hoy**. Usarlo con ventas de hace un año mete el futuro en el pasado. Busca la tabla histórica, o quédate sólo con lo que no cambia.
+- Si la tabla guarda desde y hasta cuándo valió cada registro, cruza con el que estaba vigente al cierre de cada mes, no con el último:
+
+  ```sas
+  left join DWH.CLIENTES_HIST as c
+    on c.ID_CLIENTE = m.ID_CLIENTE
+   and c.VIGENTE_DESDE <= intnx('month', m.MES, 0, 'e')
+   and (c.VIGENTE_HASTA > intnx('month', m.MES, 0, 'e') or c.VIGENTE_HASTA is missing)
+  ```
+
+  Declara `llave:` en ese paso: si dos vigencias se enciman, la fila sale repetida y el kit se detiene. Pregunta si `VIGENTE_HASTA` es el último día que valió (entonces es `>=`) o el primero que ya no.
 - El período de observación termina en el corte; el del objetivo empieza después. Nunca se tocan.
 - Estados que se escriben después del hecho (`FECHA_BAJA`, `MOTIVO`, `MONTO_FINAL`) suelen decir la respuesta.
 - Si la fuente corrige meses anteriores, lo que lees hoy no es lo que se veía entonces.

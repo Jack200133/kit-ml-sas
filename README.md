@@ -127,7 +127,7 @@ Un mismo comando, `mlsas correr`: extrae, predice, publica, monitorea y avisa. S
 
 ## Qué ve el agente y qué puede hacer
 
-- **No ve filas.** Los comandos devuelven conteos, nombres de columnas y promedios; los grupos de menos de 11 casos se ocultan.
+- **No ve filas.** Los comandos devuelven conteos, totales, promedios y nombres de columnas; los grupos de menos de 11 casos se ocultan.
 - **No ve claves.** Ningún comando las imprime, las pide por teclado ni las recibe como argumento.
 - **Sólo escribe en tu librería de trabajo.** Una guardia revisa cada programa antes de enviarlo a SAS y rechaza lo que toque otra librería.
 - **No pone modelos en uso.** Prepara la propuesta; una persona la aprueba, normalmente uniendo el pull request.

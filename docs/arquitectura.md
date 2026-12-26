@@ -58,7 +58,7 @@ Si algo falla a la mitad, la salida anterior queda intacta: cada archivo se escr
 
 **Lo inventado queda marcado.** Un modelo entrenado con el SAS simulado no se puede aprobar ni correr con el de verdad, y uno de verdad no corre con datos inventados.
 
-**Un feriado no es una venta en cero.** Si en un período no se movió nadie y lo normal son 10 casos o más, se toma como cierre o como carga que falta: se avisa, no se mide y no sirve de historia. Contado como cero, el modelo lo repetiría una semana después. Si una columna de `datos.conocidas_futuro` lo anuncia, como `FERIADO`, sí se aprende y se mide.
+**Un feriado no es una venta en cero.** Si en un período no se movió nadie y lo normal son 10 casos o más, se toma como cierre o como carga que falta: se avisa, no se mide y no sirve de historia. Contado como cero, el modelo lo repetiría una semana después. Si una columna de `datos.conocidas_futuro` lo anuncia, como `FERIADO`, sí se aprende y se mide, y los que vienen se entregan en cero si en los anteriores nadie se movió. Lo mismo el día de la semana en que siempre se cierra.
 
 **El objetivo madura.** «Va a cancelar en los próximos 2 meses» no se sabe hasta que pasan 2 meses. `datos.maduracion` lo declara, y ni el entrenamiento ni el monitoreo usan lo que todavía no se podía saber.
 

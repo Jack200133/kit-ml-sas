@@ -242,9 +242,39 @@ def test_sobre_un_repositorio_que_ya_existe(tmp_path, monkeypatch, capsys):
     assert cli.principal(["nuevo", ".", "--tipo", "clasificacion"]) == 0
 
 
+def test_se_puede_cambiar_de_tipo_mientras_este_vacio(tmp_path, capsys):
+    """El tipo correcto se sabe hasta que se define el caso, y para entonces ya hay carpeta."""
+    destino, todos = tmp_path / "compras", ["claude", "codex", "copilot"]
+    _crear(destino, "regresion", nombre="compra-clientes", git=False, arneses=todos)
+    (destino / ".env").write_text("SAS_USUARIO=x\n", encoding="utf-8")
+    (destino / "docs/decisiones.md").write_text("mío\n", encoding="utf-8")
+    reglas = (destino / "AGENTS.md").read_text(encoding="utf-8")
+    (destino / "AGENTS.md").write_text(reglas + "Regla mía\n", encoding="utf-8")
+    ensayo = _crear(destino, "pronostico", git=False, simular=True, arneses=todos)
+    assert config.cargar(destino).tipo == "regresion" and "proyecto.yaml" in ensayo.rehechos
+    assert cli.principal(["nuevo", str(destino), "--tipo", "pronostico", "--sin-git"]) == 0
+    assert "Era de tipo regresion" in capsys.readouterr().out
+    _crear(tmp_path / "nuevo", "pronostico", nombre="compra-clientes", git=False, arneses=todos)
+    for uno in (x for x in (tmp_path / "nuevo").rglob("*") if x.is_file()):
+        otro = destino / uno.relative_to(tmp_path / "nuevo")
+        if otro.name == "AGENTS.md":
+            assert otro.read_text(encoding="utf-8") == uno.read_text("utf-8") + "Regla mía\n"
+        elif otro.name != "decisiones.md":
+            assert otro.read_bytes() == uno.read_bytes(), otro
+    assert (destino / "docs/decisiones.md").read_text(encoding="utf-8") == "mío\n"
+    assert (destino / ".env").is_file()
+
+
 def test_no_mezcla_tipos_ni_pisa_un_archivo(tmp_path):
     _crear(tmp_path / "x", "pronostico", git=False)
-    with pytest.raises(ErrorConfiguracion, match="ya tiene un proyecto"):
+    yaml_ = tmp_path / "x" / "proyecto.yaml"
+    antes = yaml_.read_text(encoding="utf-8").replace("horizonte: 4", "horizonte: 6")
+    yaml_.write_text(antes, encoding="utf-8")
+    with pytest.raises(ErrorConfiguracion, match="proyecto.yaml ya no está como se creó"):
+        _crear(tmp_path / "x", "regresion", git=False)
+    assert yaml_.read_text(encoding="utf-8") == antes
+    yaml_.write_text(antes.replace("tipo: pronostico", "tipo: otro"), encoding="utf-8")
+    with pytest.raises(ErrorConfiguracion, match="tipo 'otro'"):
         _crear(tmp_path / "x", "regresion", git=False)
     (tmp_path / "archivo").write_text("", encoding="utf-8")
     with pytest.raises(ErrorConfiguracion, match="es un archivo"):

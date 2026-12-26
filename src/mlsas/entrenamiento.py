@@ -39,6 +39,7 @@ from .config import METRICAS_POR_TIPO, Proyecto
 from .errores import ErrorDatos, ErrorModelo
 from .modelo import Modelo, Receta, sha256, sha256_texto, versiones
 from .periodos import Periodo
+from .prediccion import en_rango
 from .salida import Hallazgo
 
 Anotar = Callable[[str], None]
@@ -247,11 +248,14 @@ def entrenar(
 
     fichas: list[dict[str, Any]] = []
     tablas: dict[str, list[pd.DataFrame]] = {}
+    cuantos = len(recetas) * len(de_validacion) + len(de_prueba) + 1
     for nombre, receta in recetas.items():
         reloj = time.monotonic()
         tablas[nombre], por_corte = [], []
         for c in de_validacion:
             tabla, _ = evaluar_receta(p, receta, df, c, ultimo)
+            if not fichas and not por_corte:
+                _anotar_espera(cuantos, time.monotonic() - reloj, anotar)
             tablas[nombre].append(tabla)
             por_corte.append({"corte": c.nombre, **medir(tabla, nombres, bases[c.nombre])})
         ficha = {
@@ -274,8 +278,10 @@ def entrenar(
         prueba.append(tabla)
         por_corte_prueba.append({"corte": c.nombre, **medir(tabla, nombres, bases[c.nombre])})
 
+    base_por_corte = {c: medir(tabla, nombres, tabla) for c, tabla in bases.items()}
+
     def medir_base(cortes: list[validacion.Corte]) -> dict[str, float]:
-        return promedio([medir(bases[c.nombre], nombres, bases[c.nombre]) for c in cortes])
+        return promedio([base_por_corte[c.nombre] for c in cortes])
 
     base_validacion, base_prueba = medir_base(de_validacion), medir_base(de_prueba)
     medida = promedio([_solo_metricas(m) for m in por_corte_prueba])
@@ -299,6 +305,8 @@ def entrenar(
     avisos += _aviso_semana(p, listos.cortes)
     avisos += [*_aviso_base(p, base_unida), *_avisos_resultado(p, medida, de_ganador)]
     final.estimador.aprender_bandas(evaluado)
+    por_venir, faltan = _por_venir(p, final, df, listos.base.corte)
+    avisos += faltan
     final.version = _version_nueva(p)
     pasado = listos.base.df
     pasado = pasado[pasado[p.datos.fecha] <= pd.Timestamp(ultimo.inicio)]
@@ -325,6 +333,7 @@ def entrenar(
             "metodo": p.linea_base.metodo,
             "validacion": base_validacion,
             "prueba": base_prueba,
+            "por_corte": [{"corte": c, **m} for c, m in base_por_corte.items()],
         },
         "mejora": metricas.mejora(
             principal, medida.get(principal, math.nan), math.nan if contra is None else contra
@@ -333,6 +342,7 @@ def entrenar(
         "cortes": [
             {"nombre": c.nombre, "uso": c.uso, "descripcion": c.descripcion} for c in listos.cortes
         ],
+        "por_venir": por_venir,
         "por_horizonte": _por_horizonte(p, prueba_unida, base_unida),
         "por_segmento": _por_segmento(p, df, prueba_unida, base_unida),
         "por_nivel": _por_nivel(p, prueba_unida),
@@ -583,6 +593,50 @@ def _avisos_resultado(
 
 
 # --- desgloses ------------------------------------------------------------------------------
+
+
+def _anotar_espera(cuantos: int, segundos: float, anotar: Anotar) -> None:
+    """Con el primero ya medido, dice cuánto falta: así nadie lo corta creyendo que se trabó."""
+    minutos = math.ceil(cuantos * segundos / 60)
+    if minutos > 1:
+        anotar(f"  Son {cuantos} entrenamientos: puede tardar unos {minutos} minutos.")
+
+
+def _por_venir(
+    p: Proyecto, modelo: Modelo, df: pd.DataFrame, corte: Periodo
+) -> tuple[dict[str, Any], list[Hallazgo]]:
+    """Los totales que entregaría hoy, después de los últimos reales; o por qué no se puede.
+
+    Quien aprueba ve ahí lo que ningún error medido le dice: si el próximo feriado sale en cero o
+    si diciembre se parece a diciembre.
+    """
+    if not p.es_pronostico:
+        return {}, []
+    fecha, lb, horizonte = p.datos.fecha, p.linea_base, p.validacion.horizonte
+    panel = pronostico.Panel(df, modelo.receta.ajustes(), corte)
+    try:
+        tabla = modelo.estimador.predecir(panel)
+    except ErrorDatos as e:  # la base no trae todo lo planificado
+        mensaje = f"con esta base no se pueden pronosticar. {e.mensaje.rstrip('.')}"
+        return {}, [Hallazgo("aviso", "períodos que vienen", mensaje, e.que_hacer)]
+    tabla = en_rango(p.datos, tabla[tabla["vigente"]])
+    base = pronostico.linea_base(panel, lb.metodo, lb.ventana, df, lb.columna)
+    de_modelo = tabla.groupby(fecha)["prediccion"].sum()
+    de_base = base[base["vigente"]].groupby(fecha)["prediccion"].sum()
+    reales = panel.observado().groupby(fecha)["real"].sum().tail(max(8, 2 * horizonte))
+
+    def nombre(marca: Any) -> str:
+        return str(datos.periodo_de(p.datos, marca))
+
+    return {
+        "desde": str(corte),
+        "casos": int(tabla[p.datos.entidad].drop_duplicates().shape[0]),
+        "recientes": [{"periodo": nombre(f), "real": float(v)} for f, v in reales.items()],
+        "periodos": [
+            {"periodo": nombre(f), "modelo": float(v), "base": float(de_base.get(f, math.nan))}
+            for f, v in de_modelo.items()
+        ],
+    }, []
 
 
 def _por_horizonte(p: Proyecto, modelo: pd.DataFrame, base: pd.DataFrame) -> list[dict[str, Any]]:

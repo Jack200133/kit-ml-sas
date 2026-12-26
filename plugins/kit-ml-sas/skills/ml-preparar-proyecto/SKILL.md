@@ -27,6 +27,7 @@ mlsas nuevo mi-proyecto --tipo pronostico
 ```
 
 - `--tipo`: `pronostico`, `regresion` o `clasificacion`. Si todavía no está claro, pasa antes por `ml-definir-caso`.
+- `--frecuencia`: `diaria`, `semanal` o `mensual`. Si no la dices, un pronóstico nace semanal y los demás, mensuales.
 - Sobre un repositorio que ya existe: entra a la carpeta y usa `mlsas nuevo . --tipo ...`. No reemplaza archivos; al final dice cuáles dejó como estaban. Con código 3 hay algo que arreglar, por ejemplo un `.gitignore` que dejaría subir claves: haz lo que dice cada `[AVISO]` y repite el comando.
 - Inicia git en la rama `main`, sin hacer commits, y copia las skills y los subagentes para Claude Code, Codex y Copilot. Con `--arneses claude` (o los que use el equipo) copia sólo esos.
 - Con `--simular` sólo muestra lo que haría.

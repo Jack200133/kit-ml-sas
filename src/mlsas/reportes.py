@@ -52,6 +52,11 @@ def _compacto(valor: float) -> str:
     return f"{valor:,.2f}" if absoluto < 10 else f"{valor:,.1f}"
 
 
+def _total(valor: float) -> str:
+    """Con todas sus cifras, para compararlo con otro reporte."""
+    return f"{valor:,.0f}" if abs(valor) >= 100 else _compacto(valor)
+
+
 def _avisos(avisos: list[Any]) -> list[str]:
     textos = []
     for a in avisos:
@@ -89,6 +94,32 @@ def _contra_la_base(mejora: str) -> tuple[str, str, str]:
     return "Contra la línea base", mejora, nota
 
 
+def _corte_por_corte(r: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    """Lo que midieron el ganador y la línea base en cada corte, en la métrica principal."""
+    principal = r["metrica"]["principal"]
+    ganador = next(c for c in r["candidatos"] if c["nombre"] == r["ganador"])
+    base = {x["corte"]: _num(x.get(principal)) for x in r["linea_base"]["por_corte"]}
+    return {
+        x["corte"]: (_num(x.get(principal)), base[x["corte"]])
+        for x in [*ganador["por_corte"], *r["prueba_por_corte"]]
+    }
+
+
+def _en_cuantos_gana(r: dict[str, Any]) -> str:
+    """Un buen promedio puede venir de un solo corte: esto dice si gana casi siempre."""
+    principal, medidos = r["metrica"]["principal"], _corte_por_corte(r)
+    pares = [medidos[c["nombre"]] for c in r["cortes"] if c["uso"] == "validacion"]
+    pares = [par for par in pares if all(map(math.isfinite, par))]
+    if not pares:
+        return ""
+    ganados = sum(metricas.es_mejor(principal, *par) for par in pares)
+    if len(pares) == 1:
+        return (
+            f"{'Le gana' if ganados else 'No le gana'} a la línea base en el corte de validación."
+        )
+    return f"Le gana a la línea base en {ganados} de {len(pares)} cortes de validación."
+
+
 def entrenamiento(
     p: Proyecto, r: dict[str, Any], predicciones: pd.DataFrame, carpeta: Path
 ) -> None:
@@ -124,12 +155,13 @@ def entrenamiento(
             [_num(c["validacion"].get(principal)) for c in r["candidatos"]],
             formato,
             f"Ganó: {ganador}. "
-            + ("Menos es mejor." if principal in metricas.MENOR_ES_MEJOR else "Más es mejor."),
+            + ("Menos es mejor. " if principal in metricas.MENOR_ES_MEJOR else "Más es mejor. ")
+            + _en_cuantos_gana(r),
             principal.upper(),
             ("Línea base", _num(r["linea_base"]["validacion"].get(principal))),
         ),
     ]
-    partes.append(_grafico_tiempo(p, predicciones))
+    partes += [_grafico_tiempo(p, predicciones), _grafico_por_venir(p, r)]
     if r["por_horizonte"]:
         partes.append(
             graficos.lineas(
@@ -202,20 +234,22 @@ def entrenamiento(
         ]
     if r["avisos"]:
         partes += ["<h2>Para revisar</h2>", graficos.lista(_avisos(r["avisos"]))]
-    d = r["datos"]
+    d, medidos = r["datos"], _corte_por_corte(r)
     partes += [
         "<h2>Cómo se midió</h2>",
         '<div class="tarjeta">',
         graficos.tabla_html(
-            ["Corte", "Para qué", "Períodos"],
+            ["Corte", "Para qué", "Períodos", "Modelo", "Línea base"],
             [
                 [
                     c["nombre"],
                     "elegir" if c["uso"] == "validacion" else "reportar",
                     c["descripcion"],
+                    *map(formato, medidos[c["nombre"]]),
                 ]
                 for c in r["cortes"]
             ],
+            [3, 4],
         ),
         "</div>",
         "<h2>Para repetirlo</h2>",
@@ -266,6 +300,62 @@ def _grafico_tiempo(p: Proyecto, t: pd.DataFrame) -> str:
     )
 
 
+_EN_EL_RESUMEN = 14  # períodos por venir que caben en el pull request
+
+
+def _grafico_por_venir(p: Proyecto, r: dict[str, Any]) -> str:
+    """Los últimos totales reales y, a continuación, los que pronostica."""
+    sigue = r.get("por_venir") or {}
+    if not sigue.get("periodos"):
+        return ""
+    antes, despues = sigue["recientes"], sigue["periodos"]
+    unidad = f" ({p.datos.unidad})" if p.datos.unidad else ""
+    faltan_antes, faltan_despues = [math.nan] * len(antes), [math.nan] * len(despues)
+    return "<h2>Lo que pronostica</h2>" + graficos.lineas(
+        f"Total por período{unidad}: lo último que pasó y lo que sigue",
+        [x["periodo"] for x in (*antes, *despues)],
+        [
+            ("Modelo", "modelo", faltan_antes + [_num(x["modelo"]) for x in despues]),
+            ("Real", "real", [_num(x["real"]) for x in antes] + faltan_despues),
+            ("Línea base", "base", faltan_antes + [_num(x["base"]) for x in despues]),
+        ],
+        _compacto,
+        f"Al corte {sigue['desde']}, para {sigue['casos']:,} casos. ¿Tiene sentido? "
+        + _al_pie(despues),
+    )
+
+
+def _al_pie(despues: list[dict[str, Any]]) -> str:
+    cierres = [x["periodo"] for x in despues if x["modelo"] == 0]
+    texto = "Son totales: la lista de cada caso sale con mlsas predecir, cuando alguien lo apruebe."
+    return f"En cero, los días de cierre ({', '.join(cierres)}). {texto}" if cierres else texto
+
+
+def _tabla_por_venir(r: dict[str, Any]) -> list[str]:
+    """Lo mismo en Markdown, para quien aprueba en el pull request."""
+    sigue = r.get("por_venir") or {}
+    despues = sigue.get("periodos") or []
+    if not despues:
+        return []
+    antes = sigue["recientes"][-max(3, min(7, len(despues))) :]
+    filas = [[x["periodo"], _total(_num(x["real"])), "", ""] for x in antes]
+    filas += [
+        [x["periodo"], "", *(_total(_num(x[quien])) for quien in ("modelo", "base"))]
+        for x in despues[:_EN_EL_RESUMEN]
+    ]
+    resto = len(despues[_EN_EL_RESUMEN:])
+    return [
+        f"Lo que pronostica al corte {sigue['desde']}, para {sigue['casos']:,} casos, después de "
+        "lo último que pasó:",
+        "",
+        salida.tabla(["período", "real", "modelo", "línea base"], filas),
+        "",
+        *([f"Los otros {resto} están en el reporte.", ""] if resto else []),
+        _al_pie(despues),
+        "",
+    ]
+
+
 def resumen_entrenamiento(p: Proyecto, r: dict[str, Any]) -> str:
     """Texto corto con el resultado, en Markdown."""
     principal = r["metrica"]["principal"]
@@ -305,6 +395,9 @@ def resumen_entrenamiento(p: Proyecto, r: dict[str, Any]) -> str:
         salida.tabla(["candidato", *r["candidatos"][0]["validacion"]], filas),
         "",
     ]
+    if en_cuantos := _en_cuantos_gana(r):
+        lineas += [en_cuantos, ""]
+    lineas += _tabla_por_venir(r)
     if r["avisos"]:
         lineas += ["Para revisar:", "", *(f"- {x}" for x in _avisos(r["avisos"])), ""]
     usos = [c["uso"] for c in r["cortes"]]

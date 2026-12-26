@@ -191,6 +191,9 @@ _UN_ANIO = {"semanal": (51, 52, 53), "mensual": (12,)}
 # coincida con un día vacío no lo anuncia.
 _VALORES_DE_UN_ANUNCIO = 20
 
+# Con una probabilidad menor que ésta, que nadie se moviera en esos días no fue suerte.
+_CASUALIDAD = 0.01
+
 
 def cierres(cuantas: np.ndarray, frecuencia: str) -> np.ndarray:
     """Períodos en que nadie se movió y lo normal son muchos: un cierre general o un hueco.
@@ -232,6 +235,55 @@ def anunciados(
             dicho |= df[c].isin(en_vacios.index[en_vacios >= 0.5])
     parte = dicho[es_vacio].groupby(df.loc[es_vacio, fecha]).mean()
     return pd.DatetimeIndex(parte.index[parte >= 0.5])
+
+
+def cierran(d: Any, df: pd.DataFrame, fechas: pd.DatetimeIndex, ultimo: pd.Timestamp) -> np.ndarray:
+    """Cuáles de ``fechas`` son de cierre después de ``ultimo``, por lo que pasó en las parecidas.
+
+    Se parecen las del mismo día de la semana, y las que dicen lo mismo en una columna conocida a
+    futuro, como un feriado. Vale si en ninguna se movió nadie y no pudo ser casualidad.
+    ``fechas`` son todos los períodos desde el primero, sin saltos.
+    """
+    salida = np.zeros(len(fechas), dtype=bool)
+    pasado, abre = np.asarray(fechas <= ultimo), np.ones(len(fechas), dtype=bool)
+    vacio = ~fechas.isin(df.loc[df[d.objetivo].notna() & (df[d.objetivo] != 0), d.fecha])
+
+    def nunca(parecidas: np.ndarray, minimo: int) -> bool:
+        n, otras = int(parecidas.sum()), vacio[pasado & abre & ~parecidas]
+        if n < minimo or not vacio[parecidas].all() or not len(otras):
+            return False
+        return bool(otras.mean() ** n <= _CASUALIDAD)
+
+    if d.frecuencia == "diaria":
+        dia = fechas.day_of_week.to_numpy()
+        recientes = pasado & np.asarray(fechas > ultimo - pd.Timedelta(weeks=26))
+        cerrados = [n for n in range(7) if nunca(recientes & (dia == n), 4)]
+        # Lo que diga una columna en un domingo en que siempre se cierra no prueba nada.
+        abre = ~np.isin(dia, cerrados)
+        salida = ~abre & ~pasado
+    if not (vacio & pasado & abre).any():
+        return salida
+    for c in (c for c in d.conocidas_futuro if c in df):
+        cuantas = df.groupby([d.fecha, c]).size().unstack(fill_value=0)
+        if cuantas.shape[1] > _VALORES_DE_UN_ANUNCIO:
+            continue
+        parte = cuantas.div(df.groupby(d.fecha).size(), axis=0)
+        for valor in parte:
+            dicen = np.asarray(fechas.isin(parte.index[parte[valor] >= 0.5]))
+            if nunca(dicen & pasado & abre, 2):
+                salida |= dicen & ~pasado
+    return salida
+
+
+def se_cerro(d: Datos, df: pd.DataFrame, corte: Periodo) -> bool:
+    """¿Los períodos sin movimiento que faltan para llegar al corte son todos de cierre?"""
+    y = df[d.objetivo]
+    con_venta = df.loc[y.notna() & (y != 0) & (df[d.fecha] <= pd.Timestamp(corte.inicio)), d.fecha]
+    if con_venta.empty or con_venta.max() == pd.Timestamp(corte.inicio):
+        return False
+    todos = rango(periodo_de(d, con_venta.min()), corte)
+    fechas = pd.DatetimeIndex([pd.Timestamp(x.inicio) for x in todos])
+    return bool(cierran(d, df, fechas, con_venta.max())[fechas > con_venta.max()].all())
 
 
 def ultimo_con_objetivo(d: Datos, df: pd.DataFrame, corte: Periodo) -> Periodo:
@@ -361,7 +413,12 @@ def _validar_objetivo(
     llega = periodo_de(d, fechas.max())
     # Con filas de períodos futuros la fecha sí llega al corte, y lo que falta se leería como cero.
     falta = llega < corte and df[d.fecha].max() >= pd.Timestamp(corte.inicio)
-    if tipo == "pronostico" and falta and not siempre_cerrado(fechas, corte):
+    if (
+        tipo == "pronostico"
+        and falta
+        and not siempre_cerrado(fechas, corte)
+        and not se_cerro(d, df, corte)
+    ):
         error(
             d.objetivo,
             f"sólo trae valores hasta {llega} y el corte es {corte}",
@@ -539,6 +596,8 @@ def _validar_volumen(d: Datos, df: pd.DataFrame, corte: pd.Timestamp, aviso: Any
 def _validar_total(d: Datos, df: pd.DataFrame, corte: pd.Timestamp, aviso: Any) -> None:
     """Una semana cargada hasta el miércoles trae todas sus filas, pero con la mitad de la venta."""
     total = df.loc[df[d.fecha] <= corte].groupby(d.fecha)[d.objetivo].sum()
+    if se_cerro(d, df, periodo_de(d, corte)):  # un feriado escrito como cero
+        total = total[: total[total != 0].index[-1]]
     antes = _anteriores(total, d)
     normal = float(antes.median()) if len(antes) >= 4 else 0.0
     if normal > 0 and total.iloc[-1] < 0.5 * normal:

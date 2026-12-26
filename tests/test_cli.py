@@ -241,6 +241,7 @@ def test_fuera_de_un_proyecto(mlsas, tmp_path, monkeypatch):
     monkeypatch.delenv("MLSAS_PROYECTO", raising=False)
     codigo, _, error = mlsas("estado")
     assert codigo == 2 and "mlsas nuevo mi-proyecto" in error
+    assert "mlsas nuevo . --tipo" in error and "pronostico, regresion, clasificacion" in error
 
 
 def test_predecir_espera_a_que_termine_la_corrida(con_modelo, mlsas):

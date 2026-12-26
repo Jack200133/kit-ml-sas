@@ -28,8 +28,9 @@ El `.egp` no se sube al repositorio: guarda nombres de personas, equipos y a vec
 
 ## 3. Preguntar lo que el código no dice
 
-Dos o tres preguntas, no más:
+Tres o cuatro preguntas, no más:
 
+- ¿Qué quieren predecir con estos datos, y con cuánta anticipación? El proceso viejo dice cómo se arma un reporte, no qué se necesita saber antes. De ahí salen el tipo (`caso.tipo`) y qué es una fila: confírmalo antes de reescribir nada.
 - ¿Cuál tarea produce la tabla final que ustedes usan?
 - ¿Qué se cambia a mano cada mes (fechas, nombres de tabla)?
 - ¿Qué archivo de Excel entra, quién lo hace y cada cuánto?
@@ -43,6 +44,7 @@ Convierte la cadena en unos pocos programas en `sas/<conjunto>/`, con encabezado
 - Cambia cada librería personal de destino por `&LIB`.
 - Junta las consultas visuales encadenadas que sólo agregan una columna cada una.
 - Reemplaza un Excel de apoyo por una tabla que alguien mantenga, o por un parámetro si son pocos valores.
+- Donde tome «el último registro» de una tabla con vigencias, está bien para el reporte de hoy, no para aprender: cada mes de la historia necesita el que estaba vigente **entonces** ([cómo se escribe](sql-seguro.md#información-del-futuro)).
 - Revisa cada `SELECT DISTINCT` y cada cruce con [sql-seguro.md](sql-seguro.md): casi siempre tapan un problema.
 
 ## 5. Comprobar contra lo anterior

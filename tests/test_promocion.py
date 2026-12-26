@@ -121,6 +121,8 @@ def test_un_candidato_de_practica_no_llega_a_produccion(sin_git, monkeypatch):
     monkeypatch.setenv("SAS_METODO", "simulado")  # el demo sí tiene que poder terminarse
     promocion.promover(p, "v2", "Ana Prueba")
     assert campeon.leer(p)["datos_simulados"]
+    cuerpo = promocion._cuerpo(p, "v2", "")
+    assert "**Es una práctica.**" in cuerpo and "en producción" not in cuerpo
 
 
 def test_uno_de_practica_no_le_hace_sombra_al_real(sin_git, monkeypatch):
@@ -354,7 +356,9 @@ def test_proponer_no_toca_nada_de_la_persona(con_git):
     cambiados = git(p.raiz, "diff", "--name-only", "main", "modelo/v2").splitlines()
     assert cambiados and all(x.startswith("modelos/") for x in cambiados)
     assert (r["anterior"], r["subida"], r["pull_request"]) == ("v1", False, None)
-    assert "**Motivo:** baja el error" in r["descripcion"].read_text(encoding="utf-8")
+    descripcion = r["descripcion"].read_text(encoding="utf-8")
+    assert "**Motivo:** baja el error" in descripcion and "- [ ] Lo revisó alguien" in descripcion
+    assert descripcion.endswith("pone el modelo en producción.\n")
 
 
 def test_se_sabe_que_hay_propuesto(con_git, tmp_path):

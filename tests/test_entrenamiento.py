@@ -7,9 +7,9 @@ import math
 
 import pandas as pd
 import pytest
-from conftest import MESES, datos_clientes, guardar_base
+from conftest import MESES, SEMANAS, datos_clientes, datos_demanda, guardar_base
 
-from mlsas import config, entrenamiento, metricas, reportes, validacion
+from mlsas import config, entrenamiento, metricas, prediccion, reportes, validacion
 from mlsas.errores import ErrorDatos, ErrorModelo
 from mlsas.modelo import leer_ficha
 
@@ -182,6 +182,13 @@ def test_una_variable_que_mira_el_futuro_detiene_el_entrenamiento(crear_proyecto
     assert entrenamiento.listar(p) == []
 
 
+def test_avisa_si_va_a_tardar():
+    dicho = []
+    entrenamiento._anotar_espera(18, 5.9, dicho.append)
+    entrenamiento._anotar_espera(18, 0.5, dicho.append)
+    assert dicho == ["  Son 18 entrenamientos: puede tardar unos 2 minutos."]
+
+
 def test_sin_metrica_en_ningun_candidato_no_hay_ganador():
     fichas = [{"nombre": "hgb", "validacion": {"auc": math.nan}}]
     with pytest.raises(ErrorModelo, match="No se pudo calcular auc"):
@@ -206,11 +213,48 @@ def test_pronostico_deja_todo_lo_que_promete(crear_proyecto):
     prueba = r.predicciones[r.predicciones["uso"] == "prueba"]
     medida = metricas.calcular(prueba["real"], prueba["prediccion"], ["wape"])["wape"]
     assert medida == pytest.approx(r.datos["prueba"]["wape"])
+    cortes = [c["nombre"] for c in r.datos["cortes"]]
+    assert [x["corte"] for x in r.datos["linea_base"]["por_corte"]] == cortes
     with pytest.raises(ErrorModelo, match=r.version):
         entrenamiento.cargar_resultados(p, "otra")
 
 
 # --- lo que debe saber quien aprueba --------------------------------------------------------
+
+
+def test_lo_que_pronostica_es_lo_que_entregaria(con_modelo):
+    """Lo que ve quien aprueba y lo que sale después de aprobar tienen que ser el mismo número."""
+    p = con_modelo("pronostico")
+    [version] = [x["version"] for x in entrenamiento.listar(p)]
+    sigue = entrenamiento.cargar_resultados(p, version)["por_venir"]
+    entregado = prediccion.predecir(p, p.periodo(sigue["desde"])).df
+    totales = entregado.groupby(p.datos.fecha)["prediccion"].sum()
+    assert [x["periodo"] for x in sigue["periodos"]] == [f"{f:%Y-%m-%d}" for f in totales.index]
+    assert [x["modelo"] for x in sigue["periodos"]] == pytest.approx(totales.tolist())
+    assert sigue["casos"] == len(entregado[p.datos.entidad].drop_duplicates())
+
+    df = pd.read_parquet(p.carpeta_datos("historia", p.periodo(sigue["desde"])) / "base.parquet")
+    pasado = df[df["SEMANA"] <= sigue["desde"]].groupby("SEMANA")["UNIDADES"].sum()
+    reales = [x["real"] for x in sigue["recientes"]]
+    assert len(reales) >= 8 and reales == pasado.tolist()[-len(reales) :]
+    assert sigue["recientes"][-1]["periodo"] == sigue["desde"]
+
+
+def test_dice_si_no_se_puede_pronosticar_lo_que_viene(crear_proyecto):
+    """La base trae las promociones de 2 de las 4 semanas que siguen: hay que saberlo ya."""
+    p = crear_proyecto(
+        "pronostico", modelo={"candidatos": ["lineal"]}, datos={"conocidas_futuro": ["promo"]}
+    )
+    df = datos_demanda(semanas=SEMANAS + 2)
+    corte = f"{df['SEMANA'].max() - pd.Timedelta(weeks=2):%Y-%m-%d}"
+    df.loc[df["SEMANA"] > corte, "UNIDADES"] = None
+    guardar_base(p.raiz, "historia", corte, df)
+    r = entrenamiento.entrenar(p, p.periodo(corte))
+    assert r.datos["por_venir"] == {}
+    resumen = (r.carpeta_reporte / "resumen.md").read_text(encoding="utf-8")
+    assert "Lo que pronostica" not in resumen
+    assert "períodos que vienen: con esta base no se pueden pronosticar" in resumen
+    assert "Agrega en SAS las filas de los 4 períodos" in resumen
 
 
 def _con_edad_y_sexo(p: config.Proyecto) -> None:

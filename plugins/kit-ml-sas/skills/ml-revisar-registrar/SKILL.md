@@ -64,7 +64,7 @@ Crea la rama `modelo/VERSION` con el cambio, la sube y abre el pull request con 
 - Subir la rama la comparte con el equipo: confirma con la persona la primera vez.
 - Si el candidato no cumple lo acordado, o la comparación recomienda mantener, el comando exige un motivo. Ese motivo es de la persona, no lo inventes.
 
-Después entrega el enlace con un resumen corto: qué mejora, cuánto, dónde sigue fallando y qué hallazgos quedaron abiertos.
+Después entrega el enlace con un resumen corto: qué mejora, cuánto, dónde sigue fallando, qué hallazgos quedaron abiertos y, en pronóstico, los totales que daría para los próximos períodos (están en la propuesta).
 
 ## Sin GitHub
 

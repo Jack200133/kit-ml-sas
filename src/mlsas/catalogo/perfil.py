@@ -10,6 +10,7 @@ Las columnas prohibidas no se leen nunca. Lo que se guarda y se imprime son agre
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -39,6 +40,8 @@ from .nombres import es_familia, separar
 CORTES = 13  # los que se cuentan: un año y el mismo mes del año anterior
 A_MEDIAS = 0.90  # con menos filas que esto, frente al corte anterior, parece sin terminar
 MAXIMO_COLUMNAS = 80
+_DEL_PROYECTO = {"diaria": "dia", "semanal": "semana", "mensual": "mes"}
+_ES_MES = re.compile(r"\d{4}-?(0[1-9]|1[0-2])")
 _EN_SAS = ("", "BASE", "V9", "V8", "V7", "SPDE", "SPDS", "REMOTE", "SASHDAT")
 _COPIA = "work._MLSAS_CORTE"
 
@@ -92,6 +95,8 @@ def perfilar(
     hoy = hoy or date.today()
     plan = _Plan(nombre, inicio_semana=p.datos.inicio_semana if p else "lunes")
     _planear_corte(catalogo, plan, ficha, columna_corte, tipo_corte, completa)
+    if plan.tipo != "nombre_tabla":
+        plan.granularidad = _granularidad(plan.granularidad, p, corte)
     _planear_columnas(catalogo, plan, ficha, clave, columnas)
     pedido = interpretar(corte, plan.granularidad, plan.inicio_semana) if corte else None
 
@@ -177,6 +182,20 @@ def _planear_corte(
         + "Dilo con --columna-corte COLUMNA --tipo-corte TIPO, o en la ficha. Si la tabla no "
         "guarda historia, usa --completa.",
     )
+
+
+def _granularidad(de_la_tabla: str, p: Proyecto | None, corte: str) -> str:
+    """La de la tabla, salvo que el proyecto use períodos más largos o se pida un mes.
+
+    Medir un solo día de facturas no dice si la clave se repite ni qué viene vacío en el mes que
+    va a usar el modelo.
+    """
+    largas = [de_la_tabla]
+    if p and p.datos.frecuencia in _DEL_PROYECTO:
+        largas.append(_DEL_PROYECTO[p.datos.frecuencia])
+    if _ES_MES.fullmatch(corte.strip()):
+        largas.append("mes")
+    return max(largas, key=GRANULARIDADES.index)
 
 
 def _tipo_de(columna: dict[str, str]) -> str:

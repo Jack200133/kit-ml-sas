@@ -39,7 +39,7 @@ Tarda menos de un minuto. Prueba dos modelos, elige el mejor y lo mide con seman
 (repetir el mismo período del ciclo anterior): 36.3% menos error. Valor aceptable: 28.0%.
 ```
 
-Tus números pueden variar un poco, porque los datos llegan hasta la semana en que lo corres. El reporte completo es `reportes/entrenamiento/…/reporte.html`; ábrelo en el navegador.
+Tus números pueden variar un poco, porque los datos llegan hasta la semana en que lo corres. El reporte completo es `reportes/entrenamiento/…/reporte.html`; ábrelo en el navegador. En «Lo que pronostica» están los totales de las próximas cuatro semanas, al lado de los últimos reales: míralos antes de aprobar.
 
 ## 3. Aprobar
 

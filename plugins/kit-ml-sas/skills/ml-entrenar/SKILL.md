@@ -29,17 +29,20 @@ mlsas entrenar
 
 Compara los candidatos de `modelo.candidatos` con la línea base en cada corte de validación, elige uno y lo mide **una vez** en los cortes de prueba. Deja `reportes/entrenamiento/<version>/reporte.html` y el candidato en `modelos/candidatos/<version>`.
 
+Tarda segundos o varios minutos, según cuántos casos y períodos haya; un pronóstico diario es de los lentos. Si tu programa corta los comandos largos, córrelo en segundo plano: interrumpido no guarda nada.
+
 Código 0: cumple lo acordado. Código 3: funciona, pero no alcanza el error aceptable o no le gana a la línea base. No es una falla del programa.
 
 El kit ya calcula por su cuenta, en pronóstico, rezagos, promedios móviles, estacionalidad y calendario. Este primer resultado es el punto de comparación de todo lo que sigue.
 
 ## 3. Lee el resultado en este orden
 
-1. ¿Le gana a la línea base? ¿En todos los cortes o sólo en uno?
+1. ¿Le gana a la línea base? ¿En todos los cortes o sólo en uno? El resumen dice en cuántos, y el reporte trae cada corte en «Cómo se midió».
 2. ¿Cumple el error aceptable?
 3. ¿El **sesgo** es cercano a cero? Un error bajo con sesgo de −8% deja sin producto todas las semanas.
 4. ¿Dónde falla más? El reporte lo separa por horizonte, tamaño y categoría.
 5. ¿Es demasiado bueno? Trátalo como error hasta demostrar lo contrario.
+6. En pronóstico, ¿tienen sentido los totales de «Lo que pronostica»? Léelos con la persona: ella sabe cómo son esas fechas.
 
 Cómo interpretar cada caso: [references/leer-resultados.md](references/leer-resultados.md).
 
@@ -60,7 +63,7 @@ Después de cada cambio: `mlsas entrenar`, y un renglón en `docs/decisiones.md`
 
 ## 5. Antes de decir que está listo
 
-- El último `mlsas entrenar` terminó en 0 y fue con la configuración que se queda. Si probaste un cambio y lo quitaste, entrena otra vez: se propone el candidato tal como se entrenó, no lo que hoy dicen los archivos.
+- El último `mlsas entrenar` terminó en 0 y fue con la configuración que se queda. Si probaste un cambio y lo quitaste, propón la versión de antes del cambio o entrena otra vez: se propone el candidato tal como se entrenó, no lo que hoy dicen los archivos.
 - Cada columna usada existe el día en que se va a predecir.
 - Puedes explicar en dos frases por qué las variables más importantes tienen sentido para el negocio. Si una no lo tiene, investígala.
 - `docs/decisiones.md` cuenta qué se probó y qué se descartó.

@@ -8,6 +8,7 @@
 - [Sesgo](#sesgo)
 - [Diferencias entre cortes](#diferencias-entre-cortes)
 - [Dónde falla](#dónde-falla)
+- [Lo que pronostica](#lo-que-pronostica)
 - [Clasificación](#clasificación)
 - [Cómo contarlo](#cómo-contarlo)
 
@@ -43,7 +44,7 @@ Es el error con signo: −8% significa que en total se predice 8% de menos.
 
 ## Diferencias entre cortes
 
-Mira el error de cada corte, no sólo el promedio. Un corte muy malo suele ser un período especial (feriado, cierre, cambio de sistema). Averigua qué pasó: si se va a repetir, agrégalo como variable; si no, anótalo. No borres el corte para que el promedio mejore.
+Mira el error de cada corte, no sólo el promedio: el resumen dice en cuántos le gana a la línea base, y el reporte los trae uno por uno en «Cómo se midió». Un corte muy malo suele ser un período especial (feriado, cierre, cambio de sistema). Averigua qué pasó: si se va a repetir, agrégalo como variable; si no, anótalo. No borres el corte para que el promedio mejore.
 
 ## Dónde falla
 
@@ -51,6 +52,16 @@ Mira el error de cada corte, no sólo el promedio. Un corte muy malo suele ser u
 - **Por horizonte**: es normal que crezca. Si el último ya no le gana a la línea base, reduce el horizonte prometido.
 - **Casos nuevos**: sin historia, el modelo adivina. Considera una regla simple para ellos y dilo.
 - El reporte agrupa por lo que se **predijo**, no por el valor real. Agrupar por el valor real siempre hace parecer que el modelo subestima los altos, aunque sea perfecto.
+
+## Lo que pronostica
+
+En pronóstico, el reporte y el resumen traen el total de los períodos que vienen, al lado de los últimos reales y de lo que diría la línea base. El error mide el pasado; esto deja ver si lo que sigue tiene sentido:
+
+- ¿El feriado o la temporada que viene sale como los anteriores?
+- ¿Continúa el nivel de las últimas semanas, o da un salto que nadie espera?
+- Los días en que nunca abre nadie salen en cero: los domingos si siempre se cierra, y los que marca una columna de `datos.conocidas_futuro` si las otras veces tampoco hubo movimiento.
+
+Son los totales de un candidato: sirven para decidir si se aprueba. La lista de cada caso sale después, con `mlsas predecir`.
 
 ## Clasificación
 

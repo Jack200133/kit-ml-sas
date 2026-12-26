@@ -278,6 +278,8 @@ def macros(p: Proyecto, conjunto: str, corte: Periodo) -> dict[str, str]:
         "DESDE_AAAAMM": f"{desde.inicio:%Y%m}",
         "HASTA_AAAAMM": corte.aaaamm,
     }
+    if p.es_pronostico:  # hasta dónde traer lo planificado; escrito a mano, un día no coincide
+        valores["HORIZONTE"] = str(p.validacion.horizonte)
     for clave, valor in _parametros(p, conjunto).items():
         nombre = nombre_valido(clave)
         if nombre in consejos.MACROS_DEL_KIT:
@@ -285,7 +287,14 @@ def macros(p: Proyecto, conjunto: str, corte: Periodo) -> dict[str, str]:
                 f"El parámetro {nombre} es del kit y no se puede redefinir.",
                 "Ponle otro nombre en sas.parametros.",
             )
-        valores[nombre] = _valor_macro(nombre, valor)
+        texto = _valor_macro(nombre, valor)
+        if nombre == "HORIZONTE" and texto != valores.get(nombre, texto):
+            raise ErrorConfiguracion(
+                f"sas.parametros dice HORIZONTE: {texto} y validacion.horizonte es "
+                f"{valores[nombre]}.",
+                "Quítalo de sas.parametros: en un pronóstico, el kit pone &HORIZONTE.",
+            )
+        valores[nombre] = texto
     return valores
 
 
@@ -397,6 +406,8 @@ class _Corrida:
     valores: dict[str, str]
     sesion: Sesion
     anotar: Anotar
+    # Hasta dónde llega cada tabla que no trae el corte, y el error que toca si no fue un cierre.
+    sin_corte: list[tuple[Periodo, DatosNoListos]] = field(default_factory=list)
 
     @property
     def libreria(self) -> str:
@@ -412,7 +423,12 @@ class _Corrida:
                 fichas.append(self._reutilizar(paso, registro))
                 continue
             registro.olvidar(self._completo(t) for t in paso.crea)
-            ficha = self._ejecutar(paso, primero=paso is pasos[0])
+            try:
+                ficha = self._ejecutar(paso, primero=paso is pasos[0])
+            except ErrorMLSAS as error:
+                if self.sin_corte:  # que falten los datos del corte es lo primero que hay que decir
+                    raise self.sin_corte[0][1] from error
+                raise
             registro.guardar({self._completo(t): self._huella(paso) for t in paso.crea}, ficha)
             fichas.append(ficha)
             detalle = ", ".join(f"{t} {x['filas']:,} filas" for t, x in ficha["tablas"].items())
@@ -475,6 +491,8 @@ class _Corrida:
                     f"No se puede reutilizar {self._completo(tabla)}: {problema}.",
                     f"Empieza desde el paso {paso.numero:02d} o quita --desde.",
                 )
+        for ultimo, *textos in ficha.get("sin_corte", ()):  # type: ignore[union-attr]
+            self.sin_corte.append((self.p.periodo(ultimo), DatosNoListos(*textos)))
         self.anotar(f"{paso.nombre}: se reutiliza {', '.join(paso.crea)}")
         return {**ficha, "reutilizado": True}  # type: ignore[dict-item]
 
@@ -516,15 +534,18 @@ class _Corrida:
                 f"avisos_permitidos: {reglas}\n{donde}{retomar}",
             )
         tablas = {t: self._exigir_tabla(paso, t, leida, donde) for t in paso.crea}
-        avisos = [f"{r.regla}: {r.linea}" for r in leida.avisos[:20]]
+        avisos, antes = [f"{r.regla}: {r.linea}" for r in leida.avisos[:20]], len(self.sin_corte)
         avisos += self._comprobar(paso, retomar)
-        return {
+        ficha = {
             "archivo": paso.nombre,
             "sha256": _sha(paso.codigo),
             "tablas": tablas,
             "segundos": round(time.monotonic() - reloj, 1),
             "avisos": avisos,
         }
+        if nuevos := self.sin_corte[antes:]:
+            ficha["sin_corte"] = [[str(u), x.mensaje, x.que_hacer] for u, x in nuevos]
+        return ficha
 
     def _guardar_bitacora(self, paso: Paso, definiciones: str, texto: str) -> Path:
         carpeta = self.p.estado / "bitacoras" / self.conjunto / self.corte.etiqueta
@@ -630,12 +651,47 @@ class _Corrida:
                     "casos que predecir.",
                     f"No hay nada que corregir: espera al día siguiente, o usa --corte {ultimo}.",
                 )
-            raise DatosNoListos(
+            por_dia = self.p.es_pronostico and d.frecuencia == "diaria"
+            falta = DatosNoListos(
                 f"{donde[0].upper()}{donde[1:]} llega hasta {ultimo} y el corte es {self.corte}.",
                 f"La fuente todavía no carga ese período. Intenta más tarde o usa --corte {ultimo}."
-                " Si siempre tarda lo mismo, ponlo en produccion.espera_dias.",
+                + (
+                    " Si ese día cerraron, que lo diga una columna de datos.conocidas_futuro, como "
+                    "un feriado, y se tomará como cerrado."
+                    if por_dia
+                    else " Si siempre tarda lo mismo, ponlo en produccion.espera_dias."
+                ),
             )
+            # Si pudo ser un feriado, lo dice la base: hay que seguir hasta tenerla.
+            if not (por_dia and d.conocidas_futuro):
+                raise falta
+            self.sin_corte.append((ultimo, falta))
         return False
+
+    def _exigir_que_cerrara(self, df: pd.DataFrame, propias: dict[str, Any]) -> None:
+        """Si a alguna tabla le falta el corte, la base tiene que decir que fue un cierre."""
+        import pandas as pd
+
+        from .datos import numeros, se_cerro
+
+        d = self.p.datos
+        if not self.sin_corte:
+            return
+        primero, falta = min(self.sin_corte, key=lambda x: x[0].inicio)
+        if d.fecha not in propias or d.objetivo not in propias:
+            raise falta
+        base = pd.DataFrame({d.fecha: _fechas(df[propias[d.fecha]], self.p)})
+        for c in (d.objetivo, *d.conocidas_futuro):
+            if c in propias:
+                base[c] = numeros(df[propias[c]])
+        se_mueve = base[d.objetivo].notna() & (base[d.objetivo] != 0)
+        despues = base[d.fecha] > pd.Timestamp(primero.inicio)
+        if (se_mueve & despues).any() or not se_cerro(d, base, self.corte):
+            raise falta
+        self.anotar(
+            f"El {self.corte} no trae movimiento, igual que los otros días que la base marca así: "
+            "se toma como cerrado."
+        )
 
     def _historia_corta(self, df: pd.DataFrame) -> list[str]:
         """Una fecha escrita a mano en un programa recorta la base sin que nada falle."""
@@ -685,6 +741,7 @@ class _Corrida:
             # La base trae semanas futuras (promociones planeadas): la fecha sola no basta.
             conocidas = df.loc[df[objetivo].notna(), columna]
             self._exigir_corte(conocidas, f"El último dato de {objetivo} en {tabla}")
+        self._exigir_que_cerrara(df, propias)
         return df
 
     def _exigir_llave_unica(self, df: pd.DataFrame, propias: dict[str, Any], tabla: str) -> None:

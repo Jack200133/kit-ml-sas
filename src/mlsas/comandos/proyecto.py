@@ -79,5 +79,7 @@ def _estado(args: argparse.Namespace) -> int:
         )
     else:
         texto += "\n\nTodo en orden."
+    if r["practica"]:
+        texto += f"\n\n{estado.DE_VERDAD}"
     emitir(args, r, texto)
     return 0

@@ -62,6 +62,7 @@ fijas.
 | `&DESDE_AAAAMM`, `&HASTA_AAAAMM` | períodos guardados como número, por ejemplo 202601 |
 | `&CORTE_INI`, `&CORTE_FIN` | primer y último día del período que se está corriendo |
 | `&CORTE` | nombres de tabla que llevan la fecha |
+| `&HORIZONTE` | cuántos períodos se pronostican, para traer también lo que ya se sabe de ellos |
 
 Las fechas ya traen sus comillas: no les agregues otras. También llega como macro lo que escribas en
 `sas.parametros` de `proyecto.yaml`.

@@ -6,6 +6,7 @@ import re
 import shutil
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -195,7 +196,7 @@ def test_los_ejemplos_de_la_skill_pasan_la_revision(abrir):
     valores = extraccion.macros(p, "historia", p.periodo(CORTE["demanda"]))
     valores["CAMBIO_DESCUENTO"] = "'01MAR2026'd"  # la guía dice que va en sas.parametros
     ejemplos = _ejemplos()
-    assert len(ejemplos) == 9
+    assert len(ejemplos) == 12
     for codigo in ejemplos:
         assert extraccion.revisar_codigo(p, codigo, "ejemplo", valores) == []
 
@@ -245,6 +246,117 @@ def test_el_ejemplo_semanal_de_la_skill_cuadra(abrir):
     assert (sin_venta.PRODUCTO, sin_venta.BODEGA, sin_venta.PROMOCION) == ("P1", "B2", 1)
 
 
+def test_el_ejemplo_diario_de_la_skill_cuadra(abrir):
+    """Con sus programas y su YAML: el corte es un feriado y siguen un domingo y otro feriado."""
+    p = abrir("demanda")
+    contenido = yaml.safe_load((p.raiz / config.ARCHIVO).read_text(encoding="utf-8"))
+    contenido["datos"] = _yaml_de_la_guia("frecuencia: diaria")["datos"]
+    contenido["sas"]["historia"] = 100
+    contenido["validacion"] |= {"horizonte": 7, "cortes": 2, "prueba": 1}
+    contenido["linea_base"] = {"metodo": "estacional", "periodo": 7}
+    contenido["modelo"]["candidatos"] = ["lineal"]
+    (p.raiz / config.ARCHIVO).write_text(yaml.safe_dump(contenido), encoding="utf-8")
+    p = config.cargar(p.raiz)
+    (p.raiz / "src/variables.py").write_text(variables.SIN_VARIABLES, encoding="utf-8")
+
+    carpeta = p.ruta("sas", "historia")
+    shutil.rmtree(carpeta)
+    carpeta.mkdir()
+    ventas = _ejemplos()[0].replace(
+        "intnx('week.2', f.FECHA_FACTURA, 0, 'b') as", "f.FECHA_FACTURA as"
+    )
+    ventas = ventas.replace("VENTAS_SEMANA", "VENTAS_DIA").replace("SEMANA", "FECHA")
+    por_dia = [x for x in _ejemplos() if "DWH.CALENDARIO" in x]
+    for numero, codigo in enumerate((ventas, *por_dia), start=1):
+        (carpeta / f"{numero:02d}_paso.sas").write_text(codigo, encoding="utf-8")
+
+    dias = pd.date_range("2025-09-01", "2026-01-31")
+    feriados = pd.to_datetime(["2025-11-03", "2025-12-08", "2025-12-25", "2026-01-01"])
+    abre = dias[(dias.day_of_week != 6) & ~dias.isin(feriados) & (dias < "2025-12-26")]
+    facturas = pd.DataFrame(
+        [
+            (dia, f"P{x}", f"B{b}", cantidad + dia.day_of_week, estado)
+            for dia in abre
+            for x in range(3)
+            for b in range(4)
+            for cantidad, estado in ((8, "A"), (3, "X"))
+        ],
+        columns=["FECHA_FACTURA", "PRODUCTO", "BODEGA", "CANTIDAD", "ESTADO"],
+    )
+    promociones = pd.DataFrame(
+        {
+            "PRODUCTO": ["P1", "P1", "P2"],
+            "DESDE": pd.to_datetime(["2025-12-20", "2025-12-23", "2025-12-29"]),
+            "HASTA": pd.to_datetime(["2025-12-24", "2025-12-27", "2026-01-15"]),
+            "DESCUENTO": [0.10, 0.25, 0.15],
+        }
+    )
+    calendario = pd.DataFrame(
+        {"FECHA": dias, "ES_FERIADO": np.where(dias.isin(feriados), "S", "N")}
+    )
+    corte = p.periodo("2025-12-25")
+    with SesionSimulada.desde_entorno(p) as sesion:
+        for nombre, df in {
+            "VENTAS.FACTURAS_DET": facturas,
+            "VENTAS.PROMOCIONES": promociones,
+            "DWH.CALENDARIO": calendario,
+        }.items():
+            sesion.subir(df, *nombre.split("."))
+        extraccion.extraer(p, "historia", corte, sesion=sesion, anotar=callado)
+    df = pd.read_parquet(p.carpeta_datos("historia", corte) / "base.parquet")
+    vigentes = facturas[
+        (facturas["ESTADO"] == "A") & (facturas["FECHA_FACTURA"] >= df["FECHA"].min())
+    ]
+    assert df["UNIDADES"].sum() == vigentes["CANTIDAD"].sum()
+    assert df["FECHA"].max() == pd.Timestamp("2026-01-01") and len(df) == 12 * 107
+    p1 = df[(df["PRODUCTO"] == "P1") & (df["BODEGA"] == "B0")].set_index("FECHA")["DESCUENTO"]
+    assert p1["2025-12-19":"2025-12-28"].tolist() == [0, *[0.1] * 3, *[0.25] * 5, 0]
+
+    sigue = entrenamiento.entrenar(p, corte).datos["por_venir"]
+    totales = {x["periodo"]: x["modelo"] for x in sigue["periodos"]}
+    assert [x for x, total in totales.items() if total == 0] == ["2025-12-28", "2026-01-01"]
+    assert len(totales) == 7 and sum(x > 50 for x in totales.values()) == 5
+
+
+def test_la_lista_de_la_guia_no_repite_ni_pierde_a_nadie(abrir):
+    """El programa que una persona corre en Enterprise Guide para ponerle nombre a la lista."""
+    guia = recursos.carpeta("plugins/kit-ml-sas/skills/ml-desplegar") / "references"
+    guia = (guia / "usar-predicciones.md").read_text(encoding="utf-8")
+    [programa] = re.findall(r"^ *```sas\n(.*?)^ *```", guia, re.S | re.M)
+    clientes = range(80)
+    predicciones = pd.DataFrame(
+        [
+            (c, mes, (c % 40) / 100 if mes == "2026-05-01" else 0.99)
+            for c in clientes
+            for mes in ("2026-04-01", "2026-05-01")
+        ],
+        columns=["ID_CLIENTE", "CORTE", "PREDICCION"],
+    ).assign(CORTE=lambda x: pd.to_datetime(x["CORTE"]))
+    maestro = pd.DataFrame(
+        [(c, f"Cliente {c}", f"555-{c:04d}") for c in clientes if c != 79 for _ in range(3)],
+        columns=["ID_CLIENTE", "NOMBRE", "TELEFONO"],
+    )
+    with SesionSimulada.desde_entorno(abrir("cancelacion")) as sesion:
+        sesion.subir(predicciones, "TRABAJO", "PREDICCIONES")
+        sesion.subir(maestro, "DWH", "CLIENTES")
+        assert "ERROR" not in sesion.enviar(programa)
+        lista = sesion.leer("WORK", "LISTA")
+    assert list(lista.columns) == ["ID_CLIENTE", "NOMBRE", "TELEFONO", "PREDICCION", "CORTE"]
+    assert len(lista) == 50 and lista["ID_CLIENTE"].is_unique
+    assert set(lista["CORTE"]) == {pd.Timestamp("2026-05-01")}
+    # Hay empates de dos en dos: entran los 25 puntajes más altos, y quien no está en el maestro.
+    assert lista["PREDICCION"].tolist() == [x / 100 for x in range(39, 14, -1) for _ in range(2)]
+    assert lista["ID_CLIENTE"].tolist()[:4] == [39, 79, 38, 78]
+    assert lista.set_index("ID_CLIENTE")["NOMBRE"].isna().sum() == 1
+
+
+def _yaml_de_la_guia(palabra: str) -> dict:
+    guia = recursos.carpeta("plugins/kit-ml-sas/skills/ml-extraer-datos")
+    guia = (guia / "references/programas.md").read_text(encoding="utf-8")
+    [ejemplo] = [x for x in re.findall(r"```yaml\n(.*?)```", guia, re.S) if palabra in x]
+    return yaml.safe_load(ejemplo)
+
+
 def test_el_ejemplo_de_clientes_que_se_van_cuadra(abrir):
     """Con el programa y el YAML de la guía: quien se fue no se pronostica, pero sí se mide."""
     p = abrir("cancelacion")
@@ -272,10 +384,7 @@ def test_el_ejemplo_de_clientes_que_se_van_cuadra(abrir):
     df = pd.read_parquet(p.carpeta_datos("historia", corte) / "base.parquet")
     assert len(df) == 98 * 12 + 7 + 10 and (df["COMPRA"] == 20).all()
 
-    guia = recursos.carpeta("plugins/kit-ml-sas/skills/ml-extraer-datos")
-    guia = (guia / "references/programas.md").read_text(encoding="utf-8")
-    [ejemplo] = [x for x in re.findall(r"```yaml\n(.*?)```", guia, re.S) if "vigencia" in x]
-    ajustes = pronostico.Ajustes(frecuencia="mensual", **yaml.safe_load(ejemplo)["datos"])
+    ajustes = pronostico.Ajustes(frecuencia="mensual", **_yaml_de_la_guia("vigencia")["datos"])
     df.columns = df.columns.str.lower()
     panel = pronostico.Panel(df, ajustes, corte)
     assert not panel.siguen[0, -2] and panel.siguen[1:, -2].all()  # la última es la del futuro

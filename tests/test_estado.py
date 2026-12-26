@@ -12,7 +12,7 @@ import pytest
 import yaml
 from conftest import comparar_con
 
-from mlsas import campeon, config, correr, datos, estado, monitoreo, promocion
+from mlsas import campeon, cli, config, correr, datos, estado, monitoreo, promocion
 from mlsas.errores import DatosNoListos, ErrorConfiguracion, ErrorSAS
 
 HOY = date(2025, 7, 8)  # junio ya cerró y pasó de sobra el margen
@@ -93,7 +93,7 @@ def test_la_practica_no_cuenta_cuando_hay_un_sas_de_verdad(corrido, monkeypatch)
     monkeypatch.setenv("SAS_METODO", "simulado")
     r = estado.revisar(corrido, HOY)
     assert r["practica"] and {x["estado"] for x in r["pasos"][2:]} == {"hecho"}
-    assert all("datos inventados" in r["pasos"][n]["evidencia"] for n in (2, 3))
+    assert all("datos inventados" in r["pasos"][n]["evidencia"] for n in (2, 3, 4))
     monkeypatch.delenv("SAS_METODO")
     r = estado.revisar(corrido, HOY)
     assert not r["practica"]
@@ -105,6 +105,31 @@ def test_la_practica_no_cuenta_cuando_hay_un_sas_de_verdad(corrido, monkeypatch)
     # Lo provisional tampoco puede esperar: con los datos de verdad todavía no se entrena.
     corrido.crudo["caso"]["duenos"] = {"aprueba": "PROVISIONAL: Ana"}
     assert estado.revisar(corrido, HOY)["siguiente"]["paso"] == 1
+
+
+def test_al_practicar_dice_como_pasar_al_sas_de_verdad(corrido, monkeypatch, capsys):
+    _simular_todo(corrido)
+    orden = ["estado", "--proyecto", str(corrido.raiz)]
+    monkeypatch.setenv("SAS_METODO", "simulado")
+    assert cli.principal(orden) == 0 and estado.DE_VERDAD in capsys.readouterr().out
+    monkeypatch.delenv("SAS_METODO")
+    assert cli.principal(orden) == 0 and estado.DE_VERDAD not in capsys.readouterr().out
+
+
+def test_dice_que_falta_la_conexion(crear_proyecto, monkeypatch):
+    """Con los programas listos, «extrae» no ayuda a quien todavía no puede entrar a SAS."""
+    p = crear_proyecto("regresion")
+    shutil.rmtree(p.ruta("datos"))
+    programa = p.ruta("sas", "entrenamiento", "01_base.sas")
+    programa.parent.mkdir(parents=True, exist_ok=True)
+    programa.write_text("/* mlsas */", encoding="utf-8")
+    paso = _paso(p, 3)
+    assert "falta .env" in paso["evidencia"] and "mlsas diagnostico" in paso["siguiente"]
+    monkeypatch.setenv("SAS_HOST", "sas.ejemplo")  # como lo da un servidor
+    assert "mlsas extraer" in _paso(p, 3)["siguiente"]
+    monkeypatch.delenv("SAS_HOST")
+    p.ruta(".env").write_text("SAS_HOST=\n", encoding="utf-8")
+    assert "falta .env" not in _paso(p, 3)["evidencia"]
 
 
 def test_con_un_modelo_real_dejar_la_practica_encendida_se_nota(corrido, monkeypatch):

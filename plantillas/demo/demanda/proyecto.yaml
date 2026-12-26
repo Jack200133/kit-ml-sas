@@ -28,8 +28,6 @@ sas:
   libreria_trabajo: TRABAJO               # única librería donde se crean tablas
   librerias_lectura: [VENTAS, DWH]
   historia: 120                           # semanas que se extraen, contando el corte
-  parametros:
-    HORIZONTE: 4                          # llega a los programas como &HORIZONTE
   conjuntos:
     historia:
       carpeta: sas/historia
@@ -37,7 +35,7 @@ sas:
 
 validacion:
   esquema: origen_movil                   # se prueba varias veces «parado» en una fecha pasada
-  horizonte: 4                            # el mismo valor que HORIZONTE
+  horizonte: 4                            # llega a los programas de SAS como &HORIZONTE
   cortes: 3
   prueba: 1
 

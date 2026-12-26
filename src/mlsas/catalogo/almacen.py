@@ -269,7 +269,11 @@ class Catalogo:
                 "Lo importado se usa cuando SAS confirma qué tablas existen. Sigue con: "
                 "mlsas catalogo escanear LIBRERIA"
             )
-        return "El catálogo está vacío. Empieza con: mlsas catalogo escanear LIBRERIA"
+        return (
+            "El catálogo está vacío. Empieza con: mlsas catalogo escanear LIBRERIA. Si todavía no "
+            "hay conexión con SAS: mlsas catalogo importar DICCIONARIO.xlsx, o escribe la ficha en "
+            "catalogo/tablas/libreria.tabla.md"
+        )
 
     def sugerir(self, buscada: str) -> str:
         if not self.tablas:

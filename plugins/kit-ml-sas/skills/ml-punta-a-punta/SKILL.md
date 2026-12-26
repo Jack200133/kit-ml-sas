@@ -16,6 +16,7 @@ Lleva el proyecto un paso adelante cada vez. Lo hecho vive en archivos, no en la
 1. **Ubícate.** En la carpeta del proyecto corre `mlsas estado`. Muestra los ocho pasos con su evidencia y, al final, qué sigue y con qué skill.
    - Sin `proyecto.yaml`, el proyecto no existe todavía: empieza por `ml-definir-caso`.
    - Si no existe el comando `mlsas`, instálalo con `ml-preparar-proyecto`.
+   - Si arriba dice «Datos inventados» y la persona cree que es su SAS, díselo antes de seguir: todo lo que salga es un ensayo.
    - Lee `docs/decisiones.md`: dice qué se probó y por qué se descartó.
 2. **Dilo en una frase**: en qué va, qué sigue y qué necesitas de la persona.
 3. **Usa la skill de ese paso** y termínalo antes de abrir otro.

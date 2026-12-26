@@ -38,7 +38,7 @@ CAMPOS = {
     "columnas": ("columna", "tipo", "largo", "formato", "etiqueta", "desde"),
     "periodos": ("periodo", "filas"),
     "perfil": ("columna", "corte", "vacios", "distintos", "valores", "p10", "p50", "p90"),
-    "pruebas": ("prueba", "corte", "resultado", "fecha"),
+    "pruebas": ("prueba", "detalle", "corte", "resultado", "fecha"),
 }
 CAMBIOS = "# Cambios del catálogo"
 _DEL_ESCANEO = ("escaneado", "cambio_estructura", "ausente")

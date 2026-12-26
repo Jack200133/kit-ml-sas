@@ -625,7 +625,8 @@ def _cuerpo(p: Proyecto, version: str, motivo: str) -> str:
             partes.append(re.sub(r"^# ", "## ", texto, flags=re.MULTILINE))
     if motivo:
         partes.insert(0, f"**Motivo:** {motivo}")
-    if por_que := por_que_no_cumple(p, campeon.ficha_candidato(p, version)):
+    ficha = campeon.ficha_candidato(p, version)
+    if por_que := por_que_no_cumple(p, ficha):
         # El reporte se escribió al entrenar: si lo acordado cambió, ahí todavía dice que cumple.
         partes.insert(0, f"**Ojo: hoy no cumple lo acordado en proyecto.yaml:** {por_que}.")
     partes.append(
@@ -633,8 +634,14 @@ def _cuerpo(p: Proyecto, version: str, motivo: str) -> str:
         "- [ ] El resultado tiene sentido para el negocio, no sólo en el promedio.\n"
         "- [ ] Ninguna variable usa información que no existe al momento de predecir.\n"
         "- [ ] Los segmentos donde falla son aceptables.\n"
-        "- [ ] Se sabe quién lo usa y qué hacer si empieza a fallar.\n\n"
-        "Aprobar y unir este cambio pone el modelo en producción."
+        "- [ ] Se sabe quién lo usa y qué hacer si empieza a fallar.\n"
+        "- [ ] Lo revisó alguien distinto de quien lo entrenó. Quién: \n\n"
+        + (
+            "**Es una práctica.** Aprobarlo sirve para ensayar este paso; con tu SAS no corre. "
+            "Para usarlo de verdad, extrae de ahí, entrena otra vez y propón ese modelo."
+            if ficha and ficha.get("datos_simulados")
+            else "Aprobar y unir este cambio pone el modelo en producción."
+        )
     )
     return "\n\n".join(partes) + "\n"
 

@@ -333,7 +333,8 @@ class _Revision:
             )
         for prueba in self.catalogo.leer(f.tabla, "pruebas"):
             repite = prueba["prueba"] == "clave" and "SE REPITE" in prueba["resultado"]
-            if repite and not f.sin_clave:
+            # Con --clave se prueban otras: que se repita una de ésas no dice nada de la ficha.
+            if repite and set(prueba.get("detalle", "").split(" + ")) == set(f.clave):
                 self.aviso(
                     f"en el perfil de {prueba['corte']} la clave {prueba['resultado']}",
                     "Busca qué columna falta en clave. Si no la hay, escribe clave: ninguna.",

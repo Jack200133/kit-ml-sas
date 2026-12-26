@@ -61,12 +61,24 @@ def leer(p: Proyecto) -> dict[str, Any] | None:
 def exigir(p: Proyecto) -> dict[str, Any]:
     ficha = leer(p)
     if ficha is None:
-        raise ErrorModelo(
-            "Todavía no hay un modelo aprobado para producción.",
-            "Entrena (mlsas entrenar), revisa el reporte y pide la aprobación: "
-            "mlsas proponer VERSION",
-        )
+        raise ErrorModelo("Todavía no hay un modelo aprobado para producción.", _sin_aprobar(p))
     return ficha
+
+
+def _sin_aprobar(p: Proyecto) -> str:
+    candidatos = sorted(p.ruta("modelos", "candidatos").glob("*/ficha.json"))
+    if not candidatos:
+        return (
+            "Entrena (mlsas entrenar), revisa el reporte y pide la aprobación: "
+            "mlsas proponer VERSION"
+        )
+    version = candidatos[-1].parent.name
+    trae = ", que ya trae los totales por venir" if p.es_pronostico else ""
+    return (
+        f"Enseña a quien aprueba el reporte del candidato{trae}: "
+        f"reportes/entrenamiento/{version}/reporte.html. Si está de acuerdo: "
+        f"mlsas proponer {version}"
+    )
 
 
 def cargar(p: Proyecto) -> tuple[Modelo, dict[str, Any]]:

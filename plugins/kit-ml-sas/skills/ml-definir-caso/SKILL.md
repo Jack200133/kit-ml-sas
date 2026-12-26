@@ -29,7 +29,9 @@ Las preguntas completas, con ejemplos de respuestas y un `proyecto.yaml` lleno, 
 | ¿Cuánto vale algo que no tiene su propia historia? Lo que venderá una tienda nueva | `regresion` | cada caso en cada corte |
 | ¿Qué tan probable es que ocurra? | `clasificacion` | cada caso en cada corte, objetivo 0 o 1 |
 
-Si aún no hay carpeta, créala ahora: `mlsas nuevo mi-proyecto --tipo pronostico` (detalles en `ml-preparar-proyecto`). El tipo decide cómo son `proyecto.yaml`, `src` y `sas`. Si resultó ser otro, crea una carpeta nueva con el correcto y pasa `docs` y `catalogo`; el `.env` lo copia la persona.
+Si aún no hay carpeta, créala ahora: `mlsas nuevo mi-proyecto --tipo pronostico` (detalles en `ml-preparar-proyecto`). Un pronóstico nace semanal: si es por día o por mes, agrega `--frecuencia diaria` o `mensual`, porque de ahí salen la historia, el ciclo y el horizonte.
+
+El tipo decide cómo son `proyecto.yaml`, `src` y `sas`. Si resultó ser otro, repite `mlsas nuevo . --tipo ...` con el correcto: mientras nadie haya escrito ahí, lo cambia en la misma carpeta. Si ya hay trabajo, el comando lo dice: crea otra carpeta, pasa `docs`, `catalogo` y `sas/referencia`, y que la persona copie su `.env`.
 
 ## 3. Escribe el acuerdo en `proyecto.yaml`
 
