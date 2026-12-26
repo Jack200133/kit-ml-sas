@@ -288,7 +288,7 @@ def test_gancho_y_mcp_en_su_formato(proyecto):
     assert "mlsas gancho" in gancho["bash"] and "mlsas gancho" in gancho["powershell"]
 
     assert leer(".mcp.json")["mcpServers"]["mlsas"]["args"] == ["mcp"]
-    assert leer(".vscode/mcp.json")["servers"]["mlsas"]["command"] == "mlsas"
+    assert not (proyecto / ".vscode").exists()  # VS Code también lee .mcp.json
     codex = tomllib.loads((proyecto / ".codex/config.toml").read_text("utf-8"))
     assert codex["mcp_servers"]["mlsas"]["args"] == ["mcp"]
     assert {"SAS_CLAVE", "JAVA_HOME"} <= set(codex["mcp_servers"]["mlsas"]["env_vars"])
@@ -304,7 +304,6 @@ CON_COSAS = {
     },
     ".codex/hooks.json": {"hooks": {"PreToolUse": [OTRO_GANCHO]}},
     ".mcp.json": {"mcpServers": OTRO_SERVIDOR},
-    ".vscode/mcp.json": {"inputs": [], "servers": OTRO_SERVIDOR},
 }
 
 
@@ -327,8 +326,8 @@ def test_fusiona_sin_borrar_lo_que_hay(proyecto, sangria):
         "mlsas",
     ]
     assert ajustes["hooks"]["Stop"] == [{"hooks": []}]
-    for ruta, lista in ((".mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
-        assert set(json.loads((proyecto / ruta).read_text("utf-8"))[lista]) == {"otro", "mlsas"}
+    servidores = json.loads((proyecto / ".mcp.json").read_text("utf-8"))["mcpServers"]
+    assert set(servidores) == {"otro", "mlsas"}
     texto = (proyecto / ".codex/config.toml").read_text("utf-8")
     assert texto.startswith(toml)
     assert set(tomllib.loads(texto)["mcp_servers"]) == {"otro", "mlsas"}
@@ -356,7 +355,7 @@ def test_quita_solo_su_gancho_aunque_comparta_grupo(proyecto):
     [
         (".claude/settings.json", '{\n  // comentario\n  "a": 1\n}\n', "PreToolUse"),
         (".claude/settings.json", '{"hooks": []}', "PreToolUse"),
-        (".vscode/mcp.json", '{"servers": {}, }', "servers"),
+        (".mcp.json", '{"mcpServers": {}, }', "mcpServers"),
         (".mcp.json", "[]", "mcpServers"),
         (".codex/config.toml", "esto no es toml\n", "TOML"),
         (".codex/config.toml", "mcp_servers = {}\n", "agrégalo tú"),
@@ -499,6 +498,16 @@ def test_avisa_si_el_agente_no_va_a_encontrar_el_comando(proyecto, monkeypatch):
     assert any(
         "no encuentra el comando" in a for a in instalador.instalar(proyecto, mcp=True).avisos
     )
+
+
+def test_avisa_que_el_agente_necesita_el_entorno_activado(proyecto, monkeypatch, tmp_path):
+    monkeypatch.setattr(instalador.sys, "prefix", str(tmp_path / ".venv"))
+    monkeypatch.setattr(instalador.sys, "executable", str(tmp_path / ".venv/bin/python"))
+    for carpeta, avisa in ((".venv/bin", True), ("de-uv/bin", False)):
+        comando = str(tmp_path / carpeta / "mlsas")
+        monkeypatch.setattr(instalador.shutil, "which", lambda _, c=comando: c)
+        avisos = instalador.instalar(proyecto, gancho=True).avisos
+        assert any("entorno activado" in a for a in avisos) == avisa
 
 
 def test_avisa_si_codex_va_a_cortar_agents_md(proyecto):

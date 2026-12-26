@@ -1,0 +1,5 @@
+# El modelo se comprueba por su huella: git no debe cambiarle ni un byte.
+*.joblib binary
+*.parquet binary
+# Windows cambia el fin de línea, y con eso un .sh no corre en Linux.
+*.sh text eol=lf

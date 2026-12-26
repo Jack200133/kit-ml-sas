@@ -14,8 +14,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .. import recursos
 from ..config import Proyecto
 from ..errores import ErrorConfiguracion
+from .texto import escribir, leer_texto
 
 VARIABLE = "MLSAS_CATALOGO"
 
@@ -60,3 +62,15 @@ def de_escritura(p: Proyecto | None) -> Path:
 def no_encontradas(p: Proyecto | None) -> list[Path]:
     """Carpetas configuradas que no están: una unidad de red sin conectar, un repo sin clonar."""
     return [ruta for ruta in _configuradas(p) if not ruta.is_dir()]
+
+
+def crear(carpeta: Path) -> list[Path]:
+    """Prepara un catálogo vacío. Devuelve lo que creó; lo que ya existe no se toca."""
+    creados = []
+    for modelo in sorted(recursos.carpeta("plantillas/proyecto/catalogo").glob("*.md")):
+        destino = carpeta / modelo.name
+        if not destino.exists():
+            escribir(destino, leer_texto(modelo))
+            creados.append(destino)
+    (carpeta / "tablas").mkdir(parents=True, exist_ok=True)
+    return creados

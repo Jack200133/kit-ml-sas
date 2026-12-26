@@ -456,7 +456,7 @@ def como_texto(d: dict[str, Any]) -> str:
     if d["copia_de_texto"]:
         bloques.append(
             f"El texto quedó en {d['copia_de_texto']}. Pide al agente que lo lea y proponga "
-            "notas en importado/propuestas/, cada una con su cita literal."
+            "qué anotar en cada ficha, citando la frase del documento que lo respalda."
         )
     bloques += d["avisos"]
     if "campos" in d and not d["confirmado"]:

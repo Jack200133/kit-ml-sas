@@ -61,11 +61,11 @@ Es mejor que `.env` en la computadora de una persona: la clave queda en su carpe
 
    En macOS o Linux: `chmod 600 ~/.authinfo`.
 
-Trampas del formato: sin renglones vacíos antes, sin comillas, sin espacios en la clave, y guardado como UTF-8 sin BOM. Si Windows le agregó `.txt` al nombre, no se encuentra: activa «Extensiones de nombre de archivo» en el Explorador para verlo.
+Trampas del formato: la clave va sin comillas y, si tiene acentos, el archivo se guarda en UTF-8. Con `SAS_METODO=cfg` lo lee saspy, que es más estricto: sin renglones vacíos antes, sin espacios en la clave y sin BOM. Si Windows le agregó `.txt` al nombre, no se encuentra: activa «Extensiones de nombre de archivo» en el Explorador para verlo.
 
 ## Varios servidores
 
-Si el puerto atiende a varios servidores lógicos, SAS responde que el usuario o la clave no sirven aunque estén bien. Indica cuál con `SAS_APPSERVER`, por ejemplo `SASApp - Workspace Server`.
+Si el puerto atiende a varios servidores lógicos, SAS responde que el usuario o la clave no sirven aunque estén bien. Con `iom`, indica cuál en `SAS_APPSERVER`, por ejemplo `SASApp - Workspace Server`.
 
 ## Ya tengo un sascfg_personal.py
 

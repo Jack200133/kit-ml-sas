@@ -1,0 +1,28 @@
+# Claves y datos de conexión
+.env
+.env.*
+!.env.example
+.authinfo
+_authinfo
+sascfg_personal.py
+
+# Datos y lo que producen los comandos
+datos/
+reportes/
+modelos/candidatos/
+modelos/anteriores/
+.mlsas/
+
+# Un proyecto de Enterprise Guide guarda usuarios, servidores y a veces claves
+*.egp
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Ajustes de una sola persona
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

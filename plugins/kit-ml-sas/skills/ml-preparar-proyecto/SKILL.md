@@ -27,10 +27,11 @@ mlsas nuevo mi-proyecto --tipo pronostico
 ```
 
 - `--tipo`: `pronostico`, `regresion` o `clasificacion`. Si todavía no está claro, pasa antes por `ml-definir-caso`.
-- Sobre un repositorio que ya existe: entra a la carpeta y usa `mlsas nuevo . --tipo ...`. No reemplaza archivos; al final dice cuáles dejó como estaban. Revísalos con la persona, sobre todo `.gitignore` y `AGENTS.md`.
+- Sobre un repositorio que ya existe: entra a la carpeta y usa `mlsas nuevo . --tipo ...`. No reemplaza archivos; al final dice cuáles dejó como estaban. Con código 3 hay algo que arreglar, por ejemplo un `.gitignore` que dejaría subir claves: haz lo que dice cada `[AVISO]` y repite el comando.
+- Inicia git en la rama `main`, sin hacer commits, y copia las skills y los subagentes para Claude Code, Codex y Copilot. Con `--arneses claude` (o los que use el equipo) copia sólo esos.
 - Con `--simular` sólo muestra lo que haría.
 
-Si la persona usa más de un agente, o entra alguien nuevo, `mlsas instalar --simular` muestra qué skills y subagentes copiaría para Claude Code, Codex y Copilot; sin `--simular`, los copia. Se versionan en git para que todo el equipo tenga los mismos.
+Las skills se versionan en git para que todo el equipo tenga las mismas. Para sumar otro agente o ponerlas al día después, `mlsas instalar` (con `--simular` sólo muestra qué haría).
 
 ## 3. Claves fuera del repositorio
 

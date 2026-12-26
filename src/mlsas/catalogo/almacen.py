@@ -235,10 +235,10 @@ class Catalogo:
                     "Escribe el nombre con su librería.",
                 )
         raise ErrorConfiguracion(
-            f"No hay ninguna tabla {buscada} en el catálogo.", self._sugerir(buscada)
+            f"No hay ninguna tabla {buscada} en el catálogo.", self.sugerir(buscada)
         )
 
-    def _sugerir(self, buscada: str) -> str:
+    def sugerir(self, buscada: str) -> str:
         if not self.tablas:
             return "El catálogo está vacío. Empieza con: mlsas catalogo escanear LIBRERIA"
         cortos: dict[str, str] = {}

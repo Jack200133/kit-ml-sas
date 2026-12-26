@@ -397,8 +397,8 @@ def _un_mes(mes: int, c: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
     # Primero se decide quién se va, con lo que vivió hasta el mes pasado.
     aniversario = (antiguedad % 12 <= 1) & (antiguedad >= 11)
     riesgo = (
-        -4.35 - 0.95 * c["animo"] + 0.75 * c["quejas"].clip(upper=3)
-        + 0.8 * (mes - c["alza"] <= 2) + 0.35 * (c["plan"] == 0) + 0.3 * (c["canal"] == 2)
+        -4.9 - 1.8 * c["animo"] + 0.9 * c["quejas"].clip(upper=3)
+        + 1.1 * (mes - c["alza"] <= 2) + 0.35 * (c["plan"] == 0) + 0.3 * (c["canal"] == 2)
         + 0.7 * aniversario + 0.5 * antiguedad.between(1, 3)
     )  # fmt: skip
     se_va = (azar.random(n) < 1 / (1 + np.exp(-riesgo))) & (antiguedad >= 1)
@@ -408,10 +408,10 @@ def _un_mes(mes: int, c: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
         cuota=np.where(sube, (c["cuota"] * 1.08).round(2), c["cuota"]),
         alza=np.where(sube, mes, c["alza"]),
     )
-    quejas = azar.poisson(np.exp(-2.6 - 0.45 * c["animo"] + 0.9 * sube))
-    c["animo"] = 0.82 * c["animo"] - 0.28 * quejas + azar.normal(0.03, 0.42, n)
+    quejas = azar.poisson(np.exp(-2.4 - 0.7 * c["animo"] + 0.9 * sube))
+    c["animo"] = 0.85 * c["animo"] - 0.28 * quejas + azar.normal(0.04, 0.38, n)
     c["quejas"] = quejas + (c["quejas"] > 0)
-    horas = c["uso"] * np.exp(0.45 * c["animo"] + azar.normal(0, 0.18, n))
+    horas = c["uso"] * np.exp(0.8 * c["animo"] + azar.normal(0, 0.15, n))
     horas *= np.where(se_va, 0.4, 1.0)
     c = c.assign(horas=horas, estado=np.where(se_va, "C", "A"))
 

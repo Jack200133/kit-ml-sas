@@ -63,7 +63,7 @@ Si algo falla a la mitad, la salida anterior queda intacta: cada archivo se escr
 | Módulos de `src/mlsas/` | Qué hacen |
 |---|---|
 | `config`, `periodos`, `estado` | `proyecto.yaml`, semanas y meses, y en qué paso va el proyecto |
-| `sas/` | la sesión (`sesion`, `conexion`, `trabajador`, `simulador`) y la revisión de programas (`guardia`, `consejos`, `bitacora`) |
+| `sas/` | la sesión (`sesion`, `conexion`, `trabajador`, `directa`, `simulador`) y la revisión de programas (`guardia`, `consejos`, `bitacora`) |
 | `catalogo/` | fichas de tablas: escanear, importar, buscar, y comparar un programa con ellas |
 | `extraccion`, `datos`, `variables` | de SAS a Parquet, con su manifiesto, y de ahí a las variables del modelo |
 | `validacion`, `pronostico`, `tabular`, `estimadores`, `metricas`, `entrenamiento` | cortes, candidatos y medición |

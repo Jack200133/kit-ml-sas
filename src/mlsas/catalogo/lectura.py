@@ -12,7 +12,7 @@ from ..config import Proyecto
 from . import automatico, corte, ficha, sensibles
 from .almacen import Catalogo, Columna
 from .nombres import separar
-from .texto import como_lista, plano, recortar, una_linea
+from .texto import plano, recortar, una_linea
 
 LIMITE = 7600  # caracteres de «ver»: unos 2,300 tokens en español
 MAXIMO_COLUMNAS = 200  # por encima, la salida de un comando se corta en algunos agentes
@@ -192,7 +192,7 @@ def _como_leerla(d: dict[str, Any]) -> list[str]:
     a = d["actualizacion"]
     partes = [
         str(a["frecuencia"]) if a.get("frecuencia") else "",
-        f"lista el {a['disponible']}" if a.get("disponible") else "",
+        f"queda lista: {a['disponible']}" if a.get("disponible") else "",
         f"historia desde {a['historia_desde']}" if a.get("historia_desde") else "",
         {
             "si": "OJO: corrige los meses anteriores",
@@ -297,8 +297,3 @@ def columnas_como_texto(d: dict[str, Any]) -> str:
         libreria = separar(d["tabla"])[0]
         lineas.append(f"Sin columnas: escanea la librería con mlsas catalogo escanear {libreria}")
     return "\n".join(lineas)
-
-
-def lista_de_cruces(f: ficha.Ficha) -> list[dict[str, Any]]:
-    """Los cruces bien formados de una ficha."""
-    return [c for c in como_lista(f.meta.get("cruces")) if isinstance(c, dict) and c.get("con")]

@@ -89,6 +89,7 @@ sensibilidad:
   prohibidas: [NOMBRE_CLIENTE, NUM_DOCUMENTO]
   cuidado: [DESCUENTO]
 responsable: "equipo de datos comerciales"
+verified: [{by: "human:usuario", at: "2026-12-03"}]
 stale_after: "2027-06-30"
 ---
 

@@ -206,7 +206,7 @@ def normalizar_fechas(serie: pd.Series, frecuencia: str, inicio_semana: str = "l
     if frecuencia == "mensual":
         fechas = fechas - pd.to_timedelta(fechas.dt.day - 1, unit="D")
     elif frecuencia == "semanal":
-        dia = fechas.dt.weekday
+        dia = fechas.dt.day_of_week
         corrimiento = dia if inicio_semana == "lunes" else (dia + 1) % 7
         fechas = fechas - pd.to_timedelta(corrimiento, unit="D")
     return fechas.astype("datetime64[ns]").rename(serie.name)

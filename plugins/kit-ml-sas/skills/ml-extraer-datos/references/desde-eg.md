@@ -8,11 +8,11 @@ Muchas veces el proceso ya existe en un `.egp`. Sirve como **fuente de conocimie
 mlsas egp C:\ruta\proyecto.egp
 ```
 
-Lee el archivo sin abrir SAS ni Enterprise Guide y deja en `sas/referencia/` un `.sas` por tarea, en orden, y un `INDICE.md`. Quita rutas de usuario y claves codificadas. El índice dice cómo terminó cada tarea la última vez y qué pasos son manuales.
+Lee el archivo sin abrir SAS ni Enterprise Guide y deja en `sas/referencia/<proyecto>/` un `.sas` por tarea, en orden, y un `INDICE.md`. Con `--solo-ver` sólo muestra la lista. Quita rutas de usuario y claves codificadas. La lista dice cómo terminó cada tarea la última vez y qué pasos son manuales.
 
 El `.egp` no se sube al repositorio: guarda nombres de personas, equipos y a veces claves codificadas. El `.gitignore` del proyecto ya lo excluye.
 
-## 2. Leer el índice antes que el código
+## 2. Leer la lista antes que el código
 
 | Marca | Qué significa para ti |
 |---|---|

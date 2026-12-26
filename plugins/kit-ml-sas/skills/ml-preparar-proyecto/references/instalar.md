@@ -57,10 +57,10 @@ Cambia `PROPIETARIO` por la cuenta donde está el kit. Extras, separados por com
 
 ## Sin acceso a internet
 
-En una computadora con internet, el mismo sistema operativo y la misma versión de Python:
+En una computadora con internet, git, el mismo sistema operativo y la misma versión de Python:
 
 ```bash
-python -m pip download --dest paquetes "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
+python -m pip wheel --wheel-dir paquetes "kit-ml-sas[sas] @ git+https://github.com/PROPIETARIO/kit-ml-sas"
 ```
 
 Copia la carpeta y, en la otra computadora:
@@ -69,12 +69,14 @@ Copia la carpeta y, en la otra computadora:
 python -m pip install --no-index --find-links paquetes "kit-ml-sas[sas]"
 ```
 
+No uses `pip download`: guarda el kit sin preparar y para instalarlo volvería a hacer falta internet.
+
 ## Si algo falla
 
 | Mensaje | Qué hacer |
 |---|---|
-| `mlsas` no se reconoce como comando | activa el entorno, o usa `python -m mlsas` |
+| `mlsas` no se reconoce como comando | activa el entorno o usa su ruta completa: `.venv\Scripts\python -m mlsas` en Windows, `.venv/bin/python -m mlsas` en macOS y Linux. Para que el agente lo encuentre, ábrelo desde una terminal con el entorno activado |
 | `requires a different Python` | la versión es menor a 3.11: instala otra y crea de nuevo `.venv` |
 | `Failed building wheel` | casi siempre es una versión de Python demasiado nueva para algún paquete: usa 3.12 |
 | `lightgbm`: falta `vcomp140.dll` o `lib_lightgbm.dll` | instala Microsoft Visual C++ Redistributable (x64), o quita `lightgbm` de `modelo.candidatos` |
-| `git` no encontrado al instalar | instala git, o descarga el kit como ZIP e instala la carpeta: `python -m pip install ".\kit-ml-sas[sas]"` |
+| `git` no encontrado al instalar | instala git, o descarga el kit como ZIP desde GitHub, extráelo e instala la carpeta: `python -m pip install ".\kit-ml-sas-main[sas]"` |

@@ -1,0 +1,54 @@
+# Proyecto de práctica: un servicio por suscripción quiere saber qué clientes van a cancelar.
+# Los datos son inventados. Este archivo dice qué se predice, con qué datos y cómo se mide.
+
+caso:
+  nombre: demo-cancelacion
+  tipo: clasificacion
+  descripcion: Probabilidad de que un cliente activo cancele en los próximos 2 meses.
+  decision: A qué clientes llamar cada mes para ofrecerles ayuda antes de que se vayan.
+  poblacion: Clientes activos al cierre del mes.
+  duenos:
+    negocio: Atención al cliente
+    tecnico: Analítica
+    aprueba: Gerencia de servicio
+
+datos:
+  entidad: [id_cliente]
+  fecha: mes                              # el primer día del mes que ya cerró
+  frecuencia: mensual
+  objetivo: cancela                       # 1 si canceló en los 2 meses siguientes
+  categoricas: [plan, canal_alta]
+  maduracion: 2                           # hay que esperar 2 meses para saber qué pasó
+
+sas:
+  libreria_trabajo: TRABAJO               # única librería donde se crean tablas
+  librerias_lectura: [DWH, VENTAS]
+  historia: 24                            # meses que se extraen, contando el corte
+  parametros:
+    MESES_OBJETIVO: 2                     # llega a los programas como &MESES_OBJETIVO
+  conjuntos:
+    historia:
+      carpeta: sas/historia
+      tabla: BASE
+
+validacion:
+  esquema: fuera_de_tiempo                # se entrena con el pasado y se mide en meses posteriores
+  cortes: 3
+  prueba: 3
+
+metrica:
+  principal: auc                          # 0.50 es adivinar; 1.00 es ordenar perfecto
+  aceptable: 0.70
+  alerta: 0.65
+  secundarias: [lift_10, brier]
+
+linea_base:
+  metodo: tasa                            # a todos la misma probabilidad: la tasa histórica
+
+modelo:
+  candidatos: [hgb, lineal]
+  semilla: 42
+
+produccion:
+  espera_dias: 1                          # el cierre de mes queda listo el día 1 por la noche
+  tabla_sas: TRABAJO.RIESGO_CANCELACION

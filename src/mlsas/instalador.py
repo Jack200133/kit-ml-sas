@@ -9,7 +9,7 @@ skills       ``.claude/skills``         ``.agents/skills``      ``.agents/skills
 subagentes   ``.claude/agents``         ``.codex/agents``       ``.github/agents``
 reglas       ``CLAUDE.md`` y AGENTS.md  ``AGENTS.md``           ``AGENTS.md``
 gancho       ``.claude/settings.json``  ``.codex/hooks.json``   ``.github/hooks/mlsas.json``
-MCP          ``.mcp.json``              ``.codex/config.toml``  ``.mcp.json``, ``.vscode/mcp.json``
+MCP          ``.mcp.json``              ``.codex/config.toml``  ``.mcp.json``
 ===========  =========================  ======================  ===================================
 
 Unos archivos son **propios**: el kit los escribe enteros. Otros son **compartidos** (``AGENTS.md``
@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -319,8 +320,9 @@ class _Gancho(_Json):
 
     def quitar(self, texto: str) -> str:
         datos, _, otros = self._separar(texto)
-        ganchos = {k: v for k, v in datos["hooks"].items() if k != "PreToolUse"}
-        datos["hooks"] = {**ganchos, "PreToolUse": otros} if otros else ganchos
+        datos["hooks"]["PreToolUse"] = otros
+        if not otros:
+            del datos["hooks"]["PreToolUse"]
         if not datos["hooks"]:
             del datos["hooks"]
         return self._volcar(datos, texto)
@@ -365,7 +367,6 @@ def _compartidos(instalado: Instalado) -> list[tuple[_Parte, bool]]:
         (_Gancho(".claude/settings.json", d / "claude-ganchos.json"), "claude" in gancho),
         (_Gancho(".codex/hooks.json", d / "codex-ganchos.json"), "codex" in gancho),
         (_Servidor(".mcp.json", d / "mcp.json"), bool(mcp & {"claude", "copilot"})),
-        (_Servidor(".vscode/mcp.json", d / "vscode-mcp.json"), "copilot" in mcp),
         (_ServidorCodex(".codex/config.toml", d / "codex-mcp.toml"), "codex" in mcp),
     ]
 
@@ -714,12 +715,19 @@ def _avisos(r: Resultado, usuario: bool) -> list[str]:
             "También las tienes en tu carpeta personal, y Codex las va a mostrar dos veces. Para "
             "quitar esas: mlsas instalar --usuario --quitar"
         )
-    if (r.instalado["gancho"] or r.instalado["mcp"]) and shutil.which("mlsas") is None:
-        avisos.append(
-            "Esta terminal no encuentra el comando mlsas y el agente tampoco lo va a encontrar: "
-            "así no funcionan ni el gancho ni el servidor MCP. Si usaste uv, corre "
-            "uv tool update-shell y abre otra terminal."
-        )
+    if r.instalado["gancho"] or r.instalado["mcp"]:
+        comando = shutil.which("mlsas")
+        if comando is None:
+            avisos.append(
+                "Esta terminal no encuentra el comando mlsas y el agente tampoco lo va a "
+                "encontrar: así no funcionan ni el gancho ni el servidor MCP. Si está en .venv, "
+                "activa ese entorno; si usaste uv, corre uv tool update-shell y abre otra terminal."
+            )
+        elif sys.prefix != sys.base_prefix and Path(comando).parent == Path(sys.executable).parent:
+            avisos.append(
+                "mlsas está en el entorno de este proyecto. Abre el agente desde una terminal con "
+                "el entorno activado; si no, no funcionan ni el gancho ni el servidor MCP."
+            )
     if "codex" in para and len(_leer(r.carpeta / "AGENTS.md") or b"") > 32 * 1024:
         avisos.append(
             "AGENTS.md pasa de 32 KB. Codex sólo lee el comienzo y las reglas del kit van al "
@@ -744,8 +752,11 @@ def _siguientes(r: Resultado, usuario: bool) -> list[str]:
             paso += " En /hooks, aprueba el gancho: hasta entonces no corre, y Codex no lo dice."
         pasos.append(paso)
     if "copilot" in para:
-        abre = "" if usuario else " En VS Code, abre la carpeta y responde que confías en ella."
-        pasos.append(f"GitHub Copilot: en la terminal, copilot skill list las muestra.{abre}")
+        paso = "GitHub Copilot: en la terminal, copilot skill list las muestra."
+        if not usuario:
+            paso += " Ahí y en VS Code, responde que confías en la carpeta"
+            paso += ": sin eso no corre el gancho." if "copilot" in gancho else "."
+        pasos.append(paso)
     if not usuario:
         pasos.append("Guarda en git los archivos nuevos: así todo el equipo trabaja con lo mismo.")
     return pasos

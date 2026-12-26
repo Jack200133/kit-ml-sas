@@ -36,7 +36,9 @@ Con corte 2026-01, frecuencia mensual e historia de 24:
 | `&CORTE_INI`, `&CORTE_FIN` | `'01JAN2026'd`, `'31JAN2026'd` | primer y último día del corte |
 | `&CORTE` | `202601` | nombres de tabla: `DWH.CLIENTES_&CORTE` |
 
-Las que son fechas ya traen comillas. No las encierres entre comillas ni las redefinas.
+Las que son fechas ya traen comillas. No las encierres entre comillas ni las redefinas. `mlsas extraer --solo-revisar` termina con estos valores, listos para copiar y probar un programa en Enterprise Guide.
+
+El SAS simulado del demo sólo entiende `PROC SQL`: los ejemplos con pasos `DATA` corren en SAS de verdad.
 
 ## Ejemplo 1: base de un pronóstico semanal
 

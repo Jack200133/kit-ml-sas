@@ -1,0 +1,91 @@
+# El acuerdo del proyecto: qué se predice, con qué datos y cómo se sabrá si sirve.
+#
+# Falta completar lo que dice PENDIENTE o está vacío: son decisiones de una persona.
+# Lo demás ya trae un valor razonable. Para ver qué falta:  mlsas caso
+# Los nombres de columnas van en minúsculas, aunque en SAS se vean en mayúsculas.
+# Aquí no se escriben usuarios ni claves: van en .env
+
+# --- 1. El caso -------------------------------------------------------------------------
+caso:
+  nombre: "{{nombre}}"
+  tipo: {{tipo}}
+  decision: PENDIENTE             # qué se decide con el número. Ejemplo: qué precio ofrecer
+  descripcion: PENDIENTE          # una frase: qué se predice, por cada qué y para cuándo
+  poblacion: ""                   # quién entra y quién queda fuera (cuentas cerradas, etc.)
+  duenos:
+    negocio: PENDIENTE            # quién usa el resultado
+    tecnico: PENDIENTE            # quién lo mantiene
+    aprueba: PENDIENTE            # quién autoriza cambiar el modelo; mejor si no es quien lo hizo
+
+# --- 2. La tabla con la que se aprende: una fila por caso y período -------------------------
+datos:
+  entidad: []                     # PENDIENTE: qué identifica cada caso. Ejemplo: [id_cliente]
+  fecha: PENDIENTE                # columna con la fecha del período. Ejemplo: mes
+  frecuencia: {{frecuencia}}             # diaria, semanal o mensual
+  inicio_semana: lunes            # lunes o domingo; sólo cuenta si es semanal
+  objetivo: PENDIENTE             # columna que se predice. Ejemplo: gasto_3m
+  unidad: PENDIENTE               # moneda local, días, kilos...
+  maduracion: 0                   # períodos que hay que esperar para conocer el valor real.
+                                  # Si es «gasto de los próximos 3 meses», escribe 3
+  categoricas: []                 # columnas que son grupos o códigos. Ejemplo: [plan, region]
+  excluir: []                     # columnas que el modelo no debe usar
+  sensibles: []                   # datos de personas, como edad o sexo: los reportes no muestran
+                                  # su contenido, pero el modelo los usa. Si no debe usarlos,
+                                  # escríbelos también en excluir
+
+# --- 3. SAS ---------------------------------------------------------------------------------
+sas:
+  libreria_trabajo: WORK          # la única librería donde se crean tablas
+  librerias_lectura: []           # las que se consultan. Ejemplo: [VENTAS, DWH]
+  historia: {{historia}}                   # cuántos períodos se traen, contando el corte
+  # parametros:                   # valores que llegan a los programas SAS como macros
+  #   MINIMO: 1
+  conjuntos:
+    historia:                     # programas de sas/historia/; el último crea la tabla BASE
+      carpeta: sas/historia
+      tabla: BASE
+    # Si se predice sobre casos que todavía no tienen resultado y salen de otros programas:
+    # actuales:
+    #   carpeta: sas/actuales
+    #   con_objetivo: false
+  # prediccion: actuales          # sin esta línea se predice con historia
+
+# --- 4. Cómo se prueba ----------------------------------------------------------------------
+# Un corte es una fecha pasada: se entrena con lo anterior y se compara con lo que ocurrió después.
+validacion:
+  esquema: fuera_de_tiempo        # o por_entidad, sólo si hay un único período de datos
+  cortes: {{cortes}}                       # para elegir modelo
+  prueba: 1                       # examen final: no se usa para elegir nada
+
+metrica:
+  principal: mae                  # en promedio, por cuánto se falla (en la unidad de arriba)
+  aceptable:                      # PENDIENTE: desde qué error ya sirve. Acuérdalo antes de entrenar
+  alerta:                         # PENDIENTE: con qué error avisar en producción (igual o peor)
+  secundarias: [wape, sesgo, dentro_20]   # dentro_20: cuántos quedan a menos de 20%
+  mejora_minima: 0.02             # cuánto debe ganarle a la línea base: 0.02 es 2%
+
+# Lo que se haría sin modelo. Lo mejor es poner aquí el método que usan hoy.
+linea_base:
+  metodo: mediana                 # mediana, media o columna (el estimado que ya usan)
+  # columna: estimado_actual      # sólo con metodo: columna, si el estimado de hoy está en SAS
+
+modelo:
+  candidatos: [hgb, lineal]       # también lightgbm, si lo instalas
+  transformacion: ninguna         # log1p ayuda con montos muy desiguales; vigila el sesgo
+
+# --- 5. En producción -------------------------------------------------------------------------
+produccion:
+  espera_dias: 0                  # días que tarda SAS en tener listo un período ya cerrado
+  publicar_csv: false             # deja también un CSV para abrir en Excel
+  # tabla_sas: TRABAJO.PREDICCIONES   # además escribe el resultado en esta tabla
+
+# Cuándo avisa el monitoreo. Son los valores del kit; cámbialos si avisan de más.
+monitoreo:
+  psi_alerta: 0.25                # cuánto cambió una columna: menos de 0.10 es normal
+  faltantes_alerta: 0.10          # aumento de datos vacíos
+  filas_alerta: 0.30              # cambio en la cantidad de filas
+  periodos_evaluacion: 4          # períodos recientes con que se mide el error real
+
+# Si el equipo ya documenta sus tablas en otra carpeta, se lee también:
+# catalogo:
+#   carpetas: ["../catalogo-del-equipo"]

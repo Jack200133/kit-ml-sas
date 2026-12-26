@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sas = ["saspy>=5.100", "pywin32>=311; platform_system == 'Windows'"]
+sas = ["saspy>=5.110", "pywin32>=311; platform_system == 'Windows'"]
 lightgbm = ["lightgbm>=4.3"]
 mlflow = ["mlflow>=3.9,<4"]
 mcp = ["mcp>=2.4,<3", "pywin32>=311; platform_system == 'Windows'"]

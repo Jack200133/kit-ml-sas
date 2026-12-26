@@ -77,6 +77,18 @@ def _comilla_abierta(codigo: str) -> Iterable[int]:
     return [donde] if abierta else []
 
 
+def _macro_entre_comillas(codigo: str) -> Iterable[int]:
+    # Se recorren los textos en orden: en intnx('week.2', &HASTA, 1, 'b') la macro va entre dos
+    # textos, no dentro de uno.
+    for m in re.finditer(r"'[^']*'|\"[^\"]*\"", codigo):
+        nombres = _UNIDAS if m[0][0] == "'" else "|".join(_CON_COMILLAS)
+        # %BQUOTE('&X') sí reemplaza: es la forma de mandar un texto a otra base de datos.
+        if re.search(rf"&(?:{nombres})\b", m[0], re.I) and not (
+            m[0][0] == "'" and codigo[: m.start()].lower().endswith("quote(")
+        ):
+            yield m.start()
+
+
 def _fecha_a_mano(codigo: str) -> Iterable[int]:
     patron = re.compile(
         r"'\s*\d{1,2}[A-Za-z]{3}\d{2,4}(?::[\d:.]+)?\s*'\s*dt?\b"
@@ -148,11 +160,7 @@ REGLAS: tuple[Regla, ...] = (
     Regla(
         "macro_entre_comillas",
         "error",
-        _patron(
-            # %BQUOTE('&X') sí reemplaza: es la forma de mandar un texto a otra base de datos.
-            rf"(?<!quote\()'[^'\n]*&(?:{_UNIDAS})\b[^'\n]*'"
-            rf"|\"[^\"\n]*&(?:{'|'.join(_CON_COMILLAS)})\b[^\"\n]*\""
-        ),
+        _macro_entre_comillas,
         "SAS no reemplaza &X entre comillas simples, y las macros de fecha ya traen las suyas",
         'Escribe la fecha sola (FECHA <= &HASTA) y el corte de texto con dobles ("&CORTE").',
     ),

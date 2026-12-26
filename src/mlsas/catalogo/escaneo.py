@@ -24,11 +24,13 @@ from ..sas.sesion import Sesion, abrir
 from . import automatico, carpetas, codigos
 from .almacen import Catalogo
 from .nombres import agrupar, es_familia, nombre_archivo, separar
+from .texto import contar
 
 if TYPE_CHECKING:
     import pandas as pd
 
 _LIBRERIA = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,7}")
+_MUESTRA = 12  # nombres que se listan en pantalla
 Avisar = Callable[[str], None]
 
 
@@ -95,6 +97,40 @@ def escanear(
         "codigos_disponibles": listas["disponibles"],
         "avisos": avisos,
     }
+
+
+def como_texto(d: dict[str, Any]) -> str:
+    hechos = [
+        f"{contar(d['tablas'], 'tabla')} de {d['libreria']}, guardadas en {d['carpeta']}/auto"
+    ]
+    for titulo, nombres in (
+        ("Nuevas", d["altas"]),
+        ("Agrupadas por fecha", d["familias"]),
+        ("Ya no están en SAS", d["ausentes"]),
+        ("Fichas en blanco", d["fichas_creadas"]),
+        ("Listas de códigos", d["codigos"]),
+    ):
+        if nombres:
+            resto = f" y {len(nombres) - _MUESTRA} más" if len(nombres) > _MUESTRA else ""
+            hechos.append(f"{titulo} ({len(nombres)}): {', '.join(nombres[:_MUESTRA])}{resto}")
+    cambios = list(d["cambios"].items())
+    hechos += [f"Cambió {t}: {'; '.join(c)}" for t, c in cambios[:_MUESTRA]]
+    if len(cambios) > _MUESTRA:
+        hechos.append(f"Y cambiaron {len(cambios) - _MUESTRA} tablas más: están en cambios.md")
+    if d["sin_ficha"]:
+        hechos.append(
+            f"No creé {contar(d['sin_ficha'], 'ficha')} en blanco: son demasiadas. Pide las de tu "
+            "caso con --tabla NOMBRE, o todas con --fichas."
+        )
+    if d["codigos_disponibles"]:
+        hechos.append(
+            f"Columnas con códigos ({', '.join(d['codigos_disponibles'][:_MUESTRA])}): trae su "
+            "significado con --codigos. Revisa después que no haya nombres de personas."
+        )
+    hechos += [f"OJO: {aviso}" for aviso in d["avisos"]]
+    ejemplo = (d["fichas_creadas"] or d["altas"] or [f"{d['libreria']}.TABLA"])[0]
+    hechos.append(f"Sigue con: mlsas catalogo ver {ejemplo}")
+    return "\n".join(hechos)
 
 
 def exigir_libreria(sesion: Sesion, libreria: str) -> None:

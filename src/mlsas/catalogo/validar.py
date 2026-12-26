@@ -15,7 +15,7 @@ from typing import Any
 from ..config import Proyecto
 from ..errores import ErrorMLSAS
 from ..salida import Hallazgo
-from . import indice, propuestas, sensibles
+from . import indice, sensibles
 from .almacen import Catalogo
 from .ficha import (
     CARDINALIDADES,
@@ -52,7 +52,7 @@ _EN_ESPANOL = {
 
 
 def validar(p: Proyecto | None, tabla: str = "", hoy: date | None = None) -> dict[str, Any]:
-    """Revisa una ficha, o todas y además lo que las rodea (índice, importaciones, propuestas)."""
+    """Revisa una ficha, o todas y además lo que las rodea (índice, importaciones)."""
     catalogo, hoy = Catalogo.abrir(p), hoy or date.today()
     if tabla:
         leida = catalogo.ficha_de(catalogo.resolver(tabla))
@@ -377,7 +377,7 @@ def _repetidas(catalogo: Catalogo) -> list[Hallazgo]:
 
 
 def _alrededor(catalogo: Catalogo) -> list[Hallazgo]:
-    salida = propuestas.revisar(catalogo)
+    salida = []
     for carpeta in catalogo.carpetas:
         for ruta in sorted((carpeta / "importado").glob("*.mapeo.yaml")):
             try:

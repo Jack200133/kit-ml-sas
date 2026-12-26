@@ -65,6 +65,8 @@ def test_cada_regla_encuentra_su_error(regla, codigo):
         sql("select A from V.T where P = \"&CORTE\" and N like '%AGUA%'"),
         sql("select A from V.T where P = &HASTA_AAAAMM and MONTO > 150000 and C = 199"),
         sql("select A from connection to X (select A from T where P = %bquote('&CORTE'))"),
+        sql("select intnx('week.2', &CORTE_FIN, 1, 'b') as F, \"x\" as X, &HASTA as H, \"y\" as Y"
+            " from V.T"),
         sql(f"select a.K {UNIDAS} where b.K is missing"),  # sin pareja, a propósito
         sql(f"select a.K, b.* {UNIDAS} where a.Z > 1"),
         sql("select K, count(distinct Z) as N from V.T group by K"),

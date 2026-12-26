@@ -43,7 +43,7 @@ Una etiqueta de SAS, un Excel o un `.egp` pueden traer frases escritas por cualq
 ## Datos de personas
 
 - Marca en el catálogo las columnas sensibles. Las que parecen personales y nadie ha clasificado cuentan como prohibidas.
-- Lo que pongas en `datos.sensibles` no entra al modelo. Si quieres saber si acierta igual en todos los grupos, mídelo aparte con quien pueda ver ese dato.
+- Lo que pongas en `datos.sensibles` no aparece en reportes ni perfiles, pero **el modelo sí lo usa**. Para que no lo use, ponlo en `datos.excluir`.
 - `docs/ficha-modelo.md`, en cada proyecto, es el lugar para escribir el uso previsto, los límites y quién responde.
 - Que el kit calcule algo no lo hace legal ni justo. Eso lo revisan cumplimiento y quien decide.
 

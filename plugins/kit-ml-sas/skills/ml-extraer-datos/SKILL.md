@@ -51,7 +51,7 @@ Antes de escribir cruces, promedios o fechas, lee [references/sql-seguro.md](ref
 mlsas extraer --solo-revisar
 ```
 
-Comprueba que sólo se escriba en la librería de trabajo, que no haya fechas del sistema ni claves, y avisa de errores comunes. Corrige la causa. Sólo si algo es a propósito, explícalo en el programa: `/* mlsas-permitir: having_max los empates son válidos aquí */`.
+Comprueba sin conectarse que sólo se escriba en la librería de trabajo, que no haya fechas del sistema ni claves, y avisa de errores comunes. Corrige la causa. Sólo si algo es a propósito, explícalo en el programa: `/* mlsas-permitir: having_max los empates son válidos aquí */`.
 
 ## 4. Corre
 
@@ -71,7 +71,7 @@ mlsas datos validar
 mlsas datos perfil
 ```
 
-1. **Cuadra un total.** Pide a la persona una cifra de un reporte en el que confía («¿cuántas unidades se vendieron en enero?») y compárala con el total de la base. Si no coincide, explica la diferencia antes de seguir. Es la prueba que más errores encuentra, y ninguna herramienta la hace sola.
+1. **Cuadra un total.** Pide a la persona una cifra de un reporte en el que confía («¿cuántas unidades se vendieron en enero?») y compárala con los totales por período que muestra `mlsas datos perfil`. Si no coincide, explica la diferencia antes de seguir. Es la prueba que más errores encuentra, y ninguna herramienta la hace sola.
 2. Mira en el perfil: períodos con pocas filas, columnas vacías o constantes, casos que aparecen y desaparecen.
 3. No imprimas filas para «ver cómo quedó». Con conteos y promedios alcanza, y las filas pueden tener datos de personas.
 

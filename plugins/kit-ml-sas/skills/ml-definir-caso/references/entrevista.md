@@ -56,14 +56,21 @@ caso:
     aprueba: "Jefatura de planeación"
 
 datos:
-  entidad: [PRODUCTO, BODEGA]
-  fecha: SEMANA
+  entidad: [producto, bodega]   # en minúsculas, aunque en SAS se vean en mayúsculas
+  fecha: semana
   frecuencia: semanal
-  objetivo: UNIDADES
+  objetivo: unidades
   unidad: unidades
-  categoricas: [CATEGORIA, REGION]
-  conocidas_futuro: [PROMOCION]
+  categoricas: [categoria, region]
+  conocidas_futuro: [promocion]
   rellenar: cero            # una semana sin fila es una semana sin venta
+
+sas:
+  libreria_trabajo: TRABAJO
+  librerias_lectura: [VENTAS, DWH]
+  historia: 156             # tres años de semanas
+  conjuntos:
+    historia: {carpeta: sas/historia, tabla: BASE}
 
 validacion:
   esquema: origen_movil
@@ -88,15 +95,20 @@ linea_base:
 caso:
   nombre: cancelacion-clientes
   tipo: clasificacion
+  descripcion: "Clientes que cancelarán en los 3 meses siguientes."
   decision: "A qué 500 clientes llama retención cada mes."
 
 datos:
-  entidad: [ID_CLIENTE]
-  fecha: MES
+  entidad: [id_cliente]
+  fecha: mes
   frecuencia: mensual
-  objetivo: CANCELO_3M       # 1 si canceló en los 3 meses siguientes
+  objetivo: cancelo_3m       # 1 si canceló en los 3 meses siguientes
   maduracion: 3
-  sensibles: [EDAD, SEXO]
+  sensibles: [edad, sexo]    # los reportes no muestran su contenido
+  excluir: [edad, sexo]      # y el modelo no las usa
+
+sas:
+  historia: 24               # meses
 
 validacion:
   esquema: fuera_de_tiempo
@@ -111,7 +123,7 @@ metrica:
 
 linea_base:
   metodo: columna
-  columna: MESES_SIN_USO     # la regla de hoy: llamar a quien lleva más tiempo sin usar el servicio
+  columna: meses_sin_uso     # la regla de hoy: llamar a quien lleva más tiempo sin usar el servicio
 ```
 
 La maduración importa: si hoy es junio y se predice «cancela en 3 meses», los clientes de abril todavía no tienen respuesta. Entrenar con ellos le enseñaría al modelo que casi nadie cancela.

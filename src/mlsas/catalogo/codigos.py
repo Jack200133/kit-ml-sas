@@ -62,15 +62,17 @@ def resumen(catalogo: Catalogo, formato: str) -> str:
 
 
 def ver(catalogo: Catalogo, nombre: str) -> dict[str, Any]:
-    """Una lista por su nombre: ``segmen``, ``$SEGMEN.`` o ``SEGMEN.num``."""
+    """Una lista por su nombre (``segmen``, ``$SEGMEN.``) o lo que se sabe de una columna."""
     listas = catalogo.listas
     buscado = nombre.strip().lower().removesuffix(".csv")
     formas = (buscado, nombre_archivo(nombre), f"{normal(nombre_formato(nombre))}.num")
     encontrado = next((f for f in (*formas, normal(nombre)) if f in listas), "")
+    if not encontrado and (columnas := _de_columna(catalogo, nombre)):
+        return {"nombre": nombre.strip().upper(), "columnas": columnas}
     if not encontrado:
         hay = f"Hay: {', '.join(listas)}." if listas else "Todavía no hay ninguna."
         raise ErrorConfiguracion(
-            f"No hay una lista de códigos llamada {nombre}.",
+            f"No hay una lista de códigos ni una columna documentada que se llame {nombre}.",
             f"{hay} Las de SAS se traen con: mlsas catalogo escanear LIBRERIA --codigos",
         )
     archivo = listas[encontrado]
@@ -81,7 +83,21 @@ def ver(catalogo: Catalogo, nombre: str) -> dict[str, Any]:
     }
 
 
+def _de_columna(catalogo: Catalogo, nombre: str) -> list[dict[str, Any]]:
+    """La columna de ese nombre en cada tabla que la explica: ``ESTADO`` no es igual en todas."""
+    buscada = nombre.strip().upper()
+    salida = []
+    for tabla in catalogo.tablas:
+        for columna in catalogo.columnas(tabla):
+            if columna.nombre == buscada and (columna.documentada or columna.codigos):
+                lista = de_formato(catalogo, columna.formato)
+                salida.append({"tabla": tabla, "columna": columna.linea(), "codigos": lista})
+    return salida
+
+
 def como_texto(lista: dict[str, Any]) -> str:
+    if "columnas" in lista:
+        return "\n".join(f"{x['tabla']}: {x['columna']}" for x in lista["columnas"])
     lineas = [f"{lista['nombre']} ({len(lista['codigos'])} códigos) · {lista['archivo']}"]
     return "\n".join(lineas + [f"  {linea(codigo)}" for codigo in lista["codigos"]])
 

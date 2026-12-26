@@ -38,23 +38,25 @@ Si aún no hay carpeta, créala ahora: `mlsas nuevo mi-proyecto --tipo pronostic
 | «el lunes pedimos para las próximas 4 semanas» | `datos.frecuencia: semanal`, `validacion.horizonte: 4` |
 | «cancela en los tres meses siguientes» | `datos.maduracion: 3` (los cortes recientes aún no tienen respuesta) |
 | «hoy repetimos lo de la semana pasada» | `linea_base.metodo: ultimo` |
-| «hoy usamos el estimado de tal sistema» | `linea_base.metodo: columna` y `columna: ESE_CAMPO` |
+| «hoy usamos el estimado de tal sistema» | `linea_base.metodo: columna` y `columna: ese_campo` |
 | «con más de 30% de error no nos sirve» | `metrica.aceptable: 0.30` |
-| «las promociones se saben con un mes de anticipación» | `datos.conocidas_futuro: [PROMOCION]` |
-| «edad y sexo no se pueden usar» | `datos.sensibles: [EDAD, SEXO]` |
+| «las promociones se saben con un mes de anticipación» | `datos.conocidas_futuro: [promocion]` |
+| «edad y sexo no se pueden usar» | `datos.excluir: [edad, sexo]`, y también en `datos.sensibles` |
+
+Los nombres de columnas van en minúsculas: así quedan al bajarlas de SAS. `sensibles` sólo evita que los reportes muestren la columna; lo que impide que el modelo la use es `excluir`.
 
 Para la métrica: en pronóstico, `wape` y vigila el `sesgo`; en regresión, `mae` o `wape`; en clasificación, `auc` si importa ordenar y `brier` si el número se usa como probabilidad. Lee [references/metricas.md](references/metricas.md) antes de proponer otra cosa o de fijar los umbrales.
 
 **El error aceptable se acuerda antes de ver el del modelo.** Si se fija después, siempre se cumple y ya no protege a nadie. Si nadie sabe cuánto falla el método de hoy, escribe una cifra provisional y márcala así en `docs/caso.md`.
 
-Deja `PENDIENTE` en lo que nadie te haya respondido; no lo rellenes con suposiciones.
+Deja en `PENDIENTE` los textos que nadie te haya respondido, y vacíos los números y las listas; no los rellenes con suposiciones.
 
 ## 4. Di con franqueza cuándo no conviene
 
 - Nadie haría algo distinto según el resultado: hace falta un reporte, no un modelo.
 - Lo que se quiere predecir no queda registrado en ninguna parte.
 - Hay poca historia: menos de dos años si el patrón se repite cada año, o menos de unos 200 casos de lo que se busca detectar.
-- El resultado afecta a personas (crédito, empleo, salud, precios): pregunta quién en riesgos o cumplimiento debe revisarlo y con qué reglas, saca las columnas sensibles y llena `docs/ficha-modelo.md` desde ahora.
+- El resultado afecta a personas (crédito, empleo, salud, precios): pregunta quién en riesgos o cumplimiento debe revisarlo y con qué reglas, saca las columnas sensibles (`datos.excluir`) y llena `docs/ficha-modelo.md` desde ahora.
 
 ## 5. Cierra el acuerdo
 

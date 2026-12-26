@@ -17,7 +17,7 @@ catalogo/
 ├── tablas/        una ficha por tabla (la escriben personas, con tu ayuda)
 ├── auto/          columnas, tipos y conteos que se leen de SAS (no se edita)
 ├── importado/     diccionarios que ya existían
-└── indice.md      se genera solo
+└── indice.md      lo escribe mlsas catalogo indice
 ```
 
 ## Buscar antes de preguntar
@@ -35,11 +35,11 @@ Si algo no aparece, pregunta. **No adivines nombres de tablas ni de columnas**, 
 
 Empieza por las tablas que el caso necesita, casi siempre entre tres y ocho. Documentar una librería completa es trabajo perdido.
 
-1. **Trae lo que ya existe.** Un Excel o CSV de diccionario: `mlsas catalogo importar diccionario.xlsx`. Reconoce las columnas por su encabezado y enseña cómo las interpretó; confírmalo con la persona. Los programas de un proyecto de Enterprise Guide (`mlsas egp`) muestran qué filtros y cruces se usan de verdad.
-2. **Escanea la librería.** `mlsas catalogo escanear VENTAS` guarda tablas, columnas, tipos y etiquetas, y crea una ficha en blanco por tabla. Lee sólo los metadatos: no abre filas y nunca pisa una ficha escrita.
+1. **Trae lo que ya existe.** Un Excel o CSV de diccionario: `mlsas catalogo importar diccionario.xlsx`. Enseña cómo interpretó cada columna y no guarda nada: revísalo con la persona y repite con `--confirmar` (o corrige con `--mapeo "significado=Título"`). Los programas de un proyecto de Enterprise Guide (`mlsas egp`) muestran qué filtros y cruces se usan de verdad.
+2. **Escanea la librería.** `mlsas catalogo escanear VENTAS` guarda tablas, columnas, tipos y etiquetas, y crea una ficha en blanco por tabla; si son más de 40 no las crea: pide las del caso con `--tabla 'FACTURAS*'`. No abre filas y nunca pisa una ficha escrita.
 3. **Entrevista a quien conoce la tabla.** `mlsas catalogo ver TABLA` termina con las preguntas que faltan. Hazlas de dos en dos, con una propuesta sacada de lo que ya sabes («parece una fila por factura y producto, ¿es así?»).
 4. **Escribe la ficha** en `catalogo/tablas/`. Qué va en cada campo, con un ejemplo completo: [references/ficha.md](references/ficha.md).
-5. **Comprueba lo que se puede comprobar.** `mlsas catalogo perfil VENTAS.FACTURAS --corte 2026-01` mide en SAS si la llave se repite, cuántas filas hay por período y qué columnas vienen vacías. Devuelve conteos, nunca filas. Lee la tabla completa: en tablas de millones de filas avisa a la persona antes de correrlo.
+5. **Comprueba lo que se puede comprobar.** `mlsas catalogo perfil VENTAS.FACTURAS` mide en SAS, en el último corte completo (u otro, con `--corte`), si la llave se repite y qué columnas vienen vacías, y cuenta las filas de los últimos cortes. Devuelve conteos, nunca filas. En tablas de millones de filas tarda: avisa a la persona antes de correrlo.
 6. **Valida.** `mlsas catalogo validar` dice qué falta o se contradice.
 
 ## Reglas que hacen confiable el catálogo

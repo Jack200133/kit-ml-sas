@@ -1,0 +1,11 @@
+# Lo que necesita este proyecto. Se instala con:  python -m pip install -r requirements.txt
+#
+# El kit, desde donde lo publica tu equipo. Otras formas de escribir la misma línea:
+#   una versión fija de GitHub:   kit-ml-sas[sas] @ git+https://github.com/CUENTA/kit-ml-sas@v0.1.0
+#   una rueda en esta carpeta:    ./kit_ml_sas-0.1.0-py3-none-any.whl[sas]
+# Entre los corchetes, separado por comas: sas (conexión), lightgbm (otro algoritmo),
+# mlflow (registro de modelos), mcp (que el agente consulte SAS), excel (leer .xlsx).
+{{requisito}}
+
+# Para correr las pruebas de tests/
+pytest>=8

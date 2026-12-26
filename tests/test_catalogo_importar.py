@@ -242,4 +242,4 @@ def test_word_con_tabla_y_texto(escaneado, tmp_path):
 def test_un_manual_sin_tablas_solo_guarda_su_texto(escaneado, tmp_path):
     d = importar.importar(None, word(tmp_path / "Notas.docx", parrafo("Sólo texto corrido.")))
     assert d["copia_de_texto"] and "campos" not in d
-    assert "propuestas" in importar.como_texto(d)
+    assert "Pide al agente" in importar.como_texto(d)
