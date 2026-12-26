@@ -206,6 +206,49 @@ def test_la_fuente_que_no_llega_al_corte_sale_con_codigo_4(p, corte):
         extraer(p, corte)
 
 
+@pytest.mark.parametrize("dia", ["t.FECHA", "dhms(t.FECHA, 0, 0, 0)"])
+def test_por_dia_un_domingo_cerrado_no_detiene_la_corrida_del_lunes(p, dia):
+    """Un negocio que cierra los domingos no tendría pronóstico los lunes."""
+    p.datos.fecha, p.datos.frecuencia, p.sas.historia = "dia", "diaria", 60
+    con_hora = "datetime20." if "dhms" in dia else "date9."
+    diario = VENTAS.replace("SEMANA, PRODUCTO", "DIA, PRODUCTO").replace(
+        "fecha: SEMANA", "fecha: DIA"
+    )
+    diario = diario.replace(
+        "intnx('week.2', t.FECHA, 0, 'b') as SEMANA format=date9.",
+        f"{dia} as DIA format={con_hora}",
+    )
+    diario = diario.replace("calculated SEMANA", "calculated DIA")
+    programa(p, "01_ventas.sas", diario)
+    programa(
+        p,
+        "02_base.sas",
+        BASE.replace("SEMANA, PRODUCTO", "DIA, PRODUCTO").replace("fecha: SEMANA", "fecha: DIA"),
+    )
+    dias = pd.date_range("2025-11-03", "2026-01-24")  # hasta un sábado
+    feriado = pd.Timestamp("2026-01-14")
+    filas = [
+        (x, producto, 5.0)
+        for x in dias[(dias.day_of_week != 6) & (dias != feriado)]
+        for producto in "ABC"
+    ]
+    with SesionSimulada.desde_entorno(p) as s:
+        s.subir(pd.DataFrame(filas, columns=["FECHA", "PRODUCTO", "UNIDADES"]), "VENTAS", "DIARIO")
+    dicho = []
+    m = extraccion.extraer(p, "historia", p.periodo("2026-01-25"), anotar=dicho.append)
+    assert m["avisos"] == []  # tampoco dice que falta historia: el primer día pedido fue sin ventas
+    assert "nunca trae: se toma como cerrado" in " ".join(dicho)
+    # El lunes sin ventas es una carga que no llegó, y un feriado suelto no se distingue de eso.
+    for corte, ultimo in (("2026-01-26", "2026-01-24"), ("2026-01-14", "2026-01-13")):
+        with pytest.raises(DatosNoListos, match=f"llega hasta {ultimo}"):
+            extraer(p, p.periodo(corte))
+    # Los otros tipos predicen los casos del día, y ese día no hay ninguno.
+    p.caso.tipo = "regresion"
+    with pytest.raises(DatosNoListos, match="no hay casos que predecir") as e:
+        extraer(p, p.periodo("2026-01-25"))
+    assert "No hay nada que corregir" in e.value.que_hacer
+
+
 def test_un_paso_que_falla_no_deja_pasar_la_tabla_de_la_corrida_anterior(p, corte):
     extraer(p, corte)
     programa(p, "01_ventas.sas", VENTAS.replace("&LIB..VENTAS_SEMANA as", "&LIB..OTRA as"))
@@ -308,6 +351,19 @@ def test_solo_revisar_no_se_conecta(p, corte, monkeypatch):
     assert r["pasos"][0]["hallazgos"] == []
     [hallazgo] = r["pasos"][1]["hallazgos"]
     assert hallazgo.gravedad == "aviso" and "02_base.sas, línea 9" in hallazgo.donde
+
+
+def test_solo_revisar_nota_un_parametro_que_falto_escribir(p, corte):
+    """En la rama iba el programa y se quedó fuera el parámetro nuevo de proyecto.yaml."""
+    propia = VENTAS.replace("proc sql", "%let MINIMO = 1;\nproc sql", 1)
+    programa(p, "01_ventas.sas", propia)
+    programa(p, "02_base.sas", BASE.replace("quit;", "quit; %put &MINIMO &CAMBIO;"))
+    pasos = extraer(p, corte, solo_revisar=True)["pasos"]
+    assert pasos[0]["hallazgos"] == []
+    [hallazgo] = pasos[1]["hallazgos"]  # &MINIMO la define el primer paso
+    assert "&CAMBIO no está definida" in hallazgo.mensaje
+    p.sas.parametros["cambio"] = date(2026, 3, 1)
+    assert extraer(p, corte, solo_revisar=True)["pasos"][1]["hallazgos"] == []
 
 
 def test_compara_con_el_corte_anterior(p, corte):

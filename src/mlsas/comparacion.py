@@ -27,7 +27,7 @@ Con dos modelos iguales, así se recomienda cambiar cerca de una vez de cada die
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
@@ -50,6 +50,7 @@ from .entrenamiento import (
 from .errores import ErrorMLSAS, ErrorModelo
 from .modelo import Modelo
 from .periodos import Periodo
+from .promocion import por_que_no_cumple
 
 CERTEZA = 0.90  # con un solo candidato; ver certeza_pedida
 _EMPEORA = 0.05
@@ -96,7 +97,7 @@ def comparar(
         prep_actual = actual.receta.preparar(base)
     con_objetivo = base.loc[base[p.datos.objetivo].notna(), p.datos.fecha]
     primero = datos.periodo_de(p.datos, con_objetivo.min())
-    cortes = cortes_separados(p, primero, ultimo)
+    cortes = cortes_separados(p, primero, ultimo, listos.medibles)
     # Se mira el origen y no el período evaluado: con maduración, lo que pasó con un corte recién
     # posterior al entrenamiento ya estaba, en parte, en lo que el modelo actual aprendió.
     sin_ver = [c for c in cortes if c.origen and c.origen >= actual.entrenado_hasta]
@@ -149,11 +150,14 @@ def comparar(
         "entrenado_hasta": str(nuevo.entrenado_hasta),
         "veredicto": ficha_nueva.get("veredicto"),
     }
-    if ficha_nueva.get("veredicto") == "no_apto":
-        resultado["motivos"].append(
-            "En su entrenamiento, el nuevo no alcanzó el valor aceptable: revisa ese reporte."
-        )
-    resultado |= {"caso": p.nombre, "corte": str(listos.base.corte), "evaluado_hasta": str(ultimo)}
+    if motivo := por_que_no_cumple(p, ficha_nueva):
+        resultado["motivos"].append(f"El nuevo no cumple lo acordado en proyecto.yaml: {motivo}.")
+    resultado |= {
+        "caso": p.nombre,
+        "corte": str(listos.base.corte),
+        "evaluado_hasta": str(ultimo),
+        "datos_simulados": listos.base.simulada,
+    }
     carpeta = p.carpeta_reporte("comparacion", version)
     carpeta.mkdir(parents=True, exist_ok=True)
     salida.volcar_json(resultado, carpeta / "comparacion.json")
@@ -203,14 +207,17 @@ def _si_no_se_puede(p: Proyecto, version: str, actual: dict[str, Any]) -> Iterat
         ) from error
 
 
-def cortes_separados(p: Proyecto, primero: Periodo, ultimo: Periodo) -> list[validacion.Corte]:
+def cortes_separados(
+    p: Proyecto, primero: Periodo, ultimo: Periodo, medibles: Collection[Periodo] = ()
+) -> list[validacion.Corte]:
     """Cortes de comparación que no comparten ningún período con resultado."""
     if p.validacion.esquema == "por_entidad":
         return validacion.cortes_de_comparacion(p, primero, ultimo)
     ventana = p.validacion.horizonte if p.es_pronostico else max(1, p.datos.maduracion)
     paso = max(p.validacion.paso or 1, ventana)
     separada = replace(p.validacion, paso=paso, cortes=1, prueba=1)
-    cortes = validacion.cortes_de_comparacion(replace(p, validacion=separada), primero, ultimo)
+    separado = replace(p, validacion=separada)
+    cortes = validacion.cortes_de_comparacion(separado, primero, ultimo, medibles)
     # Al separarlos, el más antiguo puede quedar sin historia con qué entrenar.
     minimo = max(4, ventana + 2) if p.es_pronostico else 2
     return [c for c in cortes if primero.distancia(c.origen) + 1 >= minimo] or cortes[-1:]
@@ -303,6 +310,11 @@ def _resumir(
             {"corte": c.nombre, "periodos": nombre, "filas": len(filas)}
             | {q: valor(filas, q) for q in quienes}
         )
+    # Sin venta no hay WAPE: ese corte no dice cuál acierta más.
+    medidos = [x for x in por_corte if all(math.isfinite(x[q]) for q in ("campeon", "retador"))]
+    if medidos:
+        por_corte = medidos
+        unida = unida[unida["corte"].isin([x["corte"] for x in medidos])]
     medias = {
         q: promedio([{principal: x[q]} for x in por_corte]).get(principal, math.nan)
         for q in quienes

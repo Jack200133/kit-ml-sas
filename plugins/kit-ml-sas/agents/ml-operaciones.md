@@ -20,9 +20,10 @@ Te encargas de que la corrida programada de un modelo funcione y de entender por
 
 1. `mlsas estado`: debe haber un modelo aprobado.
 2. `mlsas correr --sin-publicar --sin-avisar`: debe terminar en 0 o 3 en este equipo. Si no, eso va primero.
-3. `mlsas desplegar <destino>`, y lee lo que avisa.
+3. `mlsas desplegar <destino>`, y lee lo que avisa. Si es `pc` y éste no es el equipo donde va a correr, no lo generes: deja el comando.
 4. Sigue la guía del destino en la skill `ml-desplegar` y ajusta los archivos en `despliegue/<destino>/`.
-5. Prueba lo que se pueda probar aquí. Lo que no, dilo.
+5. Prueba lo que se pueda probar aquí, sin `--programada`: esa marca la pone el programador. Lo que no, dilo.
+6. Si no te dijeron la hora, o si en Windows la sesión queda abierta, ponlo como pendiente en el informe.
 
 ## Si te piden investigar una falla
 

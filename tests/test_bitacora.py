@@ -101,6 +101,40 @@ def test_limpiar_quita_claves_y_filas_de_datos():
 
 
 @pytest.mark.parametrize(
+    "linea",
+    [
+        "12   %let clave=PRIVADO1;",
+        "12   %let contrasena_ora=PRIVADO; %let pwd_ora='PRIVADO';",
+        "12   call symputx('clave', 'PRIVADO1');",
+        "12   %conecta(ventas, clave=PRIVADO1);",
+        "12   proc pwencode in='PRIVADO'; run;",
+        "12   data a(alter=PRIVADO); set b(read=PRIVADO encryptkey=PRIVADO); run;",
+        '12   libname a odbc noprompt="uid=yo;pwd=PRIVADO PRIVADO;server=x";',
+        "SYMBOLGEN:  Macro variable CLAVE resolves to PRIVADO1",
+        "MLOGIC(CONECTA):  Parameter PWD has value PRIVADO",
+    ],
+)
+def test_sin_claves_tapa_las_formas_comunes(linea):
+    limpia = bitacora.limpiar(linea)
+    assert "PRIVADO" not in limpia and "<oculto>" in limpia
+
+
+@pytest.mark.parametrize(
+    "linea",
+    [
+        "12   %let clave=id_cliente; %let claves = id_cliente, mes; %let n=12;",
+        "12   where a.clave=b.clave and clave='A1' and read=1;",
+        "12   %cruza(ventas, clave=id_cliente);",
+        "12   %if (clave=1) %then %put clave=1;",
+        '12   libname a odbc noprompt="uid=yo;server=x" schema=dbo;',
+        "SYMBOLGEN:  Macro variable CLAVE resolves to id_cliente",
+    ],
+)
+def test_sin_claves_deja_el_codigo_normal(linea):
+    assert bitacora.limpiar(linea) == linea
+
+
+@pytest.mark.parametrize(
     "mensaje",
     [
         "NOTE: Invalid numeric data, NOMBRE='Ana Ruiz' , at line 3 column 5.",

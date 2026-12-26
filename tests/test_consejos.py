@@ -115,6 +115,38 @@ def test_un_permiso_mal_escrito_se_avisa():
     assert permiso.que_hacer == "¿Quisiste escribir 'fecha_sistema'?"
 
 
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "%let A = 1; %global G; x = &A + &g + &CORTE;",
+        "proc sql; select a, b into :UNA, :OTRA trimmed from V.T; quit; x = &UNA&OTRA;",
+        "data _null_; call symputx('MAX', x); call symput(\"MIN\", y); run; z = &MAX - &MIN;",
+        "%macro m(t, corte=&HASTA); %do j = 1 %to 3; a = &j; b = &&v&i; c = &t; %end; %mend;",
+        "%if %symexist(AMBIENTE) %then %let X = &AMBIENTE;",
+        'a = \'P&LANT\'; b = "R&D"; d = "&SYSDATE9"d; n = &SQLOBS; p = "&_CLIENTPROJECTPATH";',
+        "/* usa &OTRA_COSA */ x = 1;",
+        "proc sql; select a into :MES1-:MES12 from V.T; quit; x = &MES1 + &MES12;",
+        "data _null_; call symputx(cats('V', _n_), x); run; y = &V1 + &V20;",
+        "data _null_; call symput('W' || left(put(_n_, 3.)), x); run; y = &W2;",
+        "%do i = 1 %to 3; %let Y&i = &i; %end; x = &Y1 + &Y3;",
+        "%macro f(sep=%str(,), otra=2); x = &otra; y = &sep; %mend;",
+    ],
+)
+def test_reconoce_las_macros_que_define_el_programa(codigo):
+    assert consejos.sin_definir(codigo, consejos.MACROS_DEL_KIT) == []
+
+
+def test_una_macro_que_nadie_define_se_avisa():
+    """SAS sólo lo dice al correr, y sin nombrar el parámetro que faltó escribir."""
+    codigo = sql("select A from V.T\nwhere F >= &DEZDE and P > &CAMBIO and Q > &cambio.")
+    [falta, parecida] = sorted(
+        consejos.sin_definir(codigo, consejos.MACROS_DEL_KIT), key=lambda h: h.mensaje
+    )
+    assert falta.gravedad == "aviso" and falta.mensaje.startswith("&CAMBIO no está definida")
+    assert "sas.parametros (CAMBIO: valor)" in falta.que_hacer and falta.donde == "línea 4"
+    assert parecida.que_hacer == "¿Quisiste escribir &DESDE?"
+
+
 def test_todas_las_reglas_explican_por_que_y_como():
     nombres = [r.nombre for r in consejos.REGLAS]
     assert len(set(nombres)) == len(nombres)

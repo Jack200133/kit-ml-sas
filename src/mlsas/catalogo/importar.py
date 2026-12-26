@@ -30,13 +30,14 @@ from .texto import (
     escribir_csv,
     leer_texto,
     normal,
+    plano,
     sin_invisibles,
     una_linea,
 )
 
 CAMPOS = (
     *("tabla", "columna", "significado", "unidad", "codigos"),
-    *("sensible", "llave", "fuente", "fila"),
+    *("sensible", "llave", "fuente", "fila", "notas"),
 )
 DATOS = {
     "tabla": "nombre de la tabla en SAS; o LIB.TABLA si todo el archivo es de una sola",
@@ -44,6 +45,7 @@ DATOS = {
     "significado": "qué quiere decir",
     "unidad": "moneda, días, porcentaje...",
     "codigos": "valores posibles y qué significa cada uno",
+    "notas": "observaciones, reglas y trampas; caben varios títulos: [Notas, Reglas]",
     "sensible": "si es un dato personal o reservado",
     "llave": "si es parte de la clave",
     "libreria": "LIBNAME de la tabla; o uno fijo, como DWH, si es el mismo para todas",
@@ -62,6 +64,26 @@ _SINONIMOS = {
     "llave": "llave clave pk primary_key llave_primaria clave_primaria es_llave es_clave",
 }
 _CONOCIDOS = {dato: frozenset(palabras.split()) for dato, palabras in _SINONIMOS.items()}
+_ES_NOTA = re.compile(
+    r"\b(?:notas?|observacion(?:es)?|comentarios?|reglas?|consideraciones|advertencias?"
+    r"|aclaracion(?:es)?|excepcion(?:es)?|restriccion(?:es)?|notes?|comments?|remarks?)\b"
+)
+# Lo que nunca se toma por nota: personas, ejemplos (pueden ser de alguien) y lo que SAS ya dice.
+_NO_ES_NOTA = re.compile(
+    r"responsable|contacto|encargad|duen|propietari|analista|autor|elabor|aprob|revis|usuario|owner"
+    r"|ejemplo|muestra|sample|tipo de dato|formato|longitud"
+)
+# Palabras que lleva una frase y no lleva el nombre de una persona, como sí lleva «de la».
+_FRASE = re.compile(
+    r"\b(?:al?|con|cuando|en|es|no|o|para|por|que|se|si|sin|solo|son|una?|are|in|is|the|with)\b"
+)
+# Quien anota una duda suele dejar a quién llamar. Eso es de una persona y aquí no hace falta.
+_CONTACTO = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|\b(?:tel(?:[eé]fono)?|cel(?:ular)?|m[oó]vil|whats ?app|ext(?:ensi[oó]n)?)\b[\s.:#]*"
+    r"[+(]?\d[\d\s().-]{2,}\d",
+    re.I,
+)
 _PRIMERAS = 25  # filas donde se buscan los títulos
 _COINCIDEN = 0.30  # parte de los valores que SAS debe conocer para creer que son sus nombres
 _IDENTIFICADOR = re.compile(r"[A-Za-z_][A-Za-z0-9_$#]*")
@@ -103,7 +125,7 @@ def importar(
     p: Proyecto | None,
     archivo: Path | str,
     *,
-    mapeo: Mapping[str, str] | None = None,
+    mapeo: Mapping[str, str | list[str]] | None = None,
     hojas: Sequence[str] = (),
     nombre: str = "",
     confirmar: bool = False,
@@ -192,15 +214,17 @@ def proponer(documento: Documento, escaneo: _Escaneo) -> Mapeo:
     for nombre, filas in documento.hojas.items():
         encontrados, porque, propios = _reconocer(filas, escaneo)
         por_hoja = bool(_tabla_en(nombre, escaneo, es_hoja=True)[1])
-        if "columna" not in encontrados and not {"tabla", "significado"} <= encontrados.keys():
+        de_tablas = "tabla" in encontrados and encontrados.keys() & {"significado", "notas"}
+        if "columna" not in encontrados and not de_tablas:
             continue
         if "tabla" not in encontrados and not por_hoja and len(documento.hojas) > 1:
             continue
         titulos += propios
-        for dato, titulo in encontrados.items():
-            if titulo not in plan.campos.setdefault(dato, []):
-                plan.campos[dato].append(titulo)
-                plan.porque.setdefault(dato, porque[dato])
+        for dato, hallados in encontrados.items():
+            opciones = plan.campos.setdefault(dato, [])
+            opciones += [titulo for titulo in hallados if titulo not in opciones]
+            plan.porque.setdefault(dato, porque[dato])
+    plan.campos.get("significado", []).sort(key=_es_nota)  # un comentario, si no hay otra cosa
     usados = {normal(t) for opciones in plan.campos.values() for t in opciones}
     plan.sin_reconocer = [t for t in dict.fromkeys(titulos) if normal(t) not in usados]
     if not plan.campos:  # nada se reconoció: se muestran los títulos para que alguien asigne
@@ -221,19 +245,26 @@ def _fila_de_titulos(filas: Hoja) -> int:
     return mejor
 
 
-def _reconocer(filas: Hoja, escaneo: _Escaneo) -> tuple[dict[str, str], dict[str, str], list[str]]:
-    """Título de cada dato en una hoja, por qué se cree eso, y todos sus títulos."""
+def _reconocer(
+    filas: Hoja, escaneo: _Escaneo
+) -> tuple[dict[str, list[str]], dict[str, str], list[str]]:
+    """Títulos de cada dato en una hoja, por qué se cree eso, y todos sus títulos."""
     n = _fila_de_titulos(filas)
     titulos, datos = filas[n], filas[n + 1 : n + 400]
-    encontrados: dict[str, str] = {}
+    encontrados: dict[str, list[str]] = {}
     porque: dict[str, str] = {}
 
     def anotar(dato: str, i: int, motivo: str) -> None:
-        encontrados[dato], porque[dato] = titulos[i], motivo
+        encontrados.setdefault(dato, []).append(titulos[i])
+        porque.setdefault(dato, motivo)
+        libres.remove(i)
+
+    def escritos(i: int) -> set[str]:
+        return {fila[i] for fila in datos if i < len(fila) and fila[i]}
 
     def coinciden(i: int, dato: str) -> float:
         """Parte de los valores que SAS conoce. Una descripción que nombra una tabla no cuenta."""
-        valores = {fila[i].upper() for fila in datos if i < len(fila) and fila[i]}
+        valores = {valor.upper() for valor in escritos(i)}
         if dato == "columna":
             conocidos = len(valores & escaneo.columnas)
         else:
@@ -246,7 +277,6 @@ def _reconocer(filas: Hoja, escaneo: _Escaneo) -> tuple[dict[str, str], dict[str
         parte, i = max(((coinciden(i, dato), -i) for i in libres), default=(0.0, 0))
         if parte >= _COINCIDEN:
             anotar(dato, -i, f"SAS conoce el {parte:.0%} de sus valores")
-            libres.remove(-i)
     for dato, nombres in _CONOCIDOS.items():
         if dato in encontrados:
             continue
@@ -254,10 +284,25 @@ def _reconocer(filas: Hoja, escaneo: _Escaneo) -> tuple[dict[str, str], dict[str
         largos = [nombre for nombre in nombres if len(nombre) > 5]
         parecidos = [i for i in libres if any(x in normal(titulos[i]) for x in largos)]
         if exactos or parecidos:
-            i = (exactos or parecidos)[0]
+            # «Comentarios» sólo es el significado si ningún otro título lo es.
+            i = min(exactos or parecidos, key=lambda i: _es_nota(titulos[i]))
             anotar(dato, i, "por el título")
-            libres.remove(i)
+    for i in list(libres):
+        if _es_nota(titulos[i]):
+            anotar("notas", i, "por el título")
+        elif "significado" in encontrados and _trae_frases(titulos[i], escritos(i)):
+            anotar("notas", i, "trae frases, no códigos")  # sin significado, podría ser él
     return encontrados, porque, [t for t in titulos if t]
+
+
+def _es_nota(titulo: str) -> bool:
+    return bool(_ES_NOTA.search(normal(titulo).replace("_", " ")))
+
+
+def _trae_frases(titulo: str, valores: set[str]) -> bool:
+    if _NO_ES_NOTA.search(normal(titulo).replace("_", " ")):
+        return False
+    return any(len(valor.split()) > 3 and _FRASE.search(plano(valor)) for valor in valores)
 
 
 def _calza(documento: Documento, plan: Mapeo) -> bool:
@@ -271,7 +316,10 @@ def _calza(documento: Documento, plan: Mapeo) -> bool:
 
 
 def _corregir(
-    plan: Mapeo, documento: Documento, cambios: Mapping[str, str], hojas: Sequence[str]
+    plan: Mapeo,
+    documento: Documento,
+    cambios: Mapping[str, str | list[str]],
+    hojas: Sequence[str],
 ) -> None:
     """Aplica ``--mapeo dato=Título`` y ``--hoja``. Lo corregido se tiene que confirmar."""
     existentes = {
@@ -281,20 +329,29 @@ def _corregir(
         for celda in fila
         if celda
     }
-    for dato, titulo in cambios.items():
+    antes = [t for titulos in plan.campos.values() for t in titulos if normal(t) in existentes]
+    for dato, pedidos in cambios.items():
         if normal(dato) not in DATOS:
             raise ErrorConfiguracion(
                 f"'{dato}' no es un dato del catálogo.", f"Los que hay: {', '.join(DATOS)}."
             )
-        escrito = existentes.get(normal(titulo))
-        if escrito is None and not (normal(dato) in ("tabla", "libreria") and _fijo(titulo)):
-            raise ErrorConfiguracion(
-                f"Ninguna columna de {documento.ruta.name} se llama «{titulo}».",
-                "Escribe el título como está en el archivo.",
-            )
-        plan.campos[normal(dato)] = [escrito or titulo]
+        titulos = []
+        for titulo in como_lista(pedidos):
+            escrito = existentes.get(normal(titulo))
+            if escrito is None and not (normal(dato) in ("tabla", "libreria") and _fijo(titulo)):
+                raise ErrorConfiguracion(
+                    f"Ninguna columna de {documento.ruta.name} se llama «{titulo}».",
+                    "Escribe el título como está en el archivo.",
+                )
+            titulos.append(escrito or titulo)
+        notas = [t for t in plan.campos.get("notas", []) if t not in titulos]
+        plan.campos["notas"] = notas
+        # Las notas se suman; en lo demás, lo nuevo reemplaza a lo de antes.
+        plan.campos[normal(dato)] = notas + titulos if normal(dato) == "notas" else titulos
         plan.porque[normal(dato)] = "lo dijiste tú"
-        plan.sin_reconocer = [t for t in plan.sin_reconocer if t != escrito]
+    usados = {t for titulos in plan.campos.values() for t in titulos}
+    vistos = dict.fromkeys([*plan.sin_reconocer, *antes])
+    plan.sin_reconocer = [t for t in vistos if t not in usados]
     for hoja in hojas:
         if hoja not in documento.hojas:
             raise ErrorConfiguracion(
@@ -348,7 +405,8 @@ def _texto_del_mapeo(plan: Mapeo) -> str:
             f"hojas: {yaml_texto.escalar(plan.hojas)}  # vacío: todas las que tengan estos títulos",
             "campos:  # a la izquierda, el dato; a la derecha, el título en tu archivo",
             *lineas,
-            "# Títulos que no se usan. Si alguno sirve, ponlo arriba:",
+            "# Títulos que no se usan. Míralos: ahí suelen estar las trampas. Si uno sirve, ponlo",
+            "# arriba; las explicaciones van en notas:",
             f"sin_reconocer: {yaml_texto.escalar(plan.sin_reconocer)}",
             f"confirmado: {yaml_texto.escalar(plan.confirmado)}",
             "",
@@ -384,12 +442,21 @@ def _leer_hoja(nombre: str, filas: Hoja, plan: Mapeo, escaneo: _Escaneo) -> list
         for dato, opciones in plan.campos.items()
     }
     por_columna, por_tabla = bool(lugares.get("columna")), bool(lugares.get("tabla"))
-    if not por_columna and not (por_tabla and lugares.get("significado")):
+    de_notas = {filas[n][i]: i for i in lugares.get("notas", [])}
+    if not por_columna and not (por_tabla and (lugares.get("significado") or de_notas)):
         return []
 
     def fijo(dato: str) -> str:
         """Un valor igual para todo el archivo, si el mapeo dio un nombre y no un título."""
         return next((t for t in plan.campos.get(dato, []) if not lugares[dato] and _fijo(t)), "")
+
+    def notas(fila: list[str], significado: str) -> str:
+        """Todas las del renglón; si vienen de varias columnas, cada una con su título."""
+        textos = {t: fila[i] for t, i in de_notas.items() if i < len(fila)}
+        utiles = {t: texto for t, texto in textos.items() if texto and texto != significado}
+        varias = len(de_notas) > 1
+        junto = "; ".join(f"{t}: {texto}" if varias else texto for t, texto in utiles.items())
+        return _CONTACTO.sub("<oculto>", junto)
 
     libreria, tabla = _tabla_en(fijo("tabla"), escaneo)
     if not tabla and not por_tabla:
@@ -406,8 +473,9 @@ def _leer_hoja(nombre: str, filas: Hoja, plan: Mapeo, escaneo: _Escaneo) -> list
         if escrita:  # si va vacía, sigue siendo la tabla del renglón de arriba
             propia, tabla = _tabla_en(escrita, escaneo)
             libreria = propia or libreria
+        celda["notas"] = notas(fila, celda.get("significado", ""))
         columna = celda.get("columna", "").upper()
-        de_la_tabla = not columna and bool(escrita and celda.get("significado"))
+        de_la_tabla = not columna and bool(escrita and (celda.get("significado") or celda["notas"]))
         if not tabla or not (columna or de_la_tabla):
             continue
         if columna and columna not in escaneo.columnas and not _IDENTIFICADOR.fullmatch(columna):
@@ -457,12 +525,19 @@ def como_texto(d: dict[str, Any]) -> str:
     ]
     if "campos" in d:
         filas = [
-            (dato, " o ".join(titulos) or "-", d["porque"][dato] if titulos else "-")
+            (
+                dato,
+                (" y " if dato == "notas" else " o ").join(titulos) or "-",
+                d["porque"][dato] if titulos else "-",
+            )
             for dato, titulos in d["campos"].items()
         ]
         bloques.append(salida.tabla(["Dato", "Columna de tu archivo", "Por qué"], filas))
         if d["sin_reconocer"]:
-            bloques.append(f"Sin usar: {', '.join(d['sin_reconocer'])}")
+            bloques.append(
+                f"Sin usar: {', '.join(d['sin_reconocer'])}\nMíralas: ahí suelen estar las "
+                'trampas. Para guardar una, repite con --mapeo "notas=Título de la columna".'
+            )
         if d["hojas_sin_usar"]:
             bloques.append(f"Hojas que no se leen: {', '.join(d['hojas_sin_usar'][:20])}")
         bloques.append(_resumen(d))

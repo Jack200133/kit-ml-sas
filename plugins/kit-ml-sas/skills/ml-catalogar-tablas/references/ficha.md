@@ -4,13 +4,14 @@
 
 - [Las ocho preguntas](#las-ocho-preguntas)
 - [Los campos que más importan](#los-campos-que-más-importan)
+- [Lo que nadie ha confirmado](#lo-que-nadie-ha-confirmado)
 - [Tipos de corte](#tipos-de-corte)
 - [Ejemplo completo](#ejemplo-completo)
 - [Errores al escribir el encabezado](#errores-al-escribir-el-encabezado)
 
 ## Las ocho preguntas
 
-1. ¿Qué representa una fila? ¿Qué columnas, juntas, no se repiten? → `grano`, `clave`
+1. ¿Qué representa una fila? ¿Qué columnas, juntas, no se repiten? ¿O siempre se repiten? → `grano`, `clave` (si siempre se repiten, `clave: ninguna`)
 2. ¿Qué columna dice de qué fecha es cada fila? ¿Cuál es el último corte completo y qué día queda listo? → `corte`, `actualizacion`
 3. ¿Qué condición pones siempre, casi sin pensarlo? → `filtros_siempre`
 4. ¿Con qué otras tablas la cruzas y por cuáles columnas? ¿Alguna duplica filas? → `cruces`
@@ -26,17 +27,23 @@ En este orden, porque es el orden en que evitan errores:
 | Campo | Pregunta que contesta | Si falta |
 |---|---|---|
 | `grano` | «una fila por qué» | se suman cosas distintas |
-| `clave` | qué columnas no se repiten juntas | un cruce multiplica filas y nadie lo nota |
+| `clave` | qué columnas no se repiten juntas; si no hay, `clave: ninguna` | un cruce multiplica filas y nadie lo nota |
 | `corte` | qué fecha es, y cómo se filtra | cero filas, o un mes a medias |
 | `cruces` | con quién, por qué columnas y con qué `cardinalidad` | totales inflados |
 | `filtros_siempre` | registros anulados, pruebas, traslados | números que no cuadran con los del negocio |
 | `sensibilidad` | qué no se muestra | datos personales en una conversación |
 
-`cardinalidad` se lee desde esta tabla hacia la otra: `n:1` es buscar un dato en un maestro (seguro); `1:n` y `n:n` multiplican filas, y entonces `antes` debe decir cómo resumir primero.
+`cardinalidad` se lee desde esta tabla hacia la otra: `n:1` es buscar un dato en un maestro (seguro); `1:n` y `n:n` multiplican filas, y entonces `antes` debe decir cómo resumir primero. También hace falta `antes` si la otra tabla tiene `clave: ninguna`.
 
 En `por` van las columnas; si no se llaman igual, `COD = COD_PRODUCTO`. Si además hay que unir por fecha y cada tabla la guarda distinto, escribe `ID_CLIENTE y mes`, en minúsculas: el kit entiende «el mismo corte» y no busca una columna con ese nombre.
 
 `reescribe_historia: si` es una advertencia para modelos: si los meses viejos se corrigen después, el modelo entrena con valores que en su momento nadie tenía.
+
+## Lo que nadie ha confirmado
+
+Empieza el valor con la marca: `grano: "SUPUESTO: una fila por visita"`. Donde sólo van nombres de columnas, ponla en un comentario: `clave: [NUM_DOC, LINEA]  # SUPUESTO`. También sirven PENDIENTE, PROVISIONAL y «por confirmar».
+
+`mlsas catalogo validar` lista esos campos como «sin confirmar», y da error si la ficha dice `stable`. Al confirmar, borra la marca. Si PENDIENTE es un código de la tabla, escríbelo entre comillas invertidas.
 
 ## Tipos de corte
 

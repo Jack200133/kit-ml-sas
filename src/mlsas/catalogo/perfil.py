@@ -109,7 +109,8 @@ def perfilar(
                 f"El filtro fue: {filtro}. Revisa corte.columna y corte.tipo en la ficha: con el "
                 "tipo equivocado SAS no da error, da cero filas.",
             )
-        pruebas = probar_clave(fuente, plan.clave, avisos)
+        repite = bool(ficha and ficha.sin_clave and not plan.clave)
+        pruebas = [] if repite else probar_clave(fuente, plan.clave, avisos)
         if cruces:
             avisar("Probando los cruces de la ficha...")
             pruebas += probar_cruces(catalogo, fuente, ficha, elegido.rango, avisos)
@@ -194,7 +195,7 @@ def _planear_columnas(
 ) -> None:
     plan.clave = [c.strip().upper() for c in clave if c.strip()]
     if not plan.clave and ficha:
-        plan.clave = [str(c).upper() for c in ficha.lista("clave")]
+        plan.clave = ficha.clave
     pedidas = [c.strip().upper() for c in pedidas if c.strip()]
     todas = {c.nombre: c for c in catalogo.columnas(plan.tabla) if c.existe}
     for columna in [*plan.clave, *pedidas, *([plan.corte] if plan.corte else [])]:

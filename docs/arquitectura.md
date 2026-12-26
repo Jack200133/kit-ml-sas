@@ -48,11 +48,17 @@ Si algo falla a la mitad, la salida anterior queda intacta: cada archivo se escr
 
 **Se valida en el tiempo.** Cada candidato se entrena con lo que se sabía en una fecha y se mide después de ella, varias veces. Los últimos cortes se apartan y se miran una sola vez, al final. Mezclar las fechas al azar daría un error bonito y falso.
 
-**La línea base es obligatoria.** Repetir la temporada pasada, un promedio móvil o la tasa promedio. Un modelo que no le gana no es «apto», por bueno que se vea su error.
+**La línea base es obligatoria.** Repetir la temporada pasada, un promedio móvil, la tasa promedio o la estimación que ya usan, medida en los mismos casos que el modelo. Un modelo que no le gana no es «apto», por bueno que se vea su error.
 
 **Cambiar de modelo pide pruebas.** La diferencia se revisa entre cortes y entre mezclas de los mismos clientes o productos, y cuenta la revisión más exigente. Entre dos modelos iguales, uno siempre sale «mejor» por azar; sin esta regla se cambiaría la mitad de las veces.
 
 **Una alerta tiene en cuenta el azar.** La medida de cambio en los datos de entrada (PSI) sube sola cuando hay pocos casos. El límite se ajusta al tamaño para que una alerta quiera decir algo.
+
+**Una alerta no siempre pide reentrenar.** Si falló un solo período, o también cambiaron los datos de entrada, el reporte pide revisar los datos. Reentrenar con una carga a medias le enseña el error al modelo.
+
+**Lo inventado queda marcado.** Un modelo entrenado con el SAS simulado no se puede aprobar ni correr con el de verdad, y uno de verdad no corre con datos inventados.
+
+**Un feriado no es una venta en cero.** Si en un período no se movió nadie y lo normal son 10 casos o más, se toma como cierre o como carga que falta: se avisa, no se mide y no sirve de historia. Contado como cero, el modelo lo repetiría una semana después. Si una columna de `datos.conocidas_futuro` lo anuncia, como `FERIADO`, sí se aprende y se mide.
 
 **El objetivo madura.** «Va a cancelar en los próximos 2 meses» no se sabe hasta que pasan 2 meses. `datos.maduracion` lo declara, y ni el entrenamiento ni el monitoreo usan lo que todavía no se podía saber.
 

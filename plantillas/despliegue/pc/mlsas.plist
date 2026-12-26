@@ -13,6 +13,7 @@
   <array>
     <string>/bin/bash</string>
     <string>{{guion}}</string>
+    <string>--programada</string>
   </array>
   <key>StartCalendarInterval</key>
   <array>

@@ -45,8 +45,17 @@ def agregar(sub: Any) -> None:
     c.add_argument("--corte", help="corte (por defecto, el último período ya cerrado)")
     c.add_argument("--forzar", action="store_true", help="repite aunque ya se haya corrido")
     c.add_argument("--sin-extraer", action="store_true", help="usa los datos que ya están en disco")
-    c.add_argument("--sin-publicar", action="store_true", help="no escribe en SAS")
+    c.add_argument(
+        "--sin-publicar",
+        action="store_true",
+        help="no escribe en SAS; el CSV de publicar_csv sí se reemplaza",
+    )
     c.add_argument("--sin-avisar", action="store_true", help="no envía correo ni mensajes")
+    c.add_argument(
+        "--programada",
+        action="store_true",
+        help="la pone el programador de tareas: así «mlsas estado» sabe que corre sola",
+    )
 
 
 def _corte(p: Any, args: argparse.Namespace) -> Any:
@@ -106,6 +115,7 @@ def _correr(args: argparse.Namespace) -> int:
         extraer=not args.sin_extraer,
         publicar=not args.sin_publicar,
         avisar=not args.sin_avisar,
+        programada=args.programada,
         anotar=anotar(args),
     )
     texto = correr.resumen(p, r)

@@ -8,6 +8,7 @@ from datetime import date
 
 import pandas as pd
 import pytest
+import yaml
 
 from mlsas import (
     campeon,
@@ -18,6 +19,7 @@ from mlsas import (
     entrenamiento,
     extraccion,
     promocion,
+    pronostico,
     recursos,
     variables,
 )
@@ -191,8 +193,9 @@ def test_los_ejemplos_de_la_skill_pasan_la_revision(abrir):
     p = abrir("demanda")
     shutil.rmtree(p.raiz / "catalogo")  # las tablas de los ejemplos no tienen ficha en el demo
     valores = extraccion.macros(p, "historia", p.periodo(CORTE["demanda"]))
+    valores["CAMBIO_DESCUENTO"] = "'01MAR2026'd"  # la guía dice que va en sas.parametros
     ejemplos = _ejemplos()
-    assert len(ejemplos) == 7
+    assert len(ejemplos) == 9
     for codigo in ejemplos:
         assert extraccion.revisar_codigo(p, codigo, "ejemplo", valores) == []
 
@@ -205,9 +208,9 @@ def test_el_ejemplo_semanal_de_la_skill_cuadra(abrir):
     shutil.rmtree(carpeta)
     carpeta.mkdir()
     ventas, semanas, base = _ejemplos()[:3]
-    inicio = semanas.index("data WORK.FUTURAS")
+    inicio = semanas.index("data WORK.CALENDARIO")
     semanas = semanas[:inicio] + semanas[semanas.index("run;", inicio) + 4 :]
-    semanas = semanas.replace("WORK.FUTURAS", "VENTAS.FUTURAS")
+    semanas = semanas.replace("WORK.CALENDARIO", "VENTAS.CALENDARIO")
     for nombre, codigo in (("01_v", ventas), ("02_s", semanas), ("03_b", base)):
         (carpeta / f"{nombre}.sas").write_text(codigo, encoding="utf-8")
     dias = pd.date_range("2025-11-01", "2026-06-30")
@@ -215,14 +218,17 @@ def test_el_ejemplo_semanal_de_la_skill_cuadra(abrir):
         [(d, x, b, 2, e) for d in dias for x in ("P1", "P2") for b in ("B1", "B2") for e in "AX"],
         columns=["FECHA_FACTURA", "PRODUCTO", "BODEGA", "CANTIDAD", "ESTADO"],
     )
+    # En esa semana P1 estuvo en promoción y B2 no lo vendió: tiene que quedar dicho.
+    agotado = facturas["FECHA_FACTURA"].between("2026-05-04", "2026-05-10")
+    agotado &= (facturas["PRODUCTO"] == "P1") & (facturas["BODEGA"] == "B2")
+    facturas = facturas[~agotado]
+    promocion = pd.to_datetime(["2026-05-04", "2026-06-15", "2026-06-15"])
     fuentes = {
         "VENTAS.FACTURAS_DET": facturas,
-        "VENTAS.FUTURAS": pd.DataFrame(
-            {"SEMANA": pd.date_range("2026-06-08", periods=4, freq="7D")}
+        "VENTAS.CALENDARIO": pd.DataFrame(
+            {"SEMANA": pd.date_range("2025-10-27", "2026-06-29", freq="7D")}
         ),
-        "VENTAS.PLAN_PROMOCIONES": pd.DataFrame(
-            {"PRODUCTO": ["P1", "P1"], "SEMANA": pd.to_datetime(["2026-06-15"] * 2)}
-        ),
+        "VENTAS.PLAN_PROMOCIONES": pd.DataFrame({"PRODUCTO": "P1", "SEMANA": promocion}),
         "DWH.PRODUCTOS": pd.DataFrame({"PRODUCTO": ["P1", "P2"], "CATEGORIA": ["A", "B"]}),
     }
     with SesionSimulada.desde_entorno(p) as sesion:
@@ -234,4 +240,44 @@ def test_el_ejemplo_semanal_de_la_skill_cuadra(abrir):
     vigentes = facturas[(facturas["ESTADO"] == "A") & (facturas["FECHA_FACTURA"] < "2026-06-08")]
     assert df["UNIDADES"].sum() == vigentes["CANTIDAD"].sum()
     assert df.loc[df["SEMANA"] > "2026-06-01", "UNIDADES"].isna().all()
-    assert df["PROMOCION"].sum() == 2  # la promoción repetida no duplicó filas: una por bodega
+    assert df["PROMOCION"].sum() == 4  # la promoción repetida no duplicó filas: una por bodega
+    [sin_venta] = df[df["UNIDADES"].isna() & (df["SEMANA"] <= "2026-06-01")].itertuples()
+    assert (sin_venta.PRODUCTO, sin_venta.BODEGA, sin_venta.PROMOCION) == ("P1", "B2", 1)
+
+
+def test_el_ejemplo_de_clientes_que_se_van_cuadra(abrir):
+    """Con el programa y el YAML de la guía: quien se fue no se pronostica, pero sí se mide."""
+    p = abrir("cancelacion")
+    corte = p.periodo(CORTE["cancelacion"])
+    carpeta = p.ruta("sas", "historia")
+    shutil.rmtree(carpeta)
+    carpeta.mkdir()
+    [programa] = [x for x in _ejemplos() if "as COMPRA\n" in x]
+    (carpeta / "01_base.sas").write_text(programa, encoding="utf-8")
+    meses = [pd.Timestamp(corte.mas(-n).inicio) for n in range(11, -1, -1)]
+    # El 0 compró por última vez hace cinco meses y el 1, hace dos; los demás compran siempre.
+    hasta = {0: meses[:7], 1: meses[:10]}
+    facturas = pd.DataFrame(
+        [
+            (c, mes + pd.Timedelta(days=dia), 10.0, estado)
+            for c in range(100)
+            for mes in hasta.get(c, meses)
+            for dia, estado in ((0, "A"), (27, "A"), (27, "X"))
+        ],
+        columns=["ID_CLIENTE", "FECHA", "MONTO", "ESTADO"],
+    )
+    with SesionSimulada.desde_entorno(p) as sesion:
+        sesion.subir(facturas, "VENTAS", "FACTURAS")
+        extraccion.extraer(p, "historia", corte, sesion=sesion, anotar=callado)
+    df = pd.read_parquet(p.carpeta_datos("historia", corte) / "base.parquet")
+    assert len(df) == 98 * 12 + 7 + 10 and (df["COMPRA"] == 20).all()
+
+    guia = recursos.carpeta("plugins/kit-ml-sas/skills/ml-extraer-datos")
+    guia = (guia / "references/programas.md").read_text(encoding="utf-8")
+    [ejemplo] = [x for x in re.findall(r"```yaml\n(.*?)```", guia, re.S) if "vigencia" in x]
+    ajustes = pronostico.Ajustes(frecuencia="mensual", **yaml.safe_load(ejemplo)["datos"])
+    df.columns = df.columns.str.lower()
+    panel = pronostico.Panel(df, ajustes, corte)
+    assert not panel.siguen[0, -2] and panel.siguen[1:, -2].all()  # la última es la del futuro
+    # Medido hace cuatro meses, cuando todavía contaba, el mes que ya no compró vale cero.
+    assert panel.siguen[0, 7] and panel.y[0, 7] == 0

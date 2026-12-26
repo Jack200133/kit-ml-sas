@@ -15,7 +15,7 @@ Al terminar existe `datos/crudo/<conjunto>/<corte>/base.parquet`, con una fila p
 
 Escribe en una lista: qué es una fila, sus columnas, de qué tabla sale cada una y **en qué momento se sabe**. Confírmala con la persona. Una columna que se conoce después del corte es el error más caro de todos: el modelo parece excelente y en la vida real no funciona.
 
-- Consulta el catálogo por cada tabla: `mlsas catalogo ver VENTAS.FACTURAS`. Usa su corte, sus filtros y su forma de cruzar. Si no tiene ficha, pasa primero por `ml-catalogar-tablas`.
+- Consulta el catálogo por cada tabla: `mlsas catalogo ver VENTAS.FACTURAS`. Usa su corte, sus filtros y su forma de cruzar. Si dice que no tiene clave, agrúpala antes de unirla. Si una columna «PUEDE TRAER INFORMACIÓN DEL FUTURO», pregunta cuándo se conoce antes de usarla. Si no tiene ficha, pasa primero por `ml-catalogar-tablas`.
 - La base lleva `datos.entidad` + `datos.fecha` + `datos.objetivo` y las columnas que ayuden a explicar. Los rezagos y promedios del propio objetivo los calcula el kit en pronóstico: no los hagas en SAS.
 
 ## 2. Escribe un programa por paso
@@ -41,7 +41,7 @@ proc sql noremerge;
 quit;
 ```
 
-El kit pone las fechas (`&DESDE`, `&HASTA`, `&CORTE_FIN`…) y la librería (`&LIB`); así el mismo corte se puede repetir dentro de un año. Lista completa y dos bases enteras de ejemplo: [references/programas.md](references/programas.md).
+El kit pone las fechas (`&DESDE`, `&HASTA`, `&CORTE_FIN`…) y la librería (`&LIB`); así el mismo corte se puede repetir dentro de un año. Lista completa y tres bases enteras de ejemplo: [references/programas.md](references/programas.md).
 
 Antes de escribir cruces, promedios o fechas, lee [references/sql-seguro.md](references/sql-seguro.md): son los errores que SAS **no** marca como error. Si la persona ya tiene el proceso en Enterprise Guide, sigue [references/desde-eg.md](references/desde-eg.md).
 

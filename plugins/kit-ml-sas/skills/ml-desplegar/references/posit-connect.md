@@ -24,6 +24,8 @@ posit connect deploy manifest despliegue/posit/publicar/manifest.json --new --ti
 
 `despliegue/posit/publicar/` se arma de nuevo en cada `mlsas desplegar posit`, con sólo lo necesario: programas, configuración, modelo y el kit. **Publica siempre ese manifiesto y nunca la carpeta del proyecto**: subiría `.env` y los datos. Para cambiar el documento, edita `despliegue/posit/index.py` y repite.
 
+**Si publica otra persona**, `git pull` no le da esa carpeta, porque no va a git. Pásale `despliegue/posit/publicar/` **completa**, no sólo el manifiesto, o que corra `mlsas desplegar posit` en su equipo con el proyecto al día. No lleva claves ni datos, pero sí el modelo y los programas SAS: que no salga de la empresa.
+
 La primera corrida empieza al publicar y **falla, porque faltan las variables**. Es lo esperado. Copia el GUID que aparece en la dirección de la página.
 
 ## Variables
@@ -82,5 +84,7 @@ Sin `--guid` puedes terminar con dos contenidos, cada uno con su horario. Public
 | no llega el correo de alerta | falta *Send email*, o fue una corrida a mano | sólo se envía en las corridas programadas |
 
 ## Límites
+
+En Connect no se puede practicar con el SAS simulado: la base de práctica no va en la carpeta que se publica.
 
 El documento se probó con Quarto, con el SAS simulado y con una imitación del servidor. No se ha publicado en un Connect real: la primera vez, revisa cada paso con la persona.

@@ -23,18 +23,46 @@ from pathlib import Path
 from .. import salida
 from ..catalogo.texto import una_linea
 from ..errores import ErrorConfiguracion, ErrorDatos
-from . import bitacora
+from . import bitacora, guardia
 
 _TOPE = 200_000_000  # por archivo: un .egp es un zip y puede venir de cualquiera
 _CONEXION = re.compile(
-    r"\b(?:LIBNAME|CONNECT\s+TO|SIGNON|OPTIONS)\b(?:'[^']*'|\"[^\"]*\"|[^;'\"])*;", re.I
+    r"(?:\b(?:LIBNAME|FILENAME|CONNECT\s+TO|SIGNON|OPTIONS|PROC\s+HTTP)|%LET)\b"
+    r"(?:'[^']*'|\"[^\"]*\"|[^;'\"])*;",
+    re.I,
 )
 _QUIEN_Y_DONDE = re.compile(
-    r"\b(user|userid|username|uid|server|host|node)(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;)'\"]+)", re.I
+    r"\b((?:meta|web|proxy)?user(?:\s?id|name)?|uid|usuario|(?:meta)?server|servidor|host|node"
+    r"|data\s+source)(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;)'\"]+)",
+    re.I,
+)
+# Aquí se tapa de más a propósito: son archivos de consulta y pueden terminar en git.
+_PRIVADA = (
+    r"(?:\w*(?:clave|contrase|password|passwd|pwd|psw)[^\s=:,'\"()]*"
+    r"|(?:\w*_)?(?:pass|pw|token|secreto?|usuario|user(?:id|name)?|uid|servidor|server|host)"
+    r"(?:_\w+|\d*))"
+)
+_MACRO_PRIVADA = re.compile(rf"(%LET\s+{_PRIVADA}\s*=\s*){bitacora.VALOR_MACRO}", re.I)
+_SYMPUT_PRIVADO = re.compile(
+    rf"(\bSYMPUTX?\s*\(\s*['\"]{_PRIVADA}\s*['\"]\s*,\s*)(?:'[^']*'|\"[^\"]*\")", re.I
+)
+# %conecta(usuario=ana, clave=Abc1) y los valores por defecto de un %MACRO
+_LLAMADA = re.compile(r"%\w+(?:\s+\w+)?\s*\((?:'[^']*'|\"[^\"]*\"|[^;'\"])*?\)", re.I)
+_PARAMETRO = re.compile(rf"(?<=[(,\s])({_PRIVADA}\s*=\s*)(?:'[^']*'|\"[^\"]*\"|[^\s,;)]+)", re.I)
+# En un comentario, «clave: id_cliente» explica una tabla; con un número parece contraseña.
+_COMENTARIO = re.compile(r"/\*.*?\*/|^[ \t]*%?\*[^;]*;", re.S | re.M)
+_ANOTADA = re.compile(
+    r"\b((?:contrase[^\s=:]*|password|passwd|pass|pwd|psw)\s*[:=]\s*|clave\s*[:=]\s*(?=\S*\d))"
+    r"[^\s*;]+",
+    re.I,
 )
 _RUTA_USUARIO = re.compile(r"[A-Z]:\\Users\\[^\\'\"\r\n]+", re.I)
 _MACRO_EG = re.compile(r"%_eg_conditional_dropds\(([^)]*)\);?", re.I)
 _MANUALES = {"ImportTask": "importa un archivo", "ExportTask": "exporta un archivo"}
+# De lo que dice la guardia, lo que deja una tabla; borrar o cambiar filas no crea ninguna.
+_CREA = re.compile(r"crea una tabla|agrega filas|.* escribe")
+_BORRA = "borra una tabla"
+_MACRO = re.compile(r"[&%]")
 
 ESTADOS = {
     "ok": "su última corrida terminó bien",
@@ -58,6 +86,7 @@ class Tarea:
     salidas: list[str] = field(default_factory=list)
     depende_de: list[int] = field(default_factory=list)
     duracion: str = ""
+    fuera_de_work: list[str] = field(default_factory=list)  # «crea una tabla en VENTAS.RESUMEN»
 
     @property
     def manual(self) -> bool:
@@ -88,10 +117,43 @@ def _borrar_tablas(m: re.Match[str]) -> str:
 
 
 def _limpiar(codigo: str) -> str:
+    codigo = _MACRO_PRIVADA.sub(r"\1<oculto>", codigo)
+    codigo = _SYMPUT_PRIVADO.sub(r"\1<oculto>", codigo)
+    codigo = _LLAMADA.sub(lambda m: _PARAMETRO.sub(r"\1<oculto>", m[0]), codigo)
+    codigo = _COMENTARIO.sub(lambda m: _ANOTADA.sub(r"\1<oculto>", m[0]), codigo)
     codigo = bitacora.sin_claves(codigo)
     codigo = _CONEXION.sub(lambda m: _QUIEN_Y_DONDE.sub(r"\1\2<oculto>", m[0]), codigo)
     codigo = _RUTA_USUARIO.sub("<carpeta_del_usuario>", codigo)
     return _MACRO_EG.sub(_borrar_tablas, codigo).replace("\r\n", "\n").strip()
+
+
+def _escribe(codigo: str, anotadas: set[str]) -> tuple[list[str], list[str]]:
+    """Las tablas que deja un programa, y todo lo que escribe en librerías que no son WORK.
+
+    Manda el código. Lo que anotó EG (``anotadas``) es de la última corrida y puede traer otra
+    librería: sólo completa lo que el código no dice, como la tabla de una importación.
+    """
+    # Los asistentes de EG quitan así sus tablas temporales, antes de crearlas y al terminar.
+    codigo = _MACRO_EG.sub(r"PROC SQL; DROP TABLE \1; QUIT;", codigo)
+    destinos = [(accion, una_linea(tabla)) for accion, tabla in guardia.destinos(codigo)]
+    crea: set[str] = set()
+    for accion, tabla in destinos:
+        if accion == _BORRA:
+            crea.discard(tabla)
+        elif _CREA.fullmatch(accion):
+            crea.add(tabla)
+    conocidas = {t.partition(".")[2] for a, t in destinos if a != _BORRA and not _MACRO.search(t)}
+    for tabla in sorted(anotadas):
+        if tabla.partition(".")[2] not in conocidas:
+            crea.add(tabla)
+            destinos.append(("crea una tabla", tabla))
+    fuera = dict.fromkeys(
+        f"{accion} en {tabla.removesuffix('._ALL_')}"
+        + (" (depende de una macro)" if _MACRO.search(tabla.partition(".")[0]) else "")
+        for accion, tabla in destinos
+        if not tabla.startswith("WORK.") and (accion != _BORRA or tabla not in crea)
+    )
+    return sorted(crea, key=lambda t: (t.startswith("WORK."), t)), list(fuera)
 
 
 def _plano(texto: str) -> str:
@@ -170,11 +232,12 @@ def _leer_proyecto(archivo: zipfile.ZipFile) -> list[Tarea]:
         registro = "\n".join(
             _leer(archivo, n).decode("utf-8-sig", "replace") for n in nombres if patron.fullmatch(n)
         )
-        salidas = {
+        anotadas = {
             una_linea(f"{d.findtext('LibraryName') or 'WORK'}.{d.findtext('Member')}").upper()
             for d in cuerpo.iter("DataDescriptor")
             if d.findtext("Member")
         }
+        salidas, fuera = _escribe(codigo, anotadas)
         tareas[identificador] = Tarea(
             orden=0,
             identificador=identificador,
@@ -182,8 +245,9 @@ def _leer_proyecto(archivo: zipfile.ZipFile) -> list[Tarea]:
             nombre=una_linea(elemento.findtext("Element/Label")),
             estado=_estado(cuerpo, codigo, bool(propio), registro),
             codigo=_limpiar(codigo),
-            salidas=sorted(salidas),
+            salidas=salidas,
             duracion=cuerpo.findtext("ExecutionTimeSpan") or "",
+            fuera_de_work=fuera,
         )
 
     grafo = {i: {d for d in dependencias.get(i, ()) if d in tareas} for i in tareas}
@@ -196,6 +260,28 @@ def _leer_proyecto(archivo: zipfile.ZipFile) -> list[Tarea]:
         tarea.orden = posicion[identificador]
         tarea.depende_de = sorted(posicion[d] for d in grafo[identificador])
     return [tareas[i] for i in orden]
+
+
+def varias(nombres: list[str], separador: str = ", ") -> str:
+    """Las primeras y cuántas faltan: con todas, una tarea grande haría ilegible la lista."""
+    resto = len(nombres) - 4
+    return separador.join(nombres[:4]) + (f" y {resto} más" if resto > 0 else "")
+
+
+def escriben_fuera(tareas: list[Tarea]) -> str:
+    """Las tareas que escriben en librerías que no son WORK y qué decidir; vacío si no hay."""
+    lineas = [
+        f"- Tarea {t.orden}, {t.nombre}: {varias(t.fuera_de_work, '; ')}."
+        for t in tareas
+        if t.fuera_de_work
+    ]
+    if not lineas:
+        return ""
+    return "\n".join(lineas) + (
+        "\n\nLos programas del kit escriben en la librería de trabajo (&LIB). Al reescribirlas, "
+        "decide: si la tabla es un paso intermedio, va ahí; si otras personas la usan, pregunta "
+        "quién la va a mantener."
+    )
 
 
 def guardar(
@@ -216,6 +302,8 @@ def guardar(
             cabecera.append(f"   Depende de las tareas: {', '.join(map(str, tarea.depende_de))}.")
         if tarea.salidas:
             cabecera.append(f"   Crea: {', '.join(tarea.salidas)}.")
+        if tarea.fuera_de_work:
+            cabecera.append(f"   OJO: escribe fuera de WORK: {'; '.join(tarea.fuera_de_work)}.")
         if tarea.manual:
             cabecera.append(
                 f"   OJO: esta tarea {_MANUALES[tarea.tipo]} desde el asistente. No tiene código "
@@ -232,13 +320,14 @@ def guardar(
             t.nombre,
             f"{t.tipo} (manual)" if t.manual else t.tipo,
             t.estado,
-            ", ".join(t.salidas) or "-",
+            varias(t.salidas) or "-",
             ", ".join(map(str, t.depende_de)) or "-",
             f"[{t.archivo}]({t.archivo})",
         ]
         for t in tareas
     ]
     encabezados = ["#", "Nombre", "Tipo", "Estado", "Crea", "Depende de", "Archivo"]
+    fuera = escriben_fuera(tareas)
     indice = carpeta / "INDICE.md"
     _escribir(
         indice,
@@ -249,7 +338,8 @@ def guardar(
         + salida.tabla(encabezados, filas)
         + "\n\nEstados: "
         + "; ".join(f"**{k}**, {v}" for k, v in ESTADOS.items())
-        + ".\n",
+        + ".\n"
+        + (f"\n## Escriben fuera de WORK\n\n{fuera}\n" if fuera else ""),
         anotar,
     )
     return [*escritos, indice]

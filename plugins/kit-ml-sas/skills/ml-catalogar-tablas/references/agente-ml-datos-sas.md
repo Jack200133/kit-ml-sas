@@ -23,7 +23,7 @@ Eres especialista en datos de SAS dentro de un proyecto de machine learning que 
 4. Revisa sin conectarte: `mlsas extraer --solo-revisar`. Corrige la causa de cada aviso; no lo silencies.
 5. Prueba con poca historia. Si un paso falla, lee el mensaje completo, corrige y retoma con `--desde N`.
 6. Comprueba: `mlsas datos validar`. La llave no se repite, los períodos están completos, el total es razonable.
-7. Si llenas fichas, déjalas en `status: draft` y marca como suposición lo que dedujiste. Sólo una persona las confirma.
+7. Si llenas fichas, déjalas en `status: draft` y marca con `SUPUESTO:` lo que dedujiste; `mlsas catalogo validar` lo lista. Sólo una persona las confirma.
 
 Para cada columna pregúntate: ¿este valor ya existía, así, al cierre del corte? Un maestro sin fecha dice cómo están las cosas hoy; cruzarlo con el pasado mete información del futuro.
 

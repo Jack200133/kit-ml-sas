@@ -21,7 +21,17 @@ Enterprise Guide ya los conoce. Abre un programa nuevo, conectado como siempre, 
 %put NOTE: SERVIDOR=&SYSTCPIPHOSTNAME. VERSION=&SYSVLONG.;
 ```
 
-El nombre que sale en el registro es `SAS_HOST`. El puerto casi siempre es **8591**, el del Workspace Server. No sirven el 8561 ni el 8581, que son de otros servicios. Si 8591 no responde, pregúntale al administrador de SAS.
+El nombre que sale en el registro es `SAS_HOST`. El puerto casi siempre es **8591**, el del Workspace Server. No sirven el 8561 ni el 8581, que son de otros servicios: con ellos el diagnóstico sale con código 2, porque repetir no ayuda. Si 8591 no responde, pregúntale al administrador de SAS.
+
+Para probar otro puerto sin tocar `.env`, defínelo en la terminal, que gana sobre el archivo:
+
+```text
+$env:SAS_PUERTO = "8591"      en PowerShell; se quita con  Remove-Item Env:SAS_PUERTO
+set "SAS_PUERTO=8591"         en cmd; se quita con  set SAS_PUERTO=
+export SAS_PUERTO=8591        en bash; se quita con  unset SAS_PUERTO
+```
+
+Después corre `mlsas diagnostico` en esa misma ventana. Cuando encuentres el que sirve, escríbelo en `.env`.
 
 ## Dos caminos: `com` e `iom`
 

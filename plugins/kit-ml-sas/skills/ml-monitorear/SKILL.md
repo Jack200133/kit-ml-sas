@@ -37,7 +37,7 @@ Si lo que falló fue la corrida misma, mira `reportes/corridas/`: dice en qué p
 
 El reporte trae una recomendación. Compruébala:
 
-1. **¿Son los datos?** Es lo más frecuente. Una columna vacía, filas que faltan, un código nuevo, otra unidad. Se arregla en la extracción; reentrenar aquí empeora todo.
+1. **¿Son los datos?** Es lo más frecuente. Una columna vacía, filas que faltan, un código nuevo, otra unidad. `mlsas datos perfil --columna DESCUENTO` la muestra período por período: ahí se ve desde cuándo cambió. Se arregla en la extracción; reentrenar aquí empeora todo. Los pasos: [references/alertas.md](references/alertas.md#si-eran-los-datos).
 2. **¿Fue algo pasajero?** Un feriado, un paro, una promoción que nadie avisó. Se anota y se espera otro período.
 3. **¿Cambió el mundo?** El error sube varios períodos seguidos, los datos están bien y hay una razón de negocio. Ahora sí: `ml-reentrenar`.
 4. **¿Pasó algo con el uso?** El modelo acierta igual, pero alguien cambió cómo se usa el resultado. Habla con el dueño del proceso.

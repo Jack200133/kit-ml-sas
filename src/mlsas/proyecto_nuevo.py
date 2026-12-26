@@ -24,8 +24,8 @@ from .errores import ErrorConfiguracion, ErrorMLSAS
 from .periodos import FRECUENCIAS
 
 ELEGIR_TIPO = """Agrega --tipo y uno de estos. Ejemplo: mlsas nuevo mi-proyecto --tipo pronostico
-  pronostico      cuánto habrá en los próximos períodos: ventas por semana
-  regresion       cuánto vale algo de cada caso: el gasto de un cliente
+  pronostico      cuánto habrá en los próximos períodos, si ya hay historia: ventas por semana
+  regresion       cuánto vale algo que no tiene su propia historia: lo que venderá una tienda nueva
   clasificacion   qué tan probable es que algo ocurra: que un cliente cancele"""
 NINGUNO = "ninguno"
 _POR_TIPO = "_por_tipo"
@@ -102,11 +102,14 @@ def _archivos(variables: dict[str, Any]) -> dict[str, str]:
         "frecuencia": frecuencia,
         "tipo_en_palabras": _EN_PALABRAS[tipo],
         "requisito": _requisito(),
+        "evaluacion": 14 if frecuencia == "diaria" else 4,  # por día, semanas completas
         **(
             _PRONOSTICO[frecuencia]
             if tipo == "pronostico"
-            else {"historia": _HISTORIA[frecuencia], "cortes": 3}
+            else {"historia": _HISTORIA[frecuencia], "cortes": 3, "prueba": 1}
         ),
+        # Por día, la semana completa: un sábado no se parece a un lunes.
+        **({"cortes": 7, "prueba": 7} if frecuencia == "diaria" and tipo != "pronostico" else {}),
         **variables,
     }
     raiz = recursos.carpeta("plantillas/proyecto")
@@ -142,13 +145,15 @@ def _requisito() -> str:
     origen = json.loads(kit.read_text("direct_url.json") or "{}")
     if not origen:
         return f"kit-ml-sas[sas]=={kit.version}"
-    git = origen.get("vcs_info", {})
     partes = urlsplit(origen.get("url", ""))
-    if not git.get("commit_id") or partes.scheme != "https":
+    if partes.scheme != "https":
         return generico
-    # Sin usuario ni clave: una dirección de git puede traer un token.
+    # Sin usuario ni clave: la dirección puede traer un token.
     limpia = urlunsplit(partes._replace(netloc=partes.netloc.rpartition("@")[2], query=""))
-    return f"kit-ml-sas[sas] @ git+{limpia}@{git['commit_id']}"
+    if commit := origen.get("vcs_info", {}).get("commit_id"):
+        return f"kit-ml-sas[sas] @ git+{limpia}@{commit}"
+    # Lo instaló con el ZIP, quizá porque no tiene git: así tampoco lo necesita la próxima vez.
+    return f"kit-ml-sas[sas] @ {limpia}" if "archive_info" in origen else generico
 
 
 # --- crear ----------------------------------------------------------------------------------
@@ -242,7 +247,8 @@ def _exigir_mismo_tipo(destino: Path, tipo: str) -> None:
     if actual != tipo:
         raise ErrorConfiguracion(
             f"{destino} ya tiene un proyecto de tipo '{actual or 'sin definir'}'.",
-            f"Usa otra carpeta, o cambia caso.tipo en {config.ARCHIVO}.",
+            "Crea otra carpeta con el tipo correcto y pasa lo que ya escribiste (docs, catalogo y "
+            ".env). Con el tipo cambian proyecto.yaml, src y sas.",
         )
 
 

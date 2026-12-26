@@ -15,7 +15,7 @@ def agregar(sub: Any) -> None:
         _desplegar,
         "Prepara la corrida programada: en una PC, Docker, Posit Connect o GitHub Actions",
         "Revisa lo que la haría fallar y escribe los archivos que hacen falta:\n"
-        "  pc        tarea de Windows, systemd o launchd, según este equipo\n"
+        "  pc        tarea de Windows, systemd o launchd; úsalo en el equipo donde va a correr\n"
         "  docker    imagen con Java y el proyecto, para un servidor\n"
         "  posit     carpeta lista para publicar en Posit Connect\n"
         "  actions   flujos de GitHub Actions para un runner dentro de tu red\n"

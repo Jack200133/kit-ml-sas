@@ -41,6 +41,10 @@ if TYPE_CHECKING:
     from ..config import Proyecto
 
 _AVISO = "El programa puede ser correcto: pruébalo en SAS real."
+_OTRA_BASE = (
+    "Si ya tienes una, pon su ruta en SAS_SIMULADO, en .env. Si no, mlsas demo demanda practica "
+    "crea un proyecto con la suya, en practica/.mlsas/simulado.sqlite."
+)
 _TOPE_SEGUNDOS = 120
 _DIA = 86400
 
@@ -1630,6 +1634,9 @@ class SesionSimulada(Sesion):
         if (libreria, tabla) in _DICCIONARIO:
             return self._diccionario(libreria, tabla)
         if libreria not in self._librerias:
+            if self._sin_base():
+                falta = f"No está la librería {libreria}: falta la base de práctica."
+                raise _ErrorSQL(f"{falta} {_OTRA_BASE}")
             raise _ErrorSQL(f"Libref {libreria} is not assigned.")
         if (libreria, tabla) not in self._tablas:
             raise _ErrorSQL(f"File {libreria}.{tabla}.DATA does not exist.")
@@ -2123,7 +2130,7 @@ class SesionSimulada(Sesion):
             return libreria, tabla, self._ficha(libreria, tabla)
         except _ErrorSQL as error:
             raise ErrorSAS(
-                f"No existe {libreria}.{tabla} en la sesión simulada.", self._que_hay()
+                f"No existe {libreria}.{tabla} en la sesión simulada.", self.que_hay()
             ) from error
 
     def leer(
@@ -2216,12 +2223,12 @@ class SesionSimulada(Sesion):
             self._tablas = catalogo
             raise ErrorSAS(f"No se pudo subir {libreria}.{tabla}: {error}") from error
 
-    def _que_hay(self) -> str:
-        if not self._tablas:
-            return (
-                f"La base simulada {self.ruta} está vacía. Crea un proyecto con datos inventados "
-                "(mlsas demo demanda prueba) o usa SAS de verdad con SAS_METODO en .env."
-            )
+    def _sin_base(self) -> bool:
+        return all(libreria == "WORK" for libreria, _ in self._tablas)
+
+    def que_hay(self) -> str:
+        if self._sin_base():
+            return f"Falta la base de práctica: {self.ruta} no tiene tablas. {_OTRA_BASE}"
         cuantas: dict[str, int] = {}
         for libreria, _ in self._tablas:
             cuantas[libreria] = cuantas.get(libreria, 0) + 1
@@ -2237,7 +2244,7 @@ class SesionSimulada(Sesion):
         self._refrescar()
         if libreria not in self._librerias:
             raise ErrorSAS(
-                f"La librería {libreria} no existe en la sesión simulada.", self._que_hay()
+                f"La librería {libreria} no existe en la sesión simulada.", self.que_hay()
             )
         return [
             {

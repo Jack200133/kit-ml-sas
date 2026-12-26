@@ -6,15 +6,19 @@ import email
 import email.policy
 import http.client
 import http.server
+import io
 import json
 import os
 import smtplib
 import socketserver
+import ssl
 import threading
+import urllib.request
 
 import pytest
 
-from mlsas import notificar
+from mlsas import diagnostico, notificar
+from mlsas.cli import principal
 
 SECRETO = "T0/B0/SECRETO"
 TEXTO = "# caso\n\n**Sin novedades.**\n\n- Predicción: 10 casos\n- uno\n\n| a | b |\n|---|---|"
@@ -100,6 +104,8 @@ def correo(monkeypatch):
                         email.message_from_bytes(b"".join(partes), policy=email.policy.default)
                     )
                     self.decir("250 recibido")
+                elif verbo == "AUTH" and s.clave_mala:
+                    self.decir("535 clave mala")
                 elif verbo == "QUIT":
                     self.decir("221 adiós")
                     return
@@ -111,7 +117,7 @@ def correo(monkeypatch):
 
     servidor = _servir(Servidor(("127.0.0.1", 0), Buzon))
     servidor.mensajes, servidor.ordenes = [], []
-    servidor.mudo, servidor.fin = False, threading.Event()
+    servidor.mudo, servidor.clave_mala, servidor.fin = False, False, threading.Event()
     monkeypatch.setenv("SMTP_HOST", "127.0.0.1")
     monkeypatch.setenv("SMTP_PUERTO", str(servidor.server_address[1]))
     monkeypatch.setenv("SMTP_DE", "modelo@ejemplo.com")
@@ -261,8 +267,10 @@ def test_la_clave_va_despues_de_cifrar(monkeypatch, puerto):
         def starttls(self, context):
             pasos.append(f"starttls {context.check_hostname}")
 
+        esmtp_features = {"auth": " CRAM-MD5 PLAIN LOGIN"}
+
         def login(self, usuario, clave):
-            pasos.append("clave")
+            pasos.append(f"clave {self.esmtp_features['auth']}")
 
         def send_message(self, *_, **__):
             pasos.append("mensaje")
@@ -282,7 +290,29 @@ def test_la_clave_va_despues_de_cifrar(monkeypatch, puerto):
         monkeypatch.setenv(nombre, valor)
     assert notificar.enviar("t", "x", False) == []
     cifrar = ["Falso", "starttls True"] if puerto == 587 else ["FalsoSSL"]
-    assert pasos == [*cifrar, "clave", "mensaje"]
+    assert pasos == [*cifrar, "clave PLAIN", "mensaje"]
+
+
+def test_una_clave_mala_se_prueba_una_sola_vez(correo, monkeypatch):
+    """Dos intentos por corrida bloquean la cuenta en la mitad de las corridas."""
+    correo.clave_mala = True
+    # El servidor de prueba no cifra: se hace pasar por uno que sí, sin tocar lo que viaja.
+    monkeypatch.setattr(smtplib.SMTP, "has_extn", lambda *_: True)
+    monkeypatch.setattr(smtplib.SMTP, "starttls", lambda *_, **__: None)
+    monkeypatch.setenv("SMTP_USUARIO", "modelo")
+    monkeypatch.setenv("SMTP_CLAVE", "mala")
+    [problema] = notificar.enviar("t", "x", False)
+    assert "SMTPAuthenticationError" in problema
+    assert len([x for x in correo.ordenes if x.startswith("AUTH")]) == 1
+
+
+@pytest.mark.parametrize("variable", ["SMTP_USUARIO", "SMTP_CLAVE"])
+def test_una_clave_con_enie_se_dice_antes_de_conectar(correo, monkeypatch, variable):
+    monkeypatch.setenv("SMTP_USUARIO", "modelo")
+    monkeypatch.setenv(variable, "Contraseña1")
+    [h] = notificar.probar("caso")
+    assert "una ñ o un acento" in h.mensaje and "Contraseña1" not in str(h)
+    assert correo.ordenes == []
 
 
 def test_una_direccion_rechazada_se_dice(correo, monkeypatch):
@@ -319,3 +349,90 @@ def test_correo_mal_configurado(correo, monkeypatch, variables, esperado):
 def test_un_destino_que_falla_no_impide_el_otro(chat, correo):
     chat.codigo = 500
     assert len(notificar.enviar("t", TEXTO, False)) == 1 and len(correo.mensajes) == 1
+
+
+# --- mlsas diagnostico --aviso --------------------------------------------------------------
+
+
+@pytest.fixture
+def proyecto(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MLSAS_PROYECTO", raising=False)
+    monkeypatch.setattr(diagnostico, "revisar", None)  # si tocara SAS o lo demás, fallaría
+    (tmp_path / "proyecto.yaml").write_text("caso:\n  nombre: ventas\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_prueba_solo_el_aviso(chat, correo, proyecto, monkeypatch, capsys):
+    monkeypatch.setenv("AVISO_CUANDO", "alerta")
+    assert principal(["diagnostico", "--aviso"]) == 0
+    texto = "".join(capsys.readouterr())
+    assert "[OK] chat: salió por AVISO_WEBHOOK (como texto simple" in texto
+    assert "[OK] correo: salió por SMTP_HOST (direcciones de AVISO_CORREO: 2)" in texto
+    assert "está en alerta" in texto and "Confirma que llegó" in texto
+    assert not [x for x in ("SECRETO", "ejemplo.com", "127.0.0.1") if x in texto]
+    [recibido], [m] = chat.recibidos, correo.mensajes
+    assert recibido["titulo"] == m["Subject"] == "ventas: aviso de prueba"
+    assert recibido["alerta"] is False
+
+
+def test_si_un_aviso_no_sale_lo_dice(chat, correo, proyecto, capsys):
+    chat.codigo = 404
+    assert principal(["diagnostico", "--aviso", "--json"]) == 2
+    datos = json.loads(capsys.readouterr().out)
+    malo, bueno = datos["hallazgos"]
+    assert (datos["codigo"], malo["gravedad"], bueno["gravedad"]) == (2, "error", "ok")
+    assert "404" in malo["mensaje"] and "crea otra dirección" in malo["que_hacer"]
+    assert len(correo.mensajes) == 1
+
+
+def test_sin_a_quien_avisar_no_hay_prueba(proyecto, capsys):
+    assert principal(["diagnostico", "--aviso"]) == 2
+    texto = capsys.readouterr().out
+    assert "AVISO_WEBHOOK y AVISO_CORREO están vacíos" in texto and "Qué hacer: Llena" in texto
+
+
+def test_prueba_el_aviso_aunque_proyecto_yaml_este_roto(correo, proyecto, monkeypatch):
+    monkeypatch.setenv("AVISO_CORREO", "")
+    (proyecto / ".env").write_text("AVISO_CORREO=eva@ejemplo.com\n", encoding="utf-8")
+    (proyecto / "proyecto.yaml").write_text("caso: [", encoding="utf-8")
+    assert principal(["diagnostico", "--aviso"]) == 0
+    [m] = correo.mensajes
+    assert m["To"] == "eva@ejemplo.com" and m["Subject"] == "mlsas: aviso de prueba"
+
+
+@pytest.mark.parametrize(
+    "servidor, servicio", [("hooks.slack.com", "Slack"), ("x.powerplatform.com:443", "Teams")]
+)
+def test_dice_a_que_servicio_salio(monkeypatch, servidor, servicio):
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *_, **__: io.BytesIO())
+    monkeypatch.setenv("AVISO_WEBHOOK", f"https://{servidor}/{SECRETO}")
+    [h] = notificar.probar("caso")
+    assert str(h) == f"[OK] chat: salió por AVISO_WEBHOOK ({servicio})"
+
+
+@pytest.mark.parametrize(
+    "error, revisar",
+    [
+        (smtplib.SMTPAuthenticationError(535, b"ana@ejemplo.com"), "SMTP_USUARIO y SMTP_CLAVE"),
+        (smtplib.SMTPNotSupportedError("ana@ejemplo.com"), "deja vacíos SMTP_USUARIO"),
+        (smtplib.SMTPSenderRefused(550, b"no", "ana@ejemplo.com"), "SMTP_DE"),
+        (smtplib.SMTPDataError(554, b"ana@ejemplo.com"), "SMTP_DE"),
+        (smtplib.SMTPRecipientsRefused({"ana@ejemplo.com": (550, b"no")}), "AVISO_CORREO"),
+        (ssl.SSLCertVerificationError("correo.ejemplo.com"), "nombre completo"),
+        (TimeoutError("correo.ejemplo.com"), "SMTP_HOST y SMTP_PUERTO"),
+    ],
+)
+def test_cada_falla_del_correo_dice_que_revisar(correo, monkeypatch, error, revisar):
+    def falla(*_, **__):
+        raise error
+
+    monkeypatch.setattr(smtplib.SMTP, "send_message", falla)
+    [h] = notificar.probar("caso")
+    assert revisar in h.que_hacer and "ejemplo.com" not in str(h)
+
+
+def test_dice_cual_direccion_rechazo_sin_mostrarla(correo, monkeypatch):
+    monkeypatch.setenv("AVISO_CORREO", "ana@ejemplo.com,malo@ejemplo.com,luis@ejemplo.com")
+    [h] = notificar.probar("caso")
+    assert "la dirección número 2;" in h.que_hacer and "malo" not in str(h)

@@ -72,7 +72,9 @@ def terminar(codigo: int) -> int:
 
 
 def correr(python: Path) -> int:
-    codigo, _ = mlsas(python, "correr")
+    # Con "Run workflow" la inicia una persona: eso no prueba que el horario funcione.
+    por_horario = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    codigo, _ = mlsas(python, "correr", *(["--programada"] if por_horario else []))
     publicar(codigo=str(codigo))
     return terminar(codigo)
 

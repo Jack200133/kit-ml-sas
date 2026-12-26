@@ -61,10 +61,10 @@ Es el único comando que se programa cada semana: extrae, predice, publica el re
 
 ## 5. Hacer pasar el tiempo
 
-Agrega seis semanas de datos nuevos y vuelve a correr. Cambia las fechas: la primera es la de hoy más seis semanas; la segunda, la que te diga el primer comando.
+Agrega seis semanas de datos nuevos y vuelve a correr. Cambia las fechas: la primera es la de hoy más seis semanas; la segunda, la que te diga el primer comando. El punto quiere decir «esta carpeta».
 
 ```text
-mlsas demo demanda practica --solo-datos --hasta 2027-02-01
+mlsas demo demanda . --solo-datos --hasta 2027-02-01
 mlsas correr --corte 2027-01-25
 ```
 
@@ -75,7 +75,7 @@ WAPE 25.2% (2027-01-04 a 2027-01-25); línea base 35.7%; límite 32.0%.
 No hay que hacer nada: el modelo sigue dentro de lo acordado.
 ```
 
-Aunque no haga falta, puedes pedir un modelo nuevo con `mlsas reentrenar --corte 2027-01-25`. Tarda uno o dos minutos, compara el nuevo con el actual y recomienda. Aquí dirá que mantengas el actual, porque la mejora no es suficiente. Un modelo nuevo no reemplaza al otro sólo por ser nuevo.
+Aunque no haga falta, puedes pedir un modelo nuevo con `mlsas reentrenar --corte 2027-01-25`. Tarda uno o dos minutos, compara el nuevo con el actual y recomienda. Aquí dirá que mantengas el actual, porque el nuevo es la misma receta y no predice mejor. Un modelo nuevo no reemplaza al otro sólo por ser nuevo.
 
 ## Dónde quedó cada cosa
 

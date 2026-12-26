@@ -39,7 +39,7 @@ _COMIENZOS = tuple(
         automatico.LIBRERIAS,
         *automatico.CAMPOS.values(),
         DE_CODIGOS,
-        DE_DICCIONARIO,
+        DE_DICCIONARIO[:-1],  # «notas» va al final: los importados antes no la traen
     )
 ) + (automatico.CAMBIOS, "<!-- privado: true")
 _DELICADOS = {

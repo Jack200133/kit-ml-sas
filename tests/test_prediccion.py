@@ -6,11 +6,12 @@ import json
 import os
 import threading
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from mlsas import campeon, prediccion, salida
-from mlsas.errores import ErrorDatos
+from mlsas.errores import ErrorConfiguracion, ErrorDatos
 from mlsas.modelo import sha256
 
 CORTE = "2025-06"
@@ -49,6 +50,52 @@ def test_predecir_deja_la_salida_y_su_manifiesto(con_modelo, tipo, filas):
         assert s.df["prediccion"].between(0, 1).all()
         assert s.df.groupby("decil").size().tolist() == [16] * 10
         assert s.df.loc[s.df["prediccion"].idxmax(), "decil"] == 1
+
+
+def test_no_mezcla_datos_inventados_con_los_de_verdad(con_modelo):
+    p = con_modelo("regresion")
+    entrada = p.ruta("datos/crudo/historia", CORTE, "manifiesto.json")
+    entrada.write_text(json.dumps({"metodo": "simulado"}), encoding="utf-8")
+    with pytest.raises(ErrorConfiguracion, match="estos datos son los de práctica"):
+        prediccion.predecir(p, p.periodo(CORTE))
+    ficha = campeon.leer(p)
+    campeon.escribir(p, ficha | {"datos_simulados": True})
+    assert prediccion.predecir(p, p.periodo(CORTE)).manifiesto["datos_simulados"]
+    entrada.unlink()
+    with pytest.raises(ErrorConfiguracion, match="sólo sirve para practicar"):
+        prediccion.predecir(p, p.periodo(CORTE))
+
+
+def test_pronostico_deja_fuera_a_quien_ya_no_esta(con_modelo, monkeypatch):
+    p = con_modelo("pronostico")
+    modelo, ficha = campeon.cargar(p)
+    corte, archivo = p.periodo("2025-09-01"), "datos/crudo/historia/2025-09-01/base.parquet"
+    base = pd.read_parquet(p.ruta(archivo))
+    ido = (base["PRODUCTO"] == "P01") & (base["SEMANA"] >= "2025-08-25")
+    base[~ido].to_parquet(p.ruta(archivo))
+    avisos: list[str] = []
+    assert "P01" in set(prediccion.predecir(p, corte, avisos.append).df["producto"])
+    assert len(avisos) == 1  # con «cero», una semana sin fila es una semana sin ventas
+
+    modelo.receta.datos.rellenar = modelo.estimador.a.rellenar = "nada"
+    monkeypatch.setattr(campeon, "cargar", lambda _: (modelo, ficha))
+    s = prediccion.predecir(p, corte, avisos.append)
+    assert "P01" not in set(s.df["producto"]) and "vigente" not in s.df
+    fuera = 12 - s.manifiesto["casos"]
+    assert "a quien trae fila en 2025-09-01" in avisos[1] and f": {fuera} de la" in avisos[1]
+
+    # Un caso nuevo sin ninguna venta no es alguien que se fue.
+    nuevo = base[~ido].tail(1).assign(BODEGA="B9", UNIDADES=np.nan)
+    pd.concat([base[~ido], nuevo]).to_parquet(p.ruta(archivo))
+    prediccion.predecir(p, corte, avisos.append)
+    assert f": {fuera} de la" in avisos[-3]
+    assert avisos[-2].startswith("1 nuevos todavía no tienen ningún valor de unidades")
+
+    modelo.receta.datos.vigencia = modelo.estimador.a.vigencia = 3
+    quietas = base["SEMANA"] >= "2025-08-18"
+    base.assign(UNIDADES=base["UNIDADES"].mask(quietas, 0.0)).to_parquet(p.ruta(archivo))
+    with pytest.raises(ErrorDatos, match="Nadie tiene unidades en los últimos 3 períodos"):
+        prediccion.predecir(p, corte)
 
 
 def test_pronostico_predice_el_horizonte_de_cada_serie(con_modelo):

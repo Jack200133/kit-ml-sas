@@ -79,4 +79,5 @@ No uses `pip download`: guarda el kit sin preparar y para instalarlo volvería a
 | `requires a different Python` | la versión es menor a 3.11: instala otra y crea de nuevo `.venv` |
 | `Failed building wheel` | casi siempre es una versión de Python demasiado nueva para algún paquete: usa 3.12 |
 | `lightgbm`: falta `vcomp140.dll` o `lib_lightgbm.dll` | instala Microsoft Visual C++ Redistributable (x64), o quita `lightgbm` de `modelo.candidatos` |
-| `git` no encontrado al instalar | instala git, o descarga el kit como ZIP desde GitHub, extráelo e instala la carpeta: `python -m pip install ".\kit-ml-sas-main[sas]"` |
+| `git` no encontrado al instalar | instala git (hará falta para el proyecto), o usa el ZIP: `python -m pip install "kit-ml-sas[sas] @ https://github.com/Jack200133/kit-ml-sas/archive/refs/heads/main.zip"` |
+| lo actualizaste y sigue igual | `pip` no cambia nada si el número de versión es el mismo: `python -m pip uninstall -y kit-ml-sas` e instala otra vez. Después, `mlsas instalar` actualiza las skills |

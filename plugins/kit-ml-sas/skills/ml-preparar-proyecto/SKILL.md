@@ -46,7 +46,7 @@ En Windows es mejor guardar la clave en el archivo `_authinfo` del usuario que e
 1. Revisa `git status`. No deben aparecer `.env`, `datos/`, `reportes/` ni archivos `.egp`: un `.egp` guarda usuarios, servidores y a veces claves codificadas.
 2. Haz el primer commit.
 3. El repositorio remoto debe ser **privado**: `catalogo/` describe tablas internas. Crearlo y subirlo publica contenido, así que pregunta antes a la persona dónde y con qué nombre.
-4. Protege la rama principal, porque unir un pull request es lo que pone un modelo en uso. Los pasos y lo que cambia según el plan de GitHub están en [references/github.md](references/github.md).
+4. Protege la rama principal, porque unir un pull request es lo que pone un modelo en uso. Los pasos, lo que cambia según el plan de GitHub y cómo proponer después un cambio en un programa, también sin GitHub: [references/github.md](references/github.md).
 
 ## 5. Reglas propias del equipo
 
@@ -60,4 +60,4 @@ En Windows es mejor guardar la clave en el archivo `_authinfo` del usuario que e
 
 ## Si el trabajo ya vive en Enterprise Guide
 
-No muevas el `.egp` al repositorio. Déjalo donde está y saca sus programas con `mlsas egp RUTA.egp`, que los escribe en `sas/referencia/` sin usuarios ni servidores. Sirven de guía para escribir los programas nuevos con `ml-extraer-datos`.
+No muevas el `.egp` al repositorio. Déjalo donde está y saca sus programas con `mlsas egp RUTA.egp`, que los escribe en `sas/referencia/` y tapa los usuarios, servidores y claves que reconoce. Antes de subirlos a git, pide a la persona que los abra y busque alguna clave que haya quedado. Sirven de guía para escribir los programas nuevos con `ml-extraer-datos`.

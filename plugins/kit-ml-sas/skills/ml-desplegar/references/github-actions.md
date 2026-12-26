@@ -15,7 +15,7 @@ Sirve si la empresa ya usa GitHub y puede poner un **runner propio dentro de su 
 mlsas desplegar actions
 ```
 
-Escribe tres flujos en `.github/workflows/` y lo que necesitan en `despliegue/actions/`:
+Escribe tres flujos en `.github/workflows/` y lo que necesitan en `despliegue/actions/`, y dice a qué hora van a correr:
 
 | Flujo | Cuándo | Qué hace |
 |---|---|---|
@@ -29,7 +29,7 @@ Escribe tres flujos en `.github/workflows/` y lo que necesitan en `despliegue/ac
 .\config.cmd --url https://github.com/CUENTA/REPOSITORIO --token TOKEN --labels sas --runasservice --windowslogonaccount DOMINIO\usuario
 ```
 
-**2. Variables y secretos**, en **Settings > Secrets and variables > Actions**. Los escribe la persona en la página:
+**2. Variables y secretos**, en **Settings > Secrets and variables > Actions**. Los escribe la persona en la página. En el runner no hay `.env`: lo que no esté aquí no llega.
 
 | Tipo | Nombre | Valor |
 |---|---|---|
@@ -37,7 +37,12 @@ Escribe tres flujos en `.github/workflows/` y lo que necesitan en `despliegue/ac
 | Variable | `SAS_HOST`, `SAS_USUARIO` | los de la cuenta de servicio |
 | Variable, si hace falta | `SAS_METODO`, `SAS_PUERTO`, `SAS_JAVA`, `SAS_LIB_TRABAJO` | como en `.env` |
 | Secreto | `SAS_CLAVE` | la clave |
-| Secreto, opcional | `AVISO_WEBHOOK` | canal para los avisos |
+| Secreto, para avisar a un canal | `AVISO_WEBHOOK` | la dirección del canal de Teams o Slack |
+| Variable, para avisar por correo | `AVISO_CORREO`, `SMTP_HOST`, `SMTP_PUERTO`, `SMTP_USUARIO`, `SMTP_DE` | como en `.env` |
+| Secreto, para avisar por correo | `SMTP_CLAVE` | la clave del correo, si el servidor la pide |
+| Variable, opcional | `AVISO_CUANDO` | `alerta`, para que no avise cuando todo va bien |
+
+Si tu `.env` usa otra, como `SAS_ENCODING` o `SAS_APPSERVER`, agrégala igual en `env`, dentro de `mlsas-correr.yml`.
 
 Para que la clave no salga de la red, guárdala en el `authinfo` de la cuenta del runner y define la variable `SAS_AUTHKEY` en vez del secreto.
 
@@ -46,19 +51,39 @@ Para que la clave no salga de la red, guárdala en el `authinfo` de la cuenta de
 - **Settings > Actions > General**: activa *Allow GitHub Actions to create and approve pull requests*. Sólo lo necesita reentrenar.
 - Protege la rama principal y exige la aprobación de una persona.
 
-**4. Sube los archivos.** La persona lo confirma. El horario sólo funciona cuando están en la rama principal.
+**4. Sube los archivos al final**, cuando lo demás esté listo. **El horario se enciende solo en cuanto llegan a la rama principal**: no hay otro paso que lo active. La persona lo confirma, y si ya corre en una PC, en Docker o en Connect, quita antes ese horario.
+
+```text
+git add .github despliegue/actions
+git commit -m "Programa la corrida"
+git push
+```
+
+Con la rama protegida, van en un pull request y el horario se enciende al unirlo. Para apagarlo: **Actions > mlsas correr > … > Disable workflow**.
 
 **5. Pruébalo:** pestaña **Actions > mlsas correr > Run workflow**. La primera vez tarda más, porque crea el entorno.
 
+Para practicar con el SAS simulado, crea la variable `SAS_METODO` con el valor `simulado` y copia `.mlsas/simulado.sqlite` de tu proyecto a la carpeta `.mlsas` dentro de `MLSAS_TRABAJO`.
+
 ## Horario
 
-06:37 en la hora de tu equipo. En el archivo está en UTC, así que con horario de verano se mueve una hora. GitHub puede atrasarlo unos minutos. Para cambiarlo, edita `cron` en `mlsas-correr.yml`; `mlsas desplegar` respeta tu cambio.
+El comando escribe 06:37 **en la hora del equipo donde lo ejecutas**, e imprime esa hora, su zona y el `cron` que quedó, que está en UTC. Léelo: un contenedor o un servidor casi siempre está en UTC, y ahí 06:37 no es la hora de la persona. Es sólo un punto de partida; acuerda la hora: después de que estén listos los datos y antes de que usen el resultado.
+
+Para cambiarla, edita `cron` en `mlsas-correr.yml`; `mlsas desplegar` respeta tu cambio. En UTC, con horario de verano se mueve una hora. En github.com lo evitas si la escribes en tu hora y dices la zona:
+
+```yaml
+    - cron: "37 6 * * 1-5"
+      timezone: America/Mexico_City
+```
+
+GitHub puede atrasar la corrida unos minutos.
 
 ## Cómo saber que corre
 
 - Pestaña **Actions**. Verde: bien, o corrió y abrió un aviso. Rojo: el título del error trae el código y el resumen, el motivo.
+- Que arrancó sola: en **Actions > mlsas correr**, escribe `event:schedule` en el filtro de corridas. Las de *Run workflow* las inició una persona y no prueban el horario. `mlsas estado` en tu PC no ve ninguna, porque quedan en el runner.
 - Los *issues* con la etiqueta `monitoreo`.
-- GitHub manda correo cuando un flujo falla, pero **sólo a una persona**: la que editó el horario por última vez. Para todo el equipo usa `AVISO_WEBHOOK`.
+- GitHub manda correo cuando un flujo falla, pero **sólo a una persona**: la que editó el horario por última vez. Para todo el equipo usa `AVISO_WEBHOOK` o `AVISO_CORREO`.
 
 ## Errores comunes
 

@@ -26,6 +26,9 @@ PERMITIDOS = [
     "PROC SQL; CONNECT TO ORACLE (PATH=p); CREATE TABLE WORK.A AS SELECT * FROM "
     "CONNECTION TO ORACLE (SELECT * FROM esquema.t); DISCONNECT FROM ORACLE; QUIT;",
     "PROC FREQ DATA=NEGOCIO.VENTAS; TABLES a*b / OUT=WORK.F; RUN;",
+    "PROC DELETE DATA=A B LIB=WORK; RUN;",
+    "PROC FEDSQL; DROP TABLE IF EXISTS a FORCE; CREATE TABLE IF NOT EXISTS work.a AS "
+    "SELECT * FROM negocio.ventas; QUIT;",
 ]
 
 BLOQUEADOS = [
@@ -172,6 +175,26 @@ ESCONDIDOS = {
     "cr suelto comentario": (
         "proc sql; create table a as select 1 from b; *x\n;drop table NEGOCIO.X;"
     ),
+    "delete lib": "proc delete lib=NEGOCIO data=movimientos; run;",
+    "delete library al final": "proc delete data=a(gennum=all) b library = NEGOCIO; run;",
+    "copy outlib": "proc copy in=TRABAJO outlib=NEGOCIO; run;",
+    "copy outdd": "proc datasets lib=TRABAJO; copy outdd=NEGOCIO; quit;",
+    "copy inlib move": "proc datasets lib=TRABAJO; copy inlib=NEGOCIO out=TRABAJO move; quit;",
+    "copy con if": "proc datasets lib=TRABAJO; copy %if 1 %then out=NEGOCIO; ; quit;",
+    "catalog copy move": "proc catalog c=TRABAJO.a; copy in=NEGOCIO.f out=TRABAJO.f move; quit;",
+    "dos librerias": "proc datasets dd=TRABAJO lib=NEGOCIO kill; quit;",
+    "contents out": "proc datasets lib=TRABAJO; contents data=_all_ out=NEGOCIO.lista; quit;",
+    "create if not exists": "proc fedsql; create table if not exists NEGOCIO.a (x int); quit;",
+    "create or replace": "proc fedsql; create or replace view NEGOCIO.a as select 1; quit;",
+    "create temporary": "proc sql; create global temporary table NEGOCIO.a (x int); quit;",
+    "drop if exists": "proc fedsql; drop table if exists NEGOCIO.a; quit;",
+    "drop entre comillas": 'proc fedsql; drop table "NEGOCIO"."a"; quit;',
+    "tabla entre comillas": 'proc fedsql; create table NEGOCIO."a" (x int); quit;',
+    "create en una ruta": "proc sql; create table '/ventas/x' as select 1 as a from b; quit;",
+    "alter view": "proc sql; alter view NEGOCIO.a drop x; quit;",
+    "etiqueta de macro": "%macro m; %goto fin; %fin: data NEGOCIO.x; set a; run; %mend; %m",
+    "etiqueta y macro ajena": "%macro m; %goto fin; %fin: %borra(NEGOCIO.x); %mend; %m",
+    "etiqueta de datos": "data _null_; goto fin; fin: file '/tmp/x.txt'; put 'a'; run;",
     "unquote": "%unquote(%str(dr)op) table NEGOCIO.X;",
 }
 
@@ -217,6 +240,23 @@ NORMALES = {
     ),
     "libname": "libname NEGOCIO oracle path=x schema=y;",
     "lock_col": "data a; set b; lock=1; run;",
+    "ciclo con by": (
+        "data &LIB..a; set NEGOCIO.v; array v{*} m1-m12;\ndo i = 1 to dim(v) by 3; v{i}=0; end;\n"
+        "select (x); when (1) do j = 1 to ceil(x) by paso; y+1; end; otherwise; end; run;"
+    ),
+    "goto": (
+        "%macro paso;\n%if &HORIZONTE = 0 %then %goto fin;\n"
+        "data &LIB..a; set NEGOCIO.v; run;\n%fin:\n* don't worry;\n%mend paso;\n%paso\n"
+        "data &LIB..b; set NEGOCIO.v; if x then goto sale; y=1; sale: * it's todo; run;"
+    ),
+    "contents de datasets": (
+        "proc datasets lib=TRABAJO nolist; contents data=_all_ out=lista noprint;\n"
+        "change base=base_vieja; modify lista; rename out=salida; label out='Salida'; quit;"
+    ),
+    "columna outlet": (
+        "proc freq data=NEGOCIO.v; where outlet='S'; label outlet='Punto de venta';\n"
+        "tables outlet / out=&LIB..f(where=(outlet='S')); run;"
+    ),
 }
 
 EN_TRABAJO = {"LIB": "TRABAJO", "CORTE": "202601", "HASTA": "'31JAN2026'd"}
@@ -230,6 +270,14 @@ def test_encuentra_lo_que_escribe_afuera_aunque_este_escondido(caso):
 @pytest.mark.parametrize("caso", NORMALES)
 def test_no_frena_programas_normales(caso):
     assert motivos(NORMALES[caso], ["TRABAJO"], EN_TRABAJO) == []
+
+
+def test_dice_que_tabla_borra_proc_delete_con_la_libreria_aparte():
+    codigo = "proc delete lib=ventas data=a otra.b; run;"
+    assert guardia.destinos(codigo) == [
+        ("borra una tabla", "VENTAS.A"),
+        ("borra una tabla", "OTRA.B"),
+    ]
 
 
 def test_una_comilla_abierta_dice_donde():

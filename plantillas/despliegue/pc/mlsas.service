@@ -11,7 +11,7 @@ Description=Modelo {{nombre}}: lee de SAS, predice, monitorea y avisa
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash "{{guion}}"
+ExecStart=/bin/bash "{{guion}}" --programada
 # 3: corrió y el modelo pide atención. 4: la fuente no estaba lista y mañana se repite.
 SuccessExitStatus=3 4
 # oneshot no tiene límite de tiempo si no se pone uno.

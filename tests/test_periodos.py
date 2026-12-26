@@ -9,7 +9,14 @@ import pandas as pd
 import pytest
 
 from mlsas.errores import ErrorConfiguracion, ErrorDatos
-from mlsas.periodos import Periodo, fecha_sas, normalizar_fechas, numero_sas, rango
+from mlsas.periodos import (
+    Periodo,
+    fecha_sas,
+    normalizar_fechas,
+    numero_sas,
+    rango,
+    siempre_cerrado,
+)
 
 
 def _fechas(valores, frecuencia="diaria", inicio="lunes") -> list[str | None]:
@@ -131,3 +138,17 @@ def test_la_fecha_sin_fin_de_sas_no_detiene_la_lectura(frecuencia):
         pd.Series(["2026-01-31", "9999-12-31"]).astype("datetime64[s]"),
     ):
         assert _fechas(valores, frecuencia) == [normal, None]
+
+
+def test_un_domingo_en_que_siempre_se_cierra_no_es_un_atraso():
+    dias = pd.Series(pd.date_range("2026-04-27", "2026-06-13"))  # de un lunes a un sábado
+    sin_domingos = dias[dias.dt.day_of_week != 6]
+    domingo = Periodo(date(2026, 6, 14), "diaria")
+    assert siempre_cerrado(sin_domingos, domingo)
+    assert not siempre_cerrado(dias, domingo)  # los otros domingos sí abrieron
+    assert not siempre_cerrado(sin_domingos, domingo.mas(1))  # el lunes debía traer datos
+    # Un feriado en viernes, o menos de cuatro semanas de historia: no se puede dar por cerrado.
+    assert not siempre_cerrado(sin_domingos[sin_domingos < "2026-06-12"], domingo)
+    assert not siempre_cerrado(sin_domingos[sin_domingos > "2026-05-18"], domingo)
+    assert not siempre_cerrado(sin_domingos[:0], domingo)
+    assert not siempre_cerrado(sin_domingos, Periodo(date(2026, 6, 15), "semanal"))

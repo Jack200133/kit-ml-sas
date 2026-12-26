@@ -13,6 +13,7 @@ import difflib
 import math
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ RELLENOS = ("cero", "nada")
 TRANSFORMACIONES = ("ninguna", "log1p")
 CANDIDATOS = ("hgb", "lightgbm", "lineal")
 PENDIENTE = "PENDIENTE"
+PROVISIONAL = "PROVISIONAL"
 
 METRICAS_POR_TIPO = {
     "pronostico": ("wape", "mae", "rmse", "mase", "sesgo"),
@@ -61,6 +63,10 @@ class Datos:
     «cancela en los próximos 3 meses», vale 3: los cortes más recientes todavía no tienen
     respuesta completa y entrenar con ellos enseñaría que casi nadie cancela.
 
+    ``vigencia`` son los períodos que una serie sigue contando después de su último movimiento.
+    Con 3, en clientes por mes, sólo se pronostica a quien compró en los últimos 3 meses. Sin ella
+    se pronostica a todo el que apareció alguna vez, también a quien se fue hace un año.
+
     ``sensibles`` sólo evita que los reportes y perfiles muestren el contenido de la columna: el
     modelo la usa. Para que no la use tiene que estar en ``excluir``.
     """
@@ -76,6 +82,7 @@ class Datos:
     excluir: list[str] = field(default_factory=list)
     sensibles: list[str] = field(default_factory=list)
     rellenar: str = "cero"
+    vigencia: int | None = None
     maduracion: int = 0
     objetivo_minimo: float | None = None
     objetivo_maximo: float | None = None
@@ -305,7 +312,10 @@ class Proyecto:
 
 
 def _no_va_a_git(ruta: Path) -> bool:
-    """Lo mismo que ignora el ``.gitignore`` del proyecto."""
+    """Lo que ``MLSAS_TRABAJO`` lleva a otra carpeta.
+
+    ``despliegue/pc/`` tampoco va a git, pero se queda: sus guiones buscan ahí el proyecto.
+    """
     partes = ruta.parts
     return partes[:1] in ((".mlsas",), ("datos",), ("reportes",)) or partes[:2] in (
         ("modelos", "candidatos"),
@@ -589,6 +599,34 @@ def _vacio(valor: Any) -> bool:
     )
 
 
+def provisionales(p: Proyecto) -> list[str]:
+    """Lo que alguien marcó como PROVISIONAL porque todavía no hay quien lo confirme.
+
+    En ``proyecto.yaml`` se ve en los textos; las cifras se explican en ``docs/caso.md``.
+    """
+    marcados = [donde for donde, texto in _textos(p.crudo) if PROVISIONAL in texto]
+    acuerdo = p.raiz / "docs" / "caso.md"
+    lineas = acuerdo.read_text("utf-8-sig", "replace").splitlines() if acuerdo.is_file() else []
+    for linea in lineas:
+        if PROVISIONAL in linea:
+            nombre = re.search(r"\*\*(.+?)\*\*", linea)
+            limpia = nombre[1] if nombre else linea.strip(" -*|#")[:60]
+            marcados.append(f"{limpia.rstrip(':')} (docs/caso.md)")
+    return marcados
+
+
+def _textos(valor: Any, donde: str = "") -> Iterator[tuple[str, str]]:
+    """Cada texto de ``proyecto.yaml`` con su nombre completo: ``caso.duenos.aprueba``."""
+    if isinstance(valor, dict):
+        for clave, hijo in valor.items():
+            yield from _textos(hijo, f"{donde}.{clave}".lstrip("."))
+    elif isinstance(valor, list):
+        for hijo in valor:
+            yield from _textos(hijo, donde)
+    elif isinstance(valor, str):
+        yield donde, valor
+
+
 def revisar(p: Proyecto) -> list[Hallazgo]:
     """Todo lo que falta o se contradice en ``proyecto.yaml``."""
     h: list[Hallazgo] = list(p.hallazgos_lectura)
@@ -660,6 +698,15 @@ def revisar(p: Proyecto) -> list[Hallazgo]:
     _revisar_columnas(p, error)
     if p.datos.conocidas_futuro and not p.es_pronostico:
         aviso("datos.conocidas_futuro", "sólo se usa en pronóstico")
+    if p.datos.vigencia is not None:
+        if not p.es_pronostico:
+            aviso(
+                "datos.vigencia",
+                "sólo se usa en pronóstico",
+                "En regresión y clasificación, quien cuenta cada período es quien trae fila en él.",
+            )
+        elif p.datos.vigencia < 1:
+            error("datos.vigencia", "debe ser 1 o más")
     if p.datos.maduracion < 0:
         error("datos.maduracion", "no puede ser negativa")
     elif p.datos.maduracion and p.es_pronostico:

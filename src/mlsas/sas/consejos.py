@@ -165,7 +165,8 @@ REGLAS: tuple[Regla, ...] = (
         "clave_escrita",
         "error",
         _patron(
-            r"\b(?:password|passwd|pwd|pw)\s*=\s*[\"']?(?!&)[^\s;\"')&]{3,}"
+            r"\b(?:password|passwd|pwd|pw|pass|\w*contrase\w*)\s*="
+            r"\s*[\"']?(?!&|<oculto>)[^\s;\"')&]{3,}"
             r"|\{(?:sas|ecd)\w*\}[0-9a-f]{8,}"
         ),
         "hay una contraseña escrita en el programa",
@@ -311,6 +312,67 @@ REGLAS: tuple[Regla, ...] = (
     ),
 )
 _NOMBRES = [r.nombre for r in REGLAS]
+
+
+# --- macros que nadie define ----------------------------------------------------------------
+
+_DEFINEN = re.compile(
+    r"%(?:let|global|local|input|symexist)\b\s*\(?([^;=)]+)"
+    r"|%do\s+(\w+)\s*="
+    r"|%macro\s+\w+\s*\(((?:[^()]|\([^()]*\))*)\)"  # un valor puede ser %str(,)
+    r"|\bsymputx?n?\s*\(\s*['\"](\w+)"
+    r"|:\s*([A-Za-z_]\w*)",  # into :UNA, :OTRA
+    re.I,
+)
+# Nombres que se arman con un número: into :MES1-:MES12, %let MES&I=, symputx(cats('MES', _n_), x)
+_EN_SERIE = re.compile(
+    r":\s*([A-Za-z_]\w*?)\d+\s*-"
+    r"|%(?:let|global|local)\s+([A-Za-z_]\w*?)&"
+    r"|\bsymputx?n?\s*\(\s*(?:\w+\s*\(\s*)+['\"](\w+)['\"]"
+    r"|\bsymputx?n?\s*\(\s*['\"](\w+)['\"]\s*\|\|",
+    re.I,
+)
+# Las crea SAS (&SYSDATE, &SQLOBS) o Enterprise Guide (&_CLIENTPROJECTPATH).
+_DE_SAS = ("SYS", "SQL", "_")
+
+
+def macros_que_define(codigo: str) -> set[str]:
+    """Nombres de variables macro que el programa crea por su cuenta."""
+    limpio = guardia.quitar_comentarios(codigo)
+    trozos = (g for m in _DEFINEN.finditer(limpio) for g in m.groups() if g)
+    return {x.upper() for trozo in trozos for x in re.findall(r"[A-Za-z_]\w*", trozo)}
+
+
+def sin_definir(codigo: str, conocidas: Iterable[str]) -> list[Hallazgo]:
+    """Avisa de cada ``&NOMBRE`` que no definen el kit, proyecto.yaml ni los programas.
+
+    SAS sólo lo nota al correr, con un error de sintaxis que no menciona el nombre que falta.
+    """
+    conocidas = {x.upper() for x in conocidas} | macros_que_define(codigo)
+    limpio = guardia.quitar_comentarios(codigo)
+    en_serie = {g.upper() for m in _EN_SERIE.finditer(limpio) for g in m.groups() if g}
+    donde: dict[str, list[int]] = {}
+    # Entre comillas simples no se reemplazan, y en &&A&I el nombre se arma al correr.
+    for m in re.finditer(r"'[^']*'|(?<!&)&([A-Za-z_]\w*)", limpio):
+        nombre = (m[1] or "").upper()
+        en_texto = len(nombre) == 1 and limpio[m.start() - 1 : m.start()].isalpha()  # "R&D"
+        if nombre in conocidas or nombre.startswith(_DE_SAS) or not nombre or en_texto:
+            continue
+        if nombre.rstrip("0123456789") in en_serie:
+            continue
+        donde.setdefault(nombre, []).append(m.start())
+    hallazgos = []
+    for nombre, posiciones in donde.items():
+        parecidas = difflib.get_close_matches(nombre, sorted(conocidas), n=1, cutoff=0.75)
+        que_hacer = (
+            f"¿Quisiste escribir &{parecidas[0]}?"
+            if parecidas
+            else f"Ponla en proyecto.yaml, en sas.parametros ({nombre}: valor). Si la define el "
+            "servidor o una petición de Enterprise Guide, aquí tampoco llega."
+        )
+        mensaje = f"&{nombre} no está definida en proyecto.yaml ni en los programas"
+        hallazgos.append(Hallazgo("aviso", _lineas(limpio, posiciones), mensaje, que_hacer))
+    return hallazgos
 
 
 def _lineas(codigo: str, posiciones: Iterable[int]) -> str:

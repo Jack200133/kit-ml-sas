@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..errores import SALIDA_ATENCION, ErrorConfiguracion
+from ..errores import SALIDA_ATENCION, SALIDA_TODAVIA_NO, ErrorConfiguracion, ErrorMLSAS
 from .comun import anotar, cargar, emitir, nuevo
 
 
@@ -88,7 +88,7 @@ def _version(p: Any, args: argparse.Namespace) -> str:
 
 
 def _entrenar(args: argparse.Namespace) -> int:
-    from .. import campeon, entrenamiento
+    from .. import entrenamiento
     from ..config import CANDIDATOS
 
     p = cargar(args)
@@ -98,7 +98,7 @@ def _entrenar(args: argparse.Namespace) -> int:
     r = entrenamiento.entrenar(p, _corte(p, args), args.candidatos, anotar(args))
     if not r.apto:
         siguiente = "mejora las variables o los datos y entrena otra vez."
-    elif campeon.ruta(p).is_file():
+    elif _hay_rival(p, {"datos_simulados": r.datos["datos"]["simulados"]}):
         siguiente = f"compáralo con el modelo en producción: mlsas comparar {r.version}"
     else:
         siguiente = (
@@ -119,8 +119,17 @@ def _entrenar(args: argparse.Namespace) -> int:
     return 0 if r.apto else SALIDA_ATENCION
 
 
+def _hay_rival(p: Any, ficha: dict[str, Any]) -> bool:
+    from .. import campeon
+
+    try:
+        return campeon.hay_rival(campeon.leer(p), ficha)
+    except ErrorMLSAS:  # campeon.yaml dañado: el entrenamiento ya terminó, y comparar lo explica
+        return True
+
+
 def _modelos(args: argparse.Namespace) -> int:
-    from .. import campeon, entrenamiento, metricas, salida
+    from .. import campeon, entrenamiento, metricas, promocion, salida
 
     p = cargar(args)
     actual, guardados = campeon.leer(p), entrenamiento.listar(p)
@@ -128,12 +137,19 @@ def _modelos(args: argparse.Namespace) -> int:
     for x in guardados:
         m = x["metrica"] or {}
         marca = " (en producción)" if actual and actual["version"] == x["version"] else ""
+        marca += " (de práctica)" if x["datos_simulados"] else ""
+        x["cumple_hoy"] = not promocion.por_que_no_cumple(p, x)
+        veredicto = (x["veredicto"] or "").replace("_", " ")
+        if x["veredicto"] == "apto" and not x["cumple_hoy"]:
+            veredicto = "era apto; hoy no cumple"
+        # Validación va primero porque con ella se elige entre versiones, no con la prueba.
+        valores = [m.get("validacion"), m.get("valor")]
         filas.append(
             [
                 x["version"] + marca,
                 x["candidato"],
-                f"{m.get('nombre')} {metricas.texto(m['nombre'], m.get('valor'))}" if m else "",
-                (x["veredicto"] or "").replace("_", " "),
+                *(f"{m['nombre']} {metricas.texto(m['nombre'], v)}" if m else "" for v in valores),
+                veredicto,
                 x["entrenado_hasta"],
             ]
         )
@@ -143,7 +159,7 @@ def _modelos(args: argparse.Namespace) -> int:
         partes.append(f"En producción: {actual['version']} (aprobó: {quien})\n")
     else:
         partes.append("Todavía no hay un modelo en producción.\n")
-    encabezados = ["candidato", "algoritmo", "prueba", "veredicto", "entrenado hasta"]
+    encabezados = ["candidato", "algoritmo", "validación", "prueba", "veredicto", "hasta"]
     partes.append(salida.tabla(encabezados, filas) if filas else "Sin candidatos guardados.")
     emitir(args, {"campeon": actual, "candidatos": guardados}, "\n".join(partes))
     return 0
@@ -151,16 +167,26 @@ def _modelos(args: argparse.Namespace) -> int:
 
 def _comparar(args: argparse.Namespace) -> int:
     from .. import campeon, comparacion
-    from ..errores import ErrorModelo
 
     p = cargar(args)
-    if campeon.leer(p) is None:
-        raise ErrorModelo(
-            "Todavía no hay un modelo en producción contra el cual comparar.",
-            "El reporte de entrenamiento ya lo compara con la línea base. "
-            "Si cumple, propónlo: mlsas proponer VERSION",
+    actual = campeon.leer(p)
+    version = args.version or ("VERSION" if actual is None else _version(p, args))
+    ficha = campeon.ficha_candidato(p, version)
+    if actual is None or (ficha and not campeon.hay_rival(actual, ficha)):
+        siguiente = f"Si cumple y quien aprueba está de acuerdo: mlsas proponer {version}"
+        por_que = (
+            f"El modelo en uso ({actual['version']}) es de práctica: no se compara con uno que "
+            "aprendió de tu SAS."
+            if actual
+            else "Todavía no hay un modelo en producción: no hay con qué comparar."
         )
-    r = comparacion.comparar(p, _version(p, args), _corte(p, args), anotar(args))
+        texto = (
+            f"{por_que} El reporte de entrenamiento ya mide al candidato contra la línea base.\n"
+            f"Sigue: {siguiente}"
+        )
+        emitir(args, {"recomendacion": None, "siguiente": siguiente}, texto)
+        return SALIDA_TODAVIA_NO
+    r = comparacion.comparar(p, version, _corte(p, args), anotar(args))
     texto = (r["carpeta"] / "resumen.md").read_text(encoding="utf-8")
     emitir(args, r, texto + f"\nReporte: {r['carpeta'] / 'reporte.html'}")
     return SALIDA_ATENCION if r["recomendacion"] == "cambiar" else 0
@@ -187,9 +213,14 @@ def _proponer(args: argparse.Namespace) -> int:
         texto.append(f"Pull request: {r['pull_request']}")
     elif r["subida"]:
         texto.append(f"Abre el pull request en GitHub con la descripción de {r['descripcion']}")
-    else:
+    elif promocion.tiene_servidor(p):
         texto.append(f"Súbela cuando quieras:  git push -u origin {r['rama']}")
         texto.append(f"Descripción para el pull request: {r['descripcion']}")
+    else:
+        texto.append(
+            f"Falta la decisión de quien aprueba: que lea {r['descripcion']} y, si está de "
+            f"acuerdo, corra en su terminal:\n  {promocion.como_aprobar(p, args.version)}"
+        )
     emitir(args, r, "\n".join(texto))
     return 0
 
@@ -208,5 +239,8 @@ def _promover(args: argparse.Namespace) -> int:
         )
     else:
         ficha = promocion.promover(p, args.version, args.aprobado_por, args.motivo)
-    emitir(args, ficha, promocion.como_texto(ficha))
+    texto, siguiente = promocion.como_texto(ficha), promocion.por_rehacer(p, ficha)
+    if siguiente:
+        texto += f"\n\n{siguiente}"
+    emitir(args, ficha | {"siguiente": siguiente or None}, texto)
     return 0

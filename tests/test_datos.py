@@ -149,7 +149,7 @@ def test_errores_de_la_base(tmp_path, romper, donde, dice):
         (lambda d: d.assign(USO=d.USO.mask(d.CLIENTE < 9, -9999)), "uso", "-9,999"),
         (lambda d: d.assign(PLAN=d.PLAN + " CrÃ©dito"), "plan", "acentos"),
         (lambda d: d[(d.MES < "2025-02-01") | (d.CLIENTE < 50)], "filas", "incompleta"),
-        (lambda d: d[d.MES != "2024-06-01"], "filas", "1 de los 14 períodos no traen"),
+        (lambda d: d[d.MES != "2024-06-01"], "períodos", "1 de los 14 no trae ninguna fila"),
         (lambda d: d.assign(MES=d.MES + pd.DateOffset(months=1)), "mes", "posteriores"),
         (lambda d: d.drop(columns="GASTO"), "gasto", "¿Está bien escrita?"),
     ],
@@ -170,6 +170,118 @@ def test_conocidas_futuro_necesita_filas_futuras(tmp_path):
     assert "después del corte" in _validar(p, df)["promo"]
     assert _validar(p, df, "2025-06-30") == {}
     assert "no es un número" in _validar(p, df.assign(PROMO=df.ZONA), "2025-06-30")["promo"]
+
+
+def _panaderias(hasta: str = "2026-06-13", tiendas: int = 12) -> pd.DataFrame:
+    """Ventas por día que cierran los domingos y el sábado venden en la mitad de las tiendas."""
+    azar = np.random.default_rng(3)
+    dias = pd.date_range("2026-03-02", hasta)
+    filas = [
+        (dia, tienda, float(azar.poisson(30)))
+        for dia in dias[dias.day_of_week != 6]
+        for tienda in range(tiendas)
+        if dia.day_of_week != 5 or tienda % 2
+    ]
+    return pd.DataFrame(filas, columns=["DIA", "TIENDA", "UNIDADES"])
+
+
+def _diario(tmp_path, **cambios) -> config.Proyecto:
+    c = _yaml_demanda()
+    c["datos"] = {"entidad": ["tienda"], "fecha": "dia", "objetivo": "unidades"}
+    c["datos"] |= {"frecuencia": "diaria", **cambios}
+    return config.desde_dict(c, tmp_path)
+
+
+def test_un_dia_en_que_siempre_se_cierra_no_es_un_atraso(tmp_path):
+    p, df = _diario(tmp_path), _panaderias()
+    for corte in ("2026-06-13", "2026-06-14"):  # sábado y domingo
+        assert _validar(p, df, corte) == {}
+    assert "llegan hasta 2026-06-13" in _validar(p, df, "2026-06-15")["dia"]
+    # Cada día se compara con su mismo día: el sábado normal son 6 tiendas, y el lunes 12.
+    assert _validar(p, _panaderias("2026-06-15"), "2026-06-15") == {}
+    lunes = _panaderias("2026-06-15").iloc[:-6]
+    assert "trae 6 filas y lo normal son 12" in _validar(p, lunes, "2026-06-15")["filas"]
+    # Tampoco cuando la base trae los días que vienen, con sus feriados y sin ventas.
+    p = _diario(tmp_path, conocidas_futuro=["feriado"])
+    dias = pd.date_range("2026-03-02", "2026-06-21")
+    todas = pd.MultiIndex.from_product([dias, range(12)], names=["DIA", "TIENDA"])
+    avisado = df.set_index(["DIA", "TIENDA"]).reindex(todas).reset_index()
+    avisado["FERIADO"] = (avisado.DIA.dt.day == 15).astype(float)
+    assert _validar(p, avisado, "2026-06-14") == {}
+    assert "hasta 2026-06-13" in _validar(p, avisado, "2026-06-15")["unidades"]
+
+
+def test_si_se_vende_poco_una_semana_vacia_no_alarma_en_cada_corrida(tmp_path):
+    p, azar = _p(tmp_path, "pronostico"), np.random.default_rng(2)
+    semanas = pd.date_range("2024-01-01", "2025-06-30", freq="7D")
+    df = pd.MultiIndex.from_product([semanas, ["P1", "P2"]], names=["SEMANA", "PRODUCTO"])
+    df = df.to_frame(index=False).assign(BODEGA="B1", PROMO=0.0, ZONA="N")
+    df["UNIDADES"] = (azar.random(len(df)) < 0.5).astype(float)
+    df.loc[df.SEMANA >= "2025-06-23", "UNIDADES"] = 0.0
+    assert "períodos" in _validar(p, df, "2025-06-30")
+    assert "períodos" not in _validar(p, df, "2025-06-30", en_marcha=True)
+    # Si nunca había pasado, sí: puede ser una carga que falta.
+    df.loc[df.SEMANA < "2025-06-23", "UNIDADES"] = 5.0
+    aviso = _validar(p, df, "2025-06-30", en_marcha=True)["períodos"]
+    assert "2 de los últimos 2" in aviso and "salvo que pase cada año" in aviso
+
+
+def test_una_columna_conocida_a_futuro_necesita_las_filas_sin_venta(tmp_path):
+    p, df = _diario(tmp_path, conocidas_futuro=["feriado"]), _panaderias("2026-06-20")
+    fechas = pd.to_datetime(["2026-04-02", "2026-04-03", "2026-05-01", "2026-06-19"])
+    feriado = df.DIA.isin(fechas)
+    df = df.assign(FERIADO=feriado.astype(float))
+    df["UNIDADES"] = df.UNIDADES.mask((df.DIA > "2026-06-13") | feriado)
+    assert _validar(p, df, "2026-06-13") == {}  # tampoco pregunta por lo que ya se le dijo
+    assert _validar(p, df, "2026-05-02", en_marcha=True) == {}
+    falta = df.assign(UNIDADES=df.UNIDADES.mask(df.DIA == "2026-06-03"))
+    aviso = _validar(p, falta, "2026-06-13")["períodos"]
+    assert "1 de los 104 no trae movimiento (2026-06-03)" in aviso
+    # Nadie vendió en los feriados: sin su fila, la columna nunca vale 1 en la historia.
+    sin_filas = df[~(feriado & (df.DIA < "2026-06-13"))]
+    aviso = _validar(p, sin_filas, "2026-06-13")["feriado"]
+    assert "vale lo mismo en todas las filas" in aviso and "necesitan su fila" in aviso
+    assert "feriado" not in _validar(p, sin_filas, "2026-06-13", en_marcha=True)
+    # La promoción de cada producto se deduce de otra bodega; la de cada serie, no.
+    p, df = _p(tmp_path, "pronostico", conocidas_futuro=["promo"]), datos_demanda()
+    ultima = df.SEMANA > "2025-06-30"
+    recortada = df[(np.arange(len(df)) % 7 != 1) | ultima]
+    aviso = _validar(p, recortada, "2025-06-30")["promo"]
+    assert "en el 14% de los períodos" in aviso and "una fila por cada período" in aviso
+    pareja = recortada.assign(PROMO=recortada.SEMANA.dt.month.eq(5).astype(float))
+    assert "promo" not in _validar(p, pareja, "2025-06-30")
+
+
+def test_un_cierre_general_se_dice_y_no_cuenta_como_cero(tmp_path):
+    df = _panaderias()
+    feriado = df.DIA == "2026-06-03"
+    en_cero = df.assign(UNIDADES=df.UNIDADES.mask(feriado, 0))
+    for tabla in (df[~feriado], en_cero):
+        aviso = _validar(_diario(tmp_path), tabla, "2026-06-13")["períodos"]
+        assert "1 de los 104 no trae movimiento (2026-06-03)" in aviso
+        assert "no cuenta como venta cero" in aviso
+        # En cada corrida sólo se dice el que acaba de pasar.
+        aviso = _validar(_diario(tmp_path), tabla, "2026-06-05", en_marcha=True)["períodos"]
+        assert "1 de los últimos 4 no trae movimiento (2026-06-03)" in aviso
+        assert _validar(_diario(tmp_path), tabla, "2026-06-13", en_marcha=True) == {}
+    aviso = _validar(_diario(tmp_path, rellenar="nada"), df[~feriado], "2026-06-13")["períodos"]
+    assert "no trae ninguna fila (2026-06-03)" in aviso and "venta cero" not in aviso
+    # Con pocas tiendas no se sabe si cerraron o si nadie compró.
+    pocas = _panaderias(tiendas=8)
+    assert _validar(_diario(tmp_path), pocas[pocas.DIA != "2026-06-03"], "2026-06-13") == {}
+    # Por semana o por mes se dicen todos, y los más recientes.
+    p, df = _p(tmp_path, "pronostico"), datos_demanda()
+    faltan = df[~df.SEMANA.isin(pd.to_datetime(["2025-01-06", "2025-06-30"]))]
+    assert (
+        "2 de los 80 no traen movimiento (2025-01-06, 2025-06-30)"
+        in _validar(p, faltan)["períodos"]
+    )
+
+
+def test_por_dia_las_filas_normales_son_las_de_semanas_completas(tmp_path):
+    p, df = _diario(tmp_path), _panaderias()
+    normal = datos.referencia(p.datos, datos.normalizar(p.datos, df), True)["filas_por_periodo"]
+    assert 10.5 < normal < 11.5  # cinco días con 12 tiendas y uno con 6
 
 
 def _con_futuro(corte: str = "2025-06-09") -> pd.DataFrame:
@@ -229,6 +341,23 @@ def test_perfil_no_muestra_grupos_chicos_ni_sensibles(tmp_path):
     texto = json.dumps(perfil, ensure_ascii=False)
     assert not any(x in texto for x in ("única", "700"))
     assert (ficha["mes"]["desde"], ficha["mes"]["hasta"]) == ("2024-01", "2024-02")
+
+
+def test_el_vacio_de_una_categoria_cuenta_como_vacio(tmp_path):
+    """Al normalizar queda como «(sin dato)»: se guardaba 0% y después alarmaba sin motivo."""
+    p = _p(tmp_path)
+    df = datos_clientes(meses=2, clientes=60)
+    df["PLAN"] = df["PLAN"].where(df["CLIENTE"] % 3 > 0)
+    base = datos.normalizar(p.datos, df)
+    ficha = {x["columna"]: x for x in datos.perfil(p.datos, base)["columnas"]}["plan"]
+    assert ficha["vacios"] == pytest.approx(1 / 3, abs=1e-3) and ficha["distintos"] == 2
+    assert set(ficha["frecuentes"]) == {"A", "B"}
+    guardado = datos.referencia(p.datos, base)["columnas"]["plan"]
+    assert guardado["vacios"] == pytest.approx(1 / 3)
+    [enero, _] = datos.columna_por_periodo(p.datos, base, "plan")
+    assert (enero["vacios"], enero["distintos"]) == (pytest.approx(1 / 3, abs=1e-3), 2)
+    dichos = _validar(p, df.assign(PLAN=None))
+    assert "viene completamente vacía" in dichos["plan"]
 
 
 @pytest.mark.parametrize("pocos", [3, 10])

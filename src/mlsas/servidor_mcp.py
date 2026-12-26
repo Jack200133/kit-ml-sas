@@ -315,7 +315,10 @@ def _marcas(p: config.Proyecto, tabla: str, columnas: list[dict[str, Any]]) -> d
     con_ficha = [t for t in posibles if t in catalogo.fichas]
     nombre = (con_ficha or [t for t in posibles if t in catalogo.tablas] or posibles)[0]
     ficha = catalogo.ficha_de(nombre)
-    vivas = [{"columna": c["nombre"].strip(), "etiqueta": c["etiqueta"]} for c in columnas]
+    vivas = [
+        {"columna": c["nombre"].strip(), "tipo": c["tipo"], "etiqueta": c["etiqueta"]}
+        for c in columnas
+    ]
     # Las del último escaneo pueden no ser las de hoy: una columna nueva se clasifica al vuelo.
     marcas = catalogo.marcas(nombre) | sensibles.marcas(ficha.meta if ficha else {}, vivas)
     if not con_ficha and separar(tabla)[0] == p.sas.libreria_trabajo.strip().upper():

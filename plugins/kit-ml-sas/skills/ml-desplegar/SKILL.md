@@ -43,12 +43,15 @@ La pregunta que decide casi todo: **¿desde dónde se llega al servidor SAS?** S
 
 Si dudan, empiecen por la PC: en una hora está corriendo y enseña qué falta. Cambiar después es fácil, porque el comando es el mismo.
 
+Si piden varios, prepara los que quieran, pero **deja programado uno solo**. Con dos, cada corte se publica y se avisa dos veces, y cuando algo falle nadie sabrá cuál mirar.
+
 ## 2. Antes de programar nada
 
-1. `mlsas estado`: el paso 5 debe estar hecho. Sin modelo aprobado no hay qué desplegar.
-2. `mlsas correr --sin-publicar --sin-avisar` a mano y en este equipo. Si aquí no funciona, programado tampoco.
-3. Acuerda con la persona **dónde se publica** (`produccion.tabla_sas`, un CSV o ambos) y quién lo lee. Una predicción que nadie abre no sirve.
-4. La cuenta de SAS para la corrida: ideal una de servicio, con lectura en las fuentes y escritura sólo en la librería de trabajo. Con la cuenta de una persona, todo se detiene cuando cambia su clave.
+1. `mlsas estado`: el paso 5 debe estar hecho. Sin modelo aprobado no hay qué desplegar. Si arriba dice «Datos inventados» y esto no es una práctica, dilo ya: hay que extraer, entrenar y aprobar uno con el SAS de verdad. Uno de práctica no corre con él.
+2. `mlsas correr --sin-publicar --sin-avisar` a mano y en este equipo. Si aquí no funciona, programado tampoco. No escribe en SAS, pero con `produccion.publicar_csv: true` sí reemplaza el CSV de ese corte.
+3. Acuerda con la persona **dónde se publica** (`produccion.tabla_sas`, un CSV o ambos) y quién lo lee. Una predicción que nadie abre no sirve. Cómo se lee: [references/usar-predicciones.md](references/usar-predicciones.md).
+4. Pregunta **el horario**: a qué hora están listos los datos en SAS, a qué hora se usa el resultado y, en una PC, si a esa hora la sesión queda abierta o el equipo se bloquea o se apaga. Cambia cómo se registra la tarea.
+5. La cuenta de SAS para la corrida: ideal una de servicio, con lectura en las fuentes y escritura sólo en la librería de trabajo. Con la cuenta de una persona, todo se detiene cuando cambia su clave.
 
 ## 3. Genera los archivos
 
@@ -56,7 +59,13 @@ Si dudan, empiecen por la PC: en una hora está corriendo y enseña qué falta. 
 mlsas desplegar pc        (o docker, posit, actions)
 ```
 
-Revisa lo que impediría que funcione, escribe los archivos en `despliegue/<destino>/` y dice los pasos que siguen. Si `src/variables.py` usa otro paquete, va en el `requirements.txt` del proyecto, no en los archivos de `despliegue/`. Sigue la guía del destino:
+Revisa lo que impediría que funcione, escribe los archivos en `despliegue/<destino>/` y dice los pasos que siguen. Si `src/variables.py` usa otro paquete, va en el `requirements.txt` del proyecto, no en los archivos de `despliegue/`.
+
+- **PC:** el comando se ejecuta en el equipo donde va a correr, porque los archivos llevan sus rutas y no van a git. Si no estás en ese equipo, no lo generes; deja el comando.
+- **Actions:** léele a la persona la línea del horario. Si este equipo está en UTC y ella no, corrige `cron` antes de subir. El horario se enciende solo cuando los archivos llegan a la rama principal.
+- **Posit Connect:** pregunta quién publica. Si es otra persona, pásale `despliegue/posit/publicar/` completa.
+
+Sigue la guía del destino:
 
 - [references/pc.md](references/pc.md)
 - [references/docker.md](references/docker.md)
@@ -65,11 +74,17 @@ Revisa lo que impediría que funcione, escribe los archivos en `despliegue/<dest
 
 La clave la guarda la persona donde diga la guía. Nunca va en un archivo del repositorio, en la imagen de Docker ni en este chat.
 
-**Publicar en un servidor compartido, registrar una tarea en el equipo o subir la imagen son pasos que la persona confirma antes.** Di exactamente qué se va a crear y dónde.
+**Publicar en un servidor compartido, registrar una tarea, subir la imagen o subir los archivos de Actions son pasos que la persona confirma antes.** Di exactamente qué se va a crear y dónde.
 
 ## 4. Configura quién se entera
 
-En `.env` o en las variables del destino: `AVISO_CORREO` y los datos del correo (`SMTP_*`), o `AVISO_WEBHOOK` para Teams o Slack. Prueba el aviso de verdad: haz que falle a propósito (un `SAS_HOST` inventado, **no** una clave equivocada, que bloquea la cuenta) y confirma que llegó.
+En `.env` o en las variables del destino: `AVISO_CORREO` y los datos del correo (`SMTP_*`), o `AVISO_WEBHOOK` para Teams o Slack. Pruébalo donde va a correr:
+
+```text
+mlsas diagnostico --aviso
+```
+
+Manda un mensaje de prueba, sin abrir SAS, y dice por dónde salió. Le llega a todos los de `AVISO_CORREO`: que la persona les avise antes y confirme que llegó.
 
 Que falle en silencio es lo peor que puede pasar: durante semanas todos usan un número viejo sin saberlo.
 
@@ -81,11 +96,15 @@ No des por terminado el paso con una corrida a mano. Al día siguiente:
 mlsas estado
 ```
 
-Debe mostrar la corrida programada, su corte y su resultado. Abre una predicción publicada y revisa la fecha.
+El paso 6 sólo queda hecho cuando hubo una corrida que arrancó sola; una a mano no cuenta, y `estado` lo dice. No uses `--programada` a mano: esa marca la pone el programador. Comprueba también la fecha de lo publicado: que el archivo o la tabla traigan ese corte.
 
 ## 6. Deja instrucciones
 
 En `docs/ficha-modelo.md`: dónde corre, a qué hora, con qué cuenta, dónde se ven los registros, a quién avisa y cómo se detiene. Alguien tendrá que resolverlo cuando tú no estés.
+
+## Si piden la lista
+
+«Dame los clientes con más riesgo» se contesta con la ruta del archivo o el nombre de la tabla, no con filas en la conversación. Qué dice cada columna, cómo abrirlo en Excel y cómo cruzarlo con nombres: [references/usar-predicciones.md](references/usar-predicciones.md).
 
 ## Cambiar el modelo después
 

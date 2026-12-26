@@ -61,6 +61,32 @@ def test_insistir_se_rinde(monkeypatch):
     assert sum(esperas) == pytest.approx(2.0)
 
 
+def test_una_carpeta_temporal_que_no_se_deja_borrar(monkeypatch, capsys):
+    """En Windows el antivirus la retiene un instante; perder lo ya hecho por eso, no."""
+    monkeypatch.setattr(salida.time, "sleep", lambda _: None)
+    borrar, intentos = salida.shutil.rmtree, []
+
+    def retenida(carpeta, *_):
+        intentos.append(carpeta)
+        if len(intentos) < 3:
+            raise PermissionError
+        borrar(carpeta)
+
+    monkeypatch.setattr(salida.shutil, "rmtree", retenida)
+    with salida.carpeta_temporal() as carpeta:
+        (carpeta / "a.txt").write_text("a", encoding="utf-8")
+    assert not carpeta.exists() and capsys.readouterr().err == ""
+
+    def nunca(*_):
+        raise PermissionError
+
+    monkeypatch.setattr(salida.shutil, "rmtree", nunca)
+    with salida.carpeta_temporal() as carpeta:
+        pass
+    assert f"No se pudo borrar {carpeta}" in capsys.readouterr().err
+    borrar(carpeta)
+
+
 @pytest.mark.parametrize("contenido", [b"", b"{", b"[1]", b"\xff\xfe", b"null"])
 def test_leer_json_tolera_archivos_danados(tmp_path, contenido):
     ruta = tmp_path / "a.json"

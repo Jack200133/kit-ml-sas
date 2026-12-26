@@ -9,6 +9,7 @@ Nunca entrena ni cambia el modelo.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -25,13 +26,17 @@ from . import (
     notificar,
     prediccion,
     promocion,
+    reportes,
     salida,
 )
 from .config import Proyecto
 from .errores import SALIDA_TODAVIA_NO, DatosNoListos, EnMarcha, explicar
 from .periodos import Periodo
+from .sas.sesion import metodo_configurado, practicando
 
 ARCHIVO = "corrida.json"
+PROGRAMADA = "programada.json"
+"""En ``.mlsas/``: cuándo la llamó por última vez el programador de tareas, y no una persona."""
 TERMINADAS = ("bien", "atencion")
 EN_MARCHA = "en marcha"
 _DIAS_DE_RETRASO = 2
@@ -51,31 +56,45 @@ def correr(
     extraer: bool = True,
     publicar: bool = True,
     avisar: bool = True,
+    programada: bool = False,
     anotar: Callable[[str], None] = lambda _: None,
 ) -> dict[str, Any]:
     """Ejecuta la corrida del corte. Si algo falla, avisa y deja escrito en qué paso."""
     paso = _Paso("preparar", anotar)
+    if programada:
+        # Aunque después falle o no haya nada que hacer: dice que el programador sí la llama.
+        ahora = datetime.now().isoformat(timespec="seconds")
+        _marcar(p, cuando=ahora, simulado=practicando(), error="")
     try:
         config.exigir_valido(p)
         promocion.exigir_aprobado(p)
         ficha = campeon.exigir(p)
+        paso.simulados = bool(ficha.get("datos_simulados"))
         corte = corte or corte_actual(p)
         publicar = publicar and bool(p.produccion.tabla_sas)
+        if extraer or publicar:  # antes de pasar horas extrayendo
+            campeon.exigir_misma_fuente(ficha, metodo_configurado() == "simulado")
         with candado.tomar(p.estado / "candado", f"mlsas correr {corte}"):
             previa = leer(p, corte)
             if previa and not forzar and _esta_completa(p, corte, previa, ficha, publicar):
                 anotar(f"El corte {corte} ya se corrió con este modelo (--forzar lo repite).")
                 if avisar and not previa.get("avisada", True):
                     _avisar(p, previa, anotar)
-                return previa | {"repetida": True}
-            try:
-                return _ejecutar(p, corte, extraer, publicar, avisar, paso)
-            except Exception as error:
-                _anotar_falla(p, corte, paso, error)
-                raise
+                resultado = previa | {"repetida": True}
+            else:
+                try:
+                    resultado = _ejecutar(p, corte, extraer, publicar, avisar, paso)
+                except Exception as error:
+                    _anotar_falla(p, corte, paso, error)
+                    raise
+        if llamada(p).get("error"):
+            _marcar(p, error="")
+        return resultado
     except EnMarcha:
         raise
     except Exception as error:
+        if programada:
+            _marcar(p, error=explicar(error).mensaje)
         if avisar and _amerita_aviso(p, corte, error):
             titulo = f"{p.nombre}: falló la corrida" + (f" del corte {corte}" if corte else "")
             conocido = explicar(error)
@@ -85,11 +104,29 @@ def correr(
         raise
 
 
+def llamada(p: Proyecto) -> dict[str, Any]:
+    """Lo que se sabe de la última vez que la llamó el programador: cuándo y si falló.
+
+    Es lo único que queda cuando se cae antes de abrir la corrida del corte. No cuenta si era de
+    práctica y ahora se usa un SAS de verdad, ni al revés.
+    """
+    marca = salida.leer_json(p.estado / PROGRAMADA) or {}
+    ahora = practicando()
+    return marca if marca.get("simulado", ahora) == ahora else {}
+
+
+def _marcar(p: Proyecto, **campos: Any) -> None:
+    ruta = p.estado / PROGRAMADA
+    with contextlib.suppress(OSError):  # con el disco lleno, el error que importa es el otro
+        salida.volcar_json((salida.leer_json(ruta) or {}) | campos, ruta)
+
+
 class _Paso:
     """Recuerda en qué va la corrida, para decirlo si se cae."""
 
     def __init__(self, nombre: str, anotar: Callable[[str], None]) -> None:
         self.nombre, self.anotar = nombre, anotar
+        self.simulados = False
         self.ficha: dict[str, Any] = {}
         self.archivo: Path | None = None
 
@@ -126,6 +163,7 @@ def _anotar_falla(p: Proyecto, corte: Periodo, paso: _Paso, error: Exception) ->
         "paso": paso.nombre,
         "error": conocido.mensaje,
         "que_hacer": conocido.que_hacer,
+        "datos_simulados": paso.simulados,
         "cuando": datetime.now().isoformat(timespec="seconds"),
         "version_kit": __version__,
     }
@@ -159,6 +197,7 @@ def _ejecutar(
         "caso": p.nombre,
         "corte": str(corte),
         "estado": EN_MARCHA,
+        "datos_simulados": paso.simulados,
         "inicio": inicio.isoformat(timespec="seconds"),
         "version_kit": __version__,
     }
@@ -205,6 +244,7 @@ def _ejecutar(
         "estado": "atencion" if atencion else "bien",
         "repetida": False,
         "modelo": entrega.manifiesto["modelo"],
+        "datos_simulados": entrega.manifiesto["datos_simulados"],
         "prediccion": prediccion.resumen(p, entrega),
         "publicada": publicada,
         "monitoreo": _corto(vigilancia),
@@ -278,6 +318,8 @@ def resumen(p: Proyecto, r: dict[str, Any]) -> str:
     s, m = r["prediccion"], r["monitoreo"]
     titular = "Necesita atención." if r["estado"] == "atencion" else "Sin novedades."
     lineas = [f"# {p.nombre}: corrida del corte {r['corte']}", "", f"**{titular}**", ""]
+    if r.get("datos_simulados"):
+        lineas += [reportes.DATOS_SIMULADOS, ""]
     filas = "" if s["filas"] == s["casos"] else f"{s['filas']:,} filas de "
     lineas.append(f"- Predicciones: {filas}{s['casos']:,} casos.")
     if "total_por_periodo" in s:

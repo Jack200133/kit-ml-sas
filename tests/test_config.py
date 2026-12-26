@@ -223,6 +223,7 @@ def test_la_alerta_no_es_mas_exigente(tmp_path, principal, aceptable, alerta, ma
         ("datos.conocidas_futuro", {"datos": {"conocidas_futuro": ["zona"]}}),
         ("datos.conocidas_futuro", {"datos": {"conocidas_futuro": ["x"], "excluir": ["x"]}}),
         ("datos.objetivo_minimo", {"datos": {"objetivo_minimo": 5, "objetivo_maximo": 1}}),
+        ("datos.vigencia", {"datos": {"vigencia": 0}}),
         ("linea_base.columna", {"linea_base": {"metodo": "columna", "columna": "unidades"}}),
         ("linea_base.columna", {"linea_base": {"metodo": "columna", "columna": "PENDIENTE"}}),
         ("linea_base.ventana", {"linea_base": {"metodo": "media_movil", "ventana": 0}}),
@@ -274,6 +275,12 @@ def test_avisos_de_poblacion_y_maduracion(tmp_path):
     assert h["datos.maduracion"][0] == h["caso.poblacion"][0] == "aviso"
     assert "datos.maduracion" not in _hallazgos(_yaml_clientes("regresion"), tmp_path)
     assert "caso.poblacion" not in _hallazgos(c, tmp_path, caso={"poblacion": "activos"})
+
+
+def test_la_vigencia_es_de_pronostico(tmp_path):
+    assert "datos.vigencia" not in _hallazgos(_yaml_demanda(), tmp_path, datos={"vigencia": 3})
+    h = _hallazgos(_yaml_clientes("regresion"), tmp_path, datos={"vigencia": 3})
+    assert h["datos.vigencia"][0] == "aviso"
 
 
 def test_exigir_valido_dice_los_campos(tmp_path):

@@ -78,12 +78,26 @@ def test_linea_base_columna_no_entra_al_modelo(tmp_path):
     df = datos.normalizar(p.datos, datos_clientes())
     r = tabular.linea_base(p.datos, df, df, "columna", p.linea_base.columna)
     np.testing.assert_array_equal(r.prediccion, df.uso)
+    a_medias = tabular.linea_base(p.datos, df, df.assign(uso=np.nan), "columna", "uso")
+    assert set(a_medias.prediccion) == {df.gasto.mean()} and a_medias.sin_dato.all()
     m = Receta.desde_proyecto(p, "lineal", SIN_VARIABLES).entrenar_filas(df)
     assert m.columnas == ["quejas", "plan"]
     with pytest.raises(ErrorDatos, match="'uso' trae .* no son números"):
         tabular.linea_base(p.datos, df, df.assign(uso="12,5"), "columna", "uso")
     with pytest.raises(ErrorDatos, match="'uso', que no viene"):
         tabular.linea_base(p.datos, df, df.drop(columns="uso"), "columna", "uso")
+
+
+def test_una_base_que_solo_ordena_se_rellena_en_su_escala(caso):
+    """Con «meses sin uso», el promedio del objetivo (0.2) mandaba a los vacíos al final."""
+    p, _, df = caso("clasificacion")
+    a_medias = df.assign(uso=df.uso.where(df.index % 4 > 0))
+    r = tabular.linea_base(p.datos, df, a_medias, "columna", "uso", ordena=True)
+    np.testing.assert_allclose(r.prediccion[r.sin_dato], df.uso.mean())
+    # Si la columna nunca trae nada no hay escala propia: queda una constante, que no ordena.
+    sin_nada = df.assign(uso=np.nan)
+    r = tabular.linea_base(p.datos, sin_nada, sin_nada, "columna", "uso", ordena=True)
+    assert set(r.prediccion) == {df.cancela.mean()} and r.sin_dato.all()
 
 
 def test_excluir_saca_del_modelo_y_sensibles_no(caso):

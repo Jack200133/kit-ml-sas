@@ -49,7 +49,9 @@ def agregar(sub: Any) -> None:
         "Trae un diccionario que ya existe: Excel, CSV o Word",
         "Trae un diccionario que ya existe: Excel, CSV o Word.\n\n"
         "La primera vez enseña qué entendió de cada columna y no guarda nada. Si está bien,\n"
-        'repite con --confirmar. Si no:  --mapeo "significado=Título en tu archivo"',
+        'repite con --confirmar. Si no:  --mapeo "significado=Título en tu archivo"\n\n'
+        "Las observaciones y comentarios también se guardan, como notas. Si una columna quedó\n"
+        'sin usar y explica algo:  --mapeo "notas=Título en tu archivo"',
     )
     c.add_argument("archivo")
     c.add_argument(
@@ -163,14 +165,14 @@ def _escanear(args: argparse.Namespace) -> int:
 def _importar(args: argparse.Namespace) -> int:
     from ..catalogo import importar, indice
 
-    mapeo = {}
+    mapeo: dict[str, list[str]] = {}
     for par in args.mapeo:
         dato, igual, titulo = par.partition("=")
         if not igual or not titulo.strip():
             raise ErrorConfiguracion(
                 f"--mapeo {par} está incompleto.", 'Se escribe --mapeo "significado=Título".'
             )
-        mapeo[dato.strip()] = titulo.strip()
+        mapeo.setdefault(dato.strip(), []).append(titulo.strip())
     p = _proyecto(args)
     r = importar.importar(
         p,

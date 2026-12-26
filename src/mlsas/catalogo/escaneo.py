@@ -135,6 +135,8 @@ def exigir_libreria(sesion: Sesion, libreria: str) -> None:
     """Falla con una explicación si la librería no está asignada en la sesión."""
     asignadas = sorted(nombre.upper() for nombre in sesion.librerias())
     if libreria not in asignadas:
+        if sesion.metodo == "simulado":
+            raise ErrorSAS(f"La librería {libreria} no está en la práctica.", sesion.que_hay())
         raise ErrorSAS(
             f"La librería {libreria} no está asignada en esta sesión de SAS.",
             f"Hay: {', '.join(asignadas) or 'ninguna'}. En Enterprise Guide a veces la asigna el "

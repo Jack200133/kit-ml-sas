@@ -48,7 +48,7 @@ function ConvertTo-TextoXml {
 $programa = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 # El límite de ejecutar.ps1 vence antes que el de la tarea: sólo él detiene también a Java.
 $argumentos = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass ' +
-    "-File `"$PSScriptRoot\ejecutar.ps1`" -LimiteMinutos $($LimiteHoras * 60 - 15)"
+    "-File `"$PSScriptRoot\ejecutar.ps1`" -LimiteMinutos $($LimiteHoras * 60 - 15) -Programada"
 $sesion = if ($SinSesion) { 'Password' } else { 'InteractiveToken' }
 # Desde mañana: con la fecha de hoy y StartWhenAvailable arrancaría enseguida.
 $inicio = '{0}T{1}:00' -f (Get-Date).AddDays(1).ToString('yyyy-MM-dd'), $Hora

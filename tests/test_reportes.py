@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from mlsas import entrenamiento, graficos, metricas, monitoreo, reportes
+from mlsas import campeon, entrenamiento, graficos, metricas, monitoreo, reportes
 
 MALO = "<script>alert(1)</script>\"'&|"
 
@@ -61,6 +61,19 @@ def test_reportes_de_verdad(con_modelo, tipo):
     assert "Cumple lo acordado" in texto
 
 
+def test_un_reporte_con_datos_inventados_lo_dice_arriba(con_modelo):
+    """El reporte se reenvía sin contexto: quien lo recibe no vio el proyecto."""
+    p = con_modelo("regresion")
+    manifiesto = p.ruta("datos/crudo/historia/2025-06/manifiesto.json")
+    manifiesto.write_text('{"metodo": "simulado"}', encoding="utf-8")
+    campeon.escribir(p, campeon.leer(p) | {"datos_simulados": True})
+    r = monitoreo.monitorear(p, p.periodo("2025-06"))
+    texto = _leer((r["carpeta"] / "reporte.html").read_text(encoding="utf-8")).texto
+    assert texto.index(reportes.DATOS_SIMULADOS) < texto.index("Sin novedades")
+    resumen = (r["carpeta"] / "resumen.md").read_text(encoding="utf-8").splitlines()
+    assert resumen[0].startswith("# ") and resumen[2] == f"**{reportes.DATOS_SIMULADOS}**"
+
+
 def test_todo_texto_ajeno_va_escapado(con_modelo, tmp_path):
     p = con_modelo("regresion")
     r = monitoreo.monitorear(p, p.periodo("2025-06"))
@@ -72,6 +85,19 @@ def test_todo_texto_ajeno_va_escapado(con_modelo, tmp_path):
     reportes.monitoreo(p, r, tmp_path)
     html = (tmp_path / "reporte.html").read_text(encoding="utf-8")
     assert _leer(html).texto.count(MALO) >= 5
+
+
+def test_los_avisos_dicen_tambien_que_hacer(con_modelo):
+    p = con_modelo("regresion")
+    [version] = [x["version"] for x in entrenamiento.listar(p)]
+    r = entrenamiento.cargar_resultados(p, version)
+    r["avisos"] = [
+        {"gravedad": "aviso", "donde": "cortes", "mensaje": "faltó un mes", "que_hacer": "Súbelo."},
+        {"gravedad": "aviso", "donde": "R2", "mensaje": "demasiado bueno", "que_hacer": ""},
+    ]
+    assert "- cortes: faltó un mes. Súbelo.\n- R2: demasiado bueno\n" in (
+        reportes.resumen_entrenamiento(p, r)
+    )
 
 
 def test_graficos_con_nombres_y_valores_raros():
@@ -112,3 +138,5 @@ def test_resumen_de_entrenamiento(con_modelo):
     [version] = [x["version"] for x in entrenamiento.listar(p)]
     texto = reportes.resumen_entrenamiento(p, entrenamiento.cargar_resultados(p, version))
     assert "**Cumple lo acordado.** AUC" in texto and "(ganador)" in texto
+    v = p.validacion
+    assert f"con {v.cortes} cortes de validación y se midió en {v.prueba} de prueba" in texto

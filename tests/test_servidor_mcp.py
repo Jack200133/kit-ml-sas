@@ -522,3 +522,23 @@ def test_de_verdad_por_stdio(proyecto):
         p.stdout.close()
         p.stderr.close()
         p.wait()
+
+
+def test_catalogo_ver_trae_lo_que_advierte_el_diccionario(proyecto, hijos):
+    nota = "Se ajusta con los pagos del mes siguiente"
+    texto = f"Campo;Descripción;Observaciones\nSALDO;Saldo al cierre;{nota}\n"
+    (proyecto / "dic.csv").write_text(texto, encoding="utf-8")
+    importar = ["catalogo", "importar", "dic.csv", "--mapeo", "tabla=VENTAS.FACTURAS"]
+    assert [cli.principal(importar), cli.principal([*importar, "--confirmar"])] == [3, 0]
+    _ficha(proyecto, "VENTAS.FACTURAS", "{}")
+    [ver] = usar(("catalogo_ver", "VENTAS.FACTURAS"))
+    assert f"SALDO: PUEDE TRAER INFORMACIÓN DEL FUTURO, pregunta cuándo se conoce. {nota}" in ver
+
+
+def test_el_numero_de_una_factura_no_se_niega(proyecto, hijos):
+    detalle = pd.DataFrame({"NUM_DOC": [1, 1], "LINEA": [1, 2], "CANTIDAD": [3, 4]})
+    with SesionSimulada(proyecto / ".mlsas" / "simulado.sqlite", ["VENTAS"]) as s:
+        s.subir(detalle, "VENTAS", "FACTURAS_DET", "Detalle de facturas")
+    _ficha(proyecto, "VENTAS.FACTURAS_DET", "{}")
+    [columnas] = usar(("sas_columnas", "VENTAS", "FACTURAS_DET"))
+    assert "NUM_DOC | num 8" in columnas and "PROHIBIDA" not in columnas

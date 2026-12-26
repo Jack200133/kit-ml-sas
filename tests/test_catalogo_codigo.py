@@ -6,10 +6,10 @@ import json
 import subprocess
 
 import pytest
-from test_catalogo_fichas import FACTURAS, REVISADA, carpeta  # noqa: F401
+from test_catalogo_fichas import FACTURAS, REVISADA, anotar, carpeta, reescribir  # noqa: F401
 
 from mlsas import cli, extraccion
-from mlsas.catalogo import automatico, fugas, revisar_codigo
+from mlsas.catalogo import automatico, fugas, importar, revisar_codigo
 
 T = "VENTAS.FACTURAS_DET"
 CORTE = "FECHA_FACTURA between '01NOV2026'd and '30NOV2026'd"
@@ -109,6 +109,41 @@ quit;"""
     assert not any("falta:" in mensaje for mensaje in revisar(codigo))
 
 
+@pytest.mark.parametrize(
+    ("consulta", "avisa"),
+    [
+        (f"from {T} f left join VENTAS.PRODUCTOS p on f.PRODUCTO = p.PRODUCTO", True),
+        (f"from {T} f, VENTAS.PRODUCTOS p where f.PRODUCTO = p.PRODUCTO", True),
+        (f"from VENTAS.PRODUCTOS p left join {T} f on f.PRODUCTO = p.PRODUCTO", False),
+        (
+            f"from {T} f left join (select PRODUCTO, count(*) as N from VENTAS.PRODUCTOS "
+            "group by PRODUCTO) p on f.PRODUCTO = p.PRODUCTO",
+            False,
+        ),
+        (f"from {T} where PRODUCTO in (select PRODUCTO from VENTAS.PRODUCTOS)", False),
+        ("from VENTAS.PRODUCTOS", False),
+    ],
+)
+def test_avisa_si_une_tal_cual_una_tabla_sin_clave(_catalogo, consulta, avisa):
+    codigo = f"proc sql; select sum(MONTO) {consulta}; quit;"
+    sin_clave = "VENTAS.PRODUCTOS no tiene clave: unida así, repite las filas"
+    assert not any(sin_clave in mensaje for mensaje in revisar(codigo))  # nadie lo ha dicho
+    reescribir(_catalogo, "clave: [] ", "clave: ninguna ", "ventas.productos.md")
+    assert any(sin_clave in mensaje for mensaje in revisar(codigo, "aviso")) == avisa
+
+
+def test_avisa_si_usa_una_columna_que_se_calcula_con_el_futuro(_catalogo):
+    codigo = f"proc sql; select MONTO, ESTADO, LINEA from {T} where {CORTE}; quit;"
+    assert revisar(codigo) == []
+    notas = {"MONTO": "Incluye lo devuelto el mes siguiente", "ESTADO": "El del próximo corte"}
+    anotar(_catalogo, *notas.items(), ("LINEA", "Empieza en 1"))
+    # De ESTADO no avisa: la ficha ya la explica, y lo que dice una persona manda.
+    aviso = "puede traer información del futuro, según su diccionario"
+    assert revisar(codigo) == [f"línea 1: MONTO de {T} {aviso}"]
+    reescribir(_catalogo, "X anulada.", "X anulada. PENDIENTE: ¿cuándo se conoce?")
+    assert f"línea 1: ESTADO de {T} {aviso}" in revisar(codigo)
+
+
 def test_dice_que_no_revisa_el_sql_directo():
     codigo = """proc sql; connect to oracle (path=x);
 select A from connection to oracle (select NOMBRE_CLIENTE as A from t); quit;"""
@@ -167,6 +202,13 @@ def test_fugas_encuentra_archivos_y_nombres_sin_repetirlos(tmp_path):
     }
     assert r["sin_leer"] == ["foto.png"]
     assert "FACTURA" not in fugas.como_texto(r).upper()
+
+
+@pytest.mark.parametrize("campos", [importar.CAMPOS, importar.CAMPOS[:-1]])
+def test_fugas_reconoce_un_diccionario_importado_ahora_o_antes(tmp_path, campos):
+    (tmp_path / "publica").mkdir()
+    (tmp_path / "publica" / "x.csv").write_text(",".join(campos) + "\n", encoding="utf-8")
+    assert [x["archivo"] for x in fugas.buscar(None, tmp_path / "publica")["hallados"]] == ["x.csv"]
 
 
 def test_fugas_mira_lo_que_git_publicaria(tmp_path):
@@ -232,6 +274,16 @@ def test_importar_pide_confirmar_y_despues_guarda(mlsas, tmp_path):
     assert codigo == 3 and "TODAVÍA NO SE GUARDÓ NADA" in texto
     assert mlsas("importar", "facturas_det.csv", "--confirmar")[0] == 0
     assert "Total con impuesto [facturas_det.csv]" in mlsas("columnas", T, "impuesto")[1]
+
+
+def test_importar_guarda_como_notas_los_titulos_que_se_le_digan(mlsas, tmp_path):
+    texto = "Campo;Descripción;Uso;Origen\nMONTO;Total con impuesto;Caja;Tesorería\n"
+    (tmp_path / "facturas_det.csv").write_text(texto, encoding="utf-8")
+    argumentos = ("importar", "facturas_det.csv", "--mapeo", f"tabla={T}")
+    assert "Sin usar: Uso, Origen\nMíralas" in mlsas(*argumentos)[1]
+    dos = ("--mapeo", "notas=Uso", "--mapeo", "notas=Origen")
+    assert "Uso y Origen" in mlsas(*argumentos, *dos, "--confirmar")[1]
+    assert "nota: Uso: Caja; Origen: Tesorería [facturas_det.csv]" in mlsas("columnas", T)[1]
 
 
 def test_iniciar_no_pisa_lo_escrito(mlsas, _catalogo):

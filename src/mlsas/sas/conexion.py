@@ -38,6 +38,11 @@ if TYPE_CHECKING:
     import pandas as pd
 
 PUERTO = 8591  # el del Workspace Server en una instalación normal
+# Los que se confunden con ese. No son un error si la sesión abre: una empresa puede cambiarlos.
+OTROS_PUERTOS = {
+    8561: "el del servidor de metadatos",
+    8581: "el de administración del object spawner",
+}
 ESPERA_RED = 5
 CLASE_COM = "SASObjectManager.ObjectFactoryMulti2"
 _CERRAR = 20  # saspy espera hasta 5 s a Java
@@ -240,10 +245,28 @@ def probar_red(s: Servidor) -> list[str]:
             causa = causa or "rechazó la conexión"
     if abiertos:
         return abiertos
+    que_paso = f"No se llega al servidor de SAS_HOST por el puerto {s.puerto}: {causa}."
+    if s.puerto in OTROS_PUERTOS:
+        raise puerto_de_otro(s.puerto, que_paso, si_es="conecta la VPN")
     raise SASNoDisponible(
-        f"No se llega al servidor de SAS_HOST por el puerto {s.puerto}: {causa}.",
+        que_paso,
         "Conecta la VPN y vuelve a intentar. Si Enterprise Guide sí conecta, confirma SAS_HOST y "
         "SAS_PUERTO: es el del Workspace Server (8591), no el 8561 ni el 8581.",
+    )
+
+
+def puerto_de_otro(
+    puerto: int, que_paso: str, antes: str = "", si_es: str = ""
+) -> ErrorConfiguracion:
+    """Un fallo con uno de ``OTROS_PUERTOS``: el puerto va primero, porque repetir no sirve."""
+    que_hacer = (
+        f"{antes}Pon SAS_PUERTO={PUERTO} en .env y prueba otra vez. Si tampoco sirve, pide el "
+        "puerto al administrador de SAS: lo ve en SAS Management Console."
+    )
+    return ErrorConfiguracion(
+        f"El puerto {puerto} suele ser {OTROS_PUERTOS[puerto]}, no el que usa saspy. El de saspy "
+        f"es el del Workspace Server, casi siempre {PUERTO}. {que_paso}",
+        f"{que_hacer} Si en tu empresa sí es el {puerto}, {si_es}." if si_es else que_hacer,
     )
 
 
@@ -387,8 +410,10 @@ class SesionSaspy(Sesion):
             datos = self._hijo.pedir(
                 "abrir", limite_abrir, proyecto=str(p.raiz) if p is not None else None
             )
-        except BaseException:
+        except BaseException as error:
             self._hijo.matar("no se pudo abrir")
+            if por_el_puerto := _por_el_puerto(error):
+                raise por_el_puerto from error
             raise
         self.metodo = datos["metodo"]
         self.version = datos["version"]
@@ -477,6 +502,11 @@ _SIN_CIFRADO = (
     "Copia sas.rutil.jar, sas.rutil.nls.jar y sastpj.rutil.jar desde SASHome (carpeta "
     "SASVersionedJarRepository) a la carpeta saspy/java/iomclient de tu Python.",
 )
+_OTRO_PROGRAMA = (
+    ErrorConfiguracion,
+    "En ese puerto contesta otro programa, no el Workspace Server de SAS.",
+    f"Confirma SAS_PUERTO con el administrador; normalmente es {PUERTO}.",
+)
 _JAVA = (
     ErrorConfiguracion,
     "Java no arrancó o se cerró antes de conectar.",
@@ -522,14 +552,7 @@ _PISTAS: tuple[tuple[str, tuple[type[ErrorSAS] | type[ErrorConfiguracion], str, 
     ("No server is available at that port", _SIN_SERVIDOR),
     ("0x8004274D", _SIN_SERVIDOR),
     ("-2147211443", _SIN_SERVIDOR),
-    (
-        "status from the peer",
-        (
-            ErrorConfiguracion,
-            "En ese puerto contesta otro programa, no el Workspace Server de SAS.",
-            "Confirma SAS_PUERTO con el administrador; normalmente es 8591.",
-        ),
-    ),
+    ("status from the peer", _OTRO_PROGRAMA),
     ("encryption algorithms", _SIN_CIFRADO),
     ("encryption key exchange", _SIN_CIFRADO),
     (
@@ -641,6 +664,24 @@ def explicar(texto: str) -> ErrorMLSAS:
 
 def es_falta_de_clase(error: ErrorMLSAS) -> bool:
     return error.mensaje == _SIN_CLASE[1]
+
+
+def _por_el_puerto(error: BaseException) -> ErrorConfiguracion | None:
+    """El mismo fallo, contado por el puerto si es uno de ``OTROS_PUERTOS``; si no, ``None``."""
+    con_el_servidor = isinstance(error, (ErrorConexion, SASNoDisponible)) or (
+        isinstance(error, ErrorMLSAS) and error.mensaje in (_OTRO_PROGRAMA[1], _SIN_CIFRADO[1])
+    )
+    # Lo demás es de este equipo (un dato que falta, Java), y con 'cfg' el puerto no sale de .env.
+    if not con_el_servidor or elegir_metodo()[0] == "cfg":
+        return None
+    puerto = servidor().puerto
+    if puerto not in OTROS_PUERTOS:
+        return None
+    antes = (
+        "Antes de repetir, entra a Enterprise Guide con ese usuario: si la clave está mal, varios "
+        "intentos bloquean la cuenta. "
+    )
+    return puerto_de_otro(puerto, error.mensaje, antes if isinstance(error, ErrorConexion) else "")
 
 
 def tapar(texto: str, secretos: Iterable[str]) -> str:

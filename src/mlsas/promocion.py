@@ -12,6 +12,7 @@ qué no, está en :func:`exigir_aprobado`.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -24,9 +25,11 @@ from typing import Any
 
 from . import campeon, candado, metricas, salida
 from .config import Proyecto
-from .errores import ErrorAprobacion, ErrorMLSAS, ErrorModelo
+from .entrenamiento import juzgar
+from .errores import ErrorAprobacion, ErrorConfiguracion, ErrorMLSAS, ErrorModelo
 from .modelo import ARCHIVO as MODELO
 from .modelo import leer_ficha, sha256
+from .sas.sesion import metodo_configurado
 
 _MAXIMO_GITHUB = 95 * 1024 * 1024
 _CONSERVAR = 3
@@ -44,8 +47,60 @@ def _armar(p: Proyecto, version: str, origen: Path, destino: Path) -> None:
                 shutil.copy2(evidencia, destino / f"{tipo}-{archivo}")
 
 
+def por_que_no_cumple(
+    p: Proyecto, ficha: dict[str, Any], resultados: dict[str, Any] | None = None
+) -> str:
+    """Por qué un candidato no cumple hoy lo acordado en proyecto.yaml. Vacío si cumple.
+
+    Tiene que pasar los dos juicios: el de cuando se entrenó y el de hoy. Si después se pidió
+    más, ya no alcanza. Si se pidió menos, tampoco pasa solo: acomodar lo aceptable a un
+    resultado que ya se vio es una decisión de quien aprueba, y tiene que quedar escrita.
+    """
+    m, medido = p.metrica, ficha.get("metrica") or {}
+    apto, nombre = ficha.get("veredicto") == "apto", medido.get("nombre")
+    if apto and not nombre:
+        return ""  # sin su medida sólo queda creerle al veredicto
+    if nombre and nombre != m.principal:
+        return (
+            f"se midió con {nombre.upper()} y hoy proyecto.yaml pide {str(m.principal).upper()}; "
+            "hay que entrenar otra vez"
+        )
+    if m.aceptable is None:
+        return "proyecto.yaml no dice desde qué valor es aceptable (metrica.aceptable)"
+    if resultados is None:
+        carpeta = p.carpeta_reporte("entrenamiento", str(ficha.get("version")))
+        resultados = salida.leer_json(carpeta / "resultados.json") or {}
+    antes, valor = (resultados.get("metrica") or {}).get("aceptable"), _numero(medido.get("valor"))
+    era = ""
+    if antes is not None and antes != m.aceptable:
+        era = f"cuando se entrenó, lo aceptable era {metricas.texto(m.principal, antes)}"
+    if not apto:
+        motivos = resultados.get("motivos") or ["no cumplía al entrenarlo"]
+        partes = [motivos[0].rstrip(".")]
+        if era:
+            partes.append(f"{era}; hoy es {metricas.texto(m.principal, m.aceptable)}")
+            if metricas.cumple(m.principal, valor, m.aceptable):
+                partes.append("cambiarlo después no lo vuelve apto: lo decide quien aprueba")
+        return "; ".join(partes)
+
+    veredicto, motivos = juzgar(p, valor, medido.get("linea_base"))
+    if veredicto == "apto":
+        return ""
+    por_que = motivos[0].rstrip(".")
+    if era and not metricas.cumple(m.principal, valor, m.aceptable):
+        por_que += f"; {era}"
+    return por_que
+
+
+def _numero(valor: float | None) -> float:
+    return math.nan if valor is None else float(valor)
+
+
 def _registro(
-    ficha: dict[str, Any], anterior: dict[str, Any] | None, aprobacion: dict[str, str]
+    p: Proyecto,
+    ficha: dict[str, Any],
+    anterior: dict[str, Any] | None,
+    aprobacion: dict[str, str],
 ) -> dict[str, Any]:
     """Contenido de ``campeon.yaml``."""
     return {
@@ -55,7 +110,8 @@ def _registro(
         "candidato": ficha.get("candidato"),
         "entrenado_hasta": ficha.get("entrenado_hasta"),
         "metrica": ficha.get("metrica") or {},
-        "veredicto": ficha.get("veredicto"),
+        "veredicto": "no_apto" if por_que_no_cumple(p, ficha) else "apto",
+        "datos_simulados": bool(ficha.get("datos_simulados")),
         "aprobacion": aprobacion,
         "anterior": (anterior or {}).get("version"),
     }
@@ -72,7 +128,7 @@ def _instalar(
     """
     with candado.tomar(p.estado / "candado", f"el cambio al modelo {version}"):
         anterior = campeon.leer(p)
-        registro = _registro(leer_ficha(origen), anterior, aprobacion)
+        registro = _registro(p, leer_ficha(origen), anterior, aprobacion)
         destino = p.ruta("modelos", campeon.CARPETA)
         nueva, vieja = (destino.with_name(f".{campeon.CARPETA}.{x}") for x in ("nuevo", "viejo"))
         escrita = campeon.ruta(p)
@@ -145,17 +201,28 @@ def _anotar_historial(p: Proyecto, registro: dict[str, Any]) -> None:
     salida.escribir_texto(ruta, texto)
 
 
+def _exigir_que_no_sea_de_practica(ficha: dict[str, Any]) -> None:
+    if ficha.get("datos_simulados") and metodo_configurado() != "simulado":
+        raise ErrorAprobacion(
+            f"El modelo {ficha['version']} se entrenó con datos inventados: sólo sirve para "
+            "practicar.",
+            "Extrae con tu SAS (mlsas extraer), entrena otra vez y propón ese modelo.",
+        )
+
+
 def _exigir_evidencia(p: Proyecto, version: str, motivo: str) -> tuple[dict[str, Any], Path]:
     """Comprueba que haya con qué decidir. Devuelve la ficha del candidato y su carpeta."""
     _, ficha, carpeta = campeon.abrir_candidato(p, version)
-    if ficha.get("veredicto") != "apto" and not motivo.strip():
+    _exigir_que_no_sea_de_practica(ficha)
+    por_que = por_que_no_cumple(p, ficha)
+    if por_que and not motivo.strip():
         raise ErrorAprobacion(
-            f"El candidato {version} no cumple lo acordado en proyecto.yaml.",
+            f"El candidato {version} no cumple lo acordado en proyecto.yaml: {por_que}.",
             "Lee su reporte. Si quien aprueba decide usarlo de todos modos, que escriba por qué: "
             '--motivo "..."',
         )
     actual = campeon.leer(p)
-    if actual is None:
+    if actual is None or not campeon.hay_rival(actual, ficha):
         return ficha, carpeta
     if actual["version"] == version:
         raise ErrorModelo(f"El modelo {version} ya está en producción.")
@@ -212,8 +279,27 @@ def regresar(p: Proyecto, aprobado_por: str, motivo: str) -> dict[str, Any]:
             f"Aquí no está la copia del modelo anterior ({version}).",
             "Si el cambio se hizo con un pull request, ábrelo en GitHub y usa el botón Revert.",
         )
-    campeon.abrir_guardado(guardado, str(version))
+    _, ficha, _ = campeon.abrir_guardado(guardado, str(version))
+    _exigir_que_no_sea_de_practica(ficha)
     return _instalar(p, str(version), guardado, _aprobacion(aprobado_por, "mlsas promover", motivo))
+
+
+def por_rehacer(p: Proyecto, ficha: dict[str, Any]) -> str:
+    """Qué hacer si lo último que se entregó es de otro modelo. Vacío si no hace falta."""
+    for ruta in sorted(p.ruta("datos", "salida").glob("*/manifiesto.json"), reverse=True):
+        entregado = salida.leer_json(ruta) or {}
+        if not entregado.get("modelo") or entregado.get("caso") != p.nombre:
+            continue
+        de_practica = bool(entregado.get("datos_simulados"))
+        if entregado["modelo"] == ficha["version"] or de_practica != ficha["datos_simulados"]:
+            return ""
+        corte = entregado.get("corte") or ruta.parent.name
+        return (
+            f"Las predicciones ya entregadas del corte {corte} siguen siendo del modelo "
+            f"{entregado['modelo']}. Para rehacerlas y entregarlas otra vez con éste: "
+            f"mlsas correr --corte {corte} --forzar"
+        )
+    return ""
 
 
 def _aprobacion(por: str, medio: str, motivo: str) -> dict[str, str]:
@@ -243,11 +329,13 @@ def _git(p: Proyecto, *argumentos: str, permitir_error: bool = False, que_hacer:
     except FileNotFoundError as error:
         if permitir_error:
             return ""
-        raise ErrorMLSAS("No encuentro git.", "Instálalo desde https://git-scm.com") from error
+        raise ErrorConfiguracion(
+            "No encuentro git.", que_hacer or "Instálalo desde https://git-scm.com"
+        ) from error
     confiar = re.search(r"git config --global --add safe\.directory .+", r.stderr)
     if r.returncode and confiar:
         # Aun con permitir_error: si no, una propuesta sin aprobar pasaría por aprobada.
-        raise ErrorMLSAS(
+        raise ErrorConfiguracion(
             "git no abre este proyecto porque la carpeta es de otro usuario (pasa en carpetas de "
             "red y en tareas programadas con otra cuenta).",
             f"Si confías en ella, ejecuta una vez, con la misma cuenta: {confiar[0].strip()}",
@@ -289,6 +377,73 @@ def propuestas(p: Proyecto) -> list[str]:
     ramas = _git(p, "for-each-ref", *formato, permitir_error=True).splitlines()
     versiones = {x.partition(f"/{PREFIJO_RAMA}")[2] for x in ramas}
     return sorted(versiones - {""}, reverse=True)
+
+
+def estuvieron_en_uso(p: Proyecto, actual: dict[str, Any] | None) -> set[str]:
+    """Versiones que ya estuvieron en uso, con el modelo actual entre ellas.
+
+    El historial no basta: un Revert de GitHub también le quita el renglón. Los commits de
+    ``campeon.yaml`` lo recuerdan, aunque la rama ya no exista o se haya unido con squash.
+    """
+    orden = ("log", "-p", "--no-color", "--no-ext-diff", "--format=")
+    cambios = _git(p, *orden, "--", f"modelos/{campeon.ARCHIVO}", permitir_error=True)
+    versiones = set(re.findall(r"^\+version: *['\"]?([^\s'\"]+)", cambios, re.MULTILINE))
+    if actual is None:  # sin git, borrar campeon.yaml es la forma de aprobar otra vez el mismo
+        return versiones
+    versiones |= {str(actual["version"]), str(actual.get("anterior") or "")}
+    historial = p.ruta("modelos", "historial.md")
+    if historial.is_file():
+        texto = historial.read_text(encoding="utf-8-sig", errors="replace")
+        versiones |= set(re.findall(r"^\|[^|]*\| *([^\s|]+)", texto, re.MULTILINE))
+    return versiones - {""}
+
+
+def es_de_practica(p: Proyecto, version: str) -> bool:
+    """¿Esa propuesta se entrenó con datos inventados? Si no está en este equipo, mira su rama."""
+    ficha = campeon.ficha_candidato(p, version)
+    for donde in () if ficha else _donde_esta(p, version):
+        texto = _git(p, "show", f"{donde}:./modelos/{campeon.ARCHIVO}", permitir_error=True)
+        if "datos_simulados: true" in texto.splitlines():
+            return True
+    return bool(ficha.get("datos_simulados"))
+
+
+def _donde_esta(p: Proyecto, version: str) -> list[str]:
+    """Las referencias de la rama de una propuesta: aquí, en el servidor o en los dos."""
+    rama = f"{PREFIJO_RAMA}{version}"
+    buscadas = (f"refs/heads/{rama}", f"refs/remotes/origin/{rama}")
+    return _git(
+        p, "for-each-ref", "--format=%(refname)", *buscadas, permitir_error=True
+    ).splitlines()
+
+
+def como_descartar(p: Proyecto, version: str) -> str:
+    """Lo que borra la rama de una propuesta en todos los lugares donde esté."""
+    rama = f"{PREFIJO_RAMA}{version}"
+    refs = _donde_esta(p, version)
+    ordenes = [f"git branch -D {rama}"]
+    if f"refs/remotes/origin/{rama}" in refs:
+        ordenes.append(f"git push origin --delete {rama}")
+        if f"refs/heads/{rama}" not in refs:
+            del ordenes[0]
+    return "   y   ".join(ordenes)
+
+
+def como_aprobar(p: Proyecto, version: str) -> str:
+    """El comando de quien aprueba, completo: copiado tal cual tiene que funcionar."""
+    ficha = campeon.ficha_candidato(p, version)
+    pide_motivo = bool(ficha and por_que_no_cumple(p, ficha))
+    if campeon.hay_rival(campeon.leer(p), ficha):
+        comparado = p.carpeta_reporte("comparacion", version) / "comparacion.json"
+        contra = salida.leer_json(comparado) or {}
+        pide_motivo = pide_motivo or contra.get("recomendacion") != "cambiar"
+    motivo = ' --motivo "..."' if pide_motivo else ""
+    return f'mlsas promover {version} --aprobado-por "Su Nombre"{motivo}'
+
+
+def tiene_servidor(p: Proyecto) -> bool:
+    """¿Hay a dónde subir una rama? Sin eso no existe el pull request."""
+    return bool(_git(p, "remote", "get-url", "origin", permitir_error=True))
 
 
 def exigir_aprobado(p: Proyecto) -> None:
@@ -335,23 +490,22 @@ def proponer(
     El cambio se arma en una copia temporal del repositorio. Tu carpeta, tu rama y lo que tengas
     sin guardar no se tocan, ni siquiera si algo falla a la mitad.
     """
-    _git(p, "--version")
+    sin_pr = f"aprueba sin pull request: {como_aprobar(p, version)}"
+    _git(p, "--version", que_hacer=f"Instálalo desde https://git-scm.com, o {sin_pr}")
     if not _git(p, "rev-parse", "--is-inside-work-tree", permitir_error=True):
-        raise ErrorMLSAS(
-            "El proyecto no está en git.",
-            "Ejecuta git init, o aprueba sin pull request: "
-            'mlsas promover VERSION --aprobado-por "Nombre"',
-        )
+        raise ErrorConfiguracion("El proyecto no está en git.", f"Ejecuta git init, o {sin_pr}")
     ficha, candidato = _exigir_evidencia(p, version, motivo)
     if not _git(p, "rev-parse", "--verify", "HEAD:./proyecto.yaml", permitir_error=True):
-        raise ErrorMLSAS(
+        raise ErrorConfiguracion(
             "El proyecto todavía no está guardado en git.",
             'Haz el primer commit: git add -A   y luego git commit -m "Proyecto inicial"',
         )
     origen = _git(p, "branch", "--show-current")
     if not origen or origen.startswith(PREFIJO_RAMA):
         donde = f"en la propuesta '{origen}'" if origen else "en un commit suelto, no en una rama"
-        raise ErrorMLSAS(f"Estás parado {donde}.", "Vuelve a la rama principal: git switch main")
+        raise ErrorConfiguracion(
+            f"Estás parado {donde}.", "Vuelve a la rama principal: git switch main"
+        )
     peso = (candidato / MODELO).stat().st_size
     if peso > _MAXIMO_GITHUB:
         raise ErrorMLSAS(
@@ -360,21 +514,23 @@ def proponer(
         )
     rutas = [f"modelos/{x}" for x in (campeon.CARPETA, campeon.ARCHIVO, "historial.md")]
     if _git(p, "status", "--porcelain", "--", *rutas):
-        raise ErrorMLSAS(
+        raise ErrorConfiguracion(
             "Hay cambios sin guardar en el modelo en producción (modelos/campeon).",
             "Haz un commit con ellos, o descártalos con git, antes de proponer otro modelo.",
         )
     subir = subir or abrir_pr
-    if subir and not _git(p, "remote", "get-url", "origin", permitir_error=True):
-        raise ErrorMLSAS(
+    if subir and not tiene_servidor(p):
+        raise ErrorConfiguracion(
             "El repositorio no tiene un servidor al cual subir la rama.",
             "Agrégalo con: git remote add origin DIRECCION   o propón sin --subir ni --pr.",
         )
     rama = f"{PREFIJO_RAMA}{version}"
     if _git(p, "rev-parse", "--verify", f"refs/heads/{rama}", permitir_error=True):
-        raise ErrorMLSAS(f"Ya existe la rama {rama}.", f"Revísala, o bórrala: git branch -D {rama}")
+        raise ErrorConfiguracion(
+            f"Ya existe la rama {rama}.", f"Revísala, o bórrala: git branch -D {rama}"
+        )
 
-    registro = _registro(ficha, campeon.leer(p), _aprobacion("", POR_PULL_REQUEST, motivo))
+    registro = _registro(p, ficha, campeon.leer(p), _aprobacion("", POR_PULL_REQUEST, motivo))
     _crear_rama(p, rama, version, candidato, registro, rutas)
 
     descripcion = p.estado / "propuestas" / f"{version}.md"
@@ -469,6 +625,9 @@ def _cuerpo(p: Proyecto, version: str, motivo: str) -> str:
             partes.append(re.sub(r"^# ", "## ", texto, flags=re.MULTILINE))
     if motivo:
         partes.insert(0, f"**Motivo:** {motivo}")
+    if por_que := por_que_no_cumple(p, campeon.ficha_candidato(p, version)):
+        # El reporte se escribió al entrenar: si lo acordado cambió, ahí todavía dice que cumple.
+        partes.insert(0, f"**Ojo: hoy no cumple lo acordado en proyecto.yaml:** {por_que}.")
     partes.append(
         "## Antes de aprobar\n\n"
         "- [ ] El resultado tiene sentido para el negocio, no sólo en el promedio.\n"

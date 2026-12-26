@@ -11,8 +11,9 @@ y dónde quedan los datos:
 Aquí sólo se escriben archivos del proyecto. Registrar la tarea, construir la imagen o publicar lo
 decide una persona.
 
-``despliegue/generados.json`` guarda la huella de lo que se escribió. Con eso, repetir el comando
-actualiza lo que sigue igual y respeta lo que alguien cambió.
+``generados.json``, en la carpeta de cada destino, guarda la huella de lo que se escribió. Con eso,
+repetir el comando actualiza lo que sigue igual y respeta lo que alguien cambió. El de ``pc`` no va
+a git: esos archivos llevan rutas de un solo equipo.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -37,8 +38,9 @@ from .salida import Hallazgo
 from .sas.sesion import metodo_configurado
 
 DESTINOS = ("pc", "docker", "posit", "actions")
-REGISTRO = "despliegue/generados.json"
+REGISTRO = "generados.json"
 PUBLICAR = "despliegue/posit/publicar"
+FLUJO = ".github/workflows/mlsas-correr.yml"
 REQUISITOS = "requisitos.txt"
 _HORA, _MINUTO = 6, 37
 _MARCADOR = re.compile(r"\{\{(\w+)\}\}")
@@ -70,6 +72,8 @@ def preparar(p: Proyecto, destino: str, forzar: bool = False, simular: bool = Fa
     _escribir(p, r, _archivos(p, destino), forzar)
     if destino == "posit":
         _armar_publicacion(p, r)
+    if destino == "actions" and FLUJO not in r.respetados:
+        r.avisos.append(_hora_de_actions())
     r.siguientes = _SIGUIENTES[destino](p)
     return r
 
@@ -87,7 +91,8 @@ def revisar(p: Proyecto, destino: str) -> list[Hallazgo]:
     h = [x for x in config.revisar(p) if x.gravedad == "error"]
     try:
         promocion.exigir_aprobado(p)
-        campeon.cargar(p)
+        _, ficha = campeon.cargar(p)
+        campeon.exigir_misma_fuente(ficha, metodo_configurado() == "simulado")
     except ErrorMLSAS as error:
         h.append(Hallazgo("error", "modelo", error.mensaje, error.que_hacer))
     if destino == "pc" and sys.platform == "win32" and re.search(r"[\[\]]", str(p.raiz)):
@@ -101,6 +106,7 @@ def revisar(p: Proyecto, destino: str) -> list[Hallazgo]:
             )
         )
     h += _revisar_git(p, destino)
+    h += _revisar_otros(p, destino)
     h += _revisar_sas(destino)
     if destino == "posit" and not p.produccion.tabla_sas:
         h.append(
@@ -117,7 +123,7 @@ def revisar(p: Proyecto, destino: str) -> list[Hallazgo]:
                 "aviso",
                 "avisos",
                 "aquí no están AVISO_WEBHOOK ni AVISO_CORREO: si falla, el kit no le avisa a nadie",
-                "Ponlos donde va a correr, y prueba que el aviso llegue.",
+                "Ponlos donde va a correr, y pruébalos ahí con: mlsas diagnostico --aviso",
             )
         )
     if not any(p.ruta("reportes", "corridas").glob("*/corrida.json")):
@@ -187,16 +193,48 @@ def _git(p: Proyecto, *argumentos: str) -> str | None:
     return None if r.returncode else r.stdout.strip()
 
 
+def _revisar_otros(p: Proyecto, destino: str) -> list[Hallazgo]:
+    """Dos destinos programados harían dos veces el mismo corte."""
+    marcas = {x: p.ruta("despliegue", x, REGISTRO) for x in DESTINOS if x != destino}
+    if "actions" in marcas:
+        marcas["actions"] = p.ruta(FLUJO)  # sin él, los otros flujos no tienen horario
+    otros = [x for x, marca in marcas.items() if marca.is_file()]
+    if not otros:
+        return []
+    tabla = p.produccion.tabla_sas
+    publican = f"publican en la misma tabla ({tabla}) y " if tabla else ""
+    apagar = (
+        " El de actions se enciende solo cuando sus archivos llegan a la rama principal, y se "
+        "apaga en GitHub: Actions > mlsas correr > Disable workflow."
+    )
+    return [
+        Hallazgo(
+            "aviso",
+            "otro destino",
+            f"también hay archivos para {', '.join(otros)}: si corre más de uno, {publican}los "
+            "avisos llegan repetidos",
+            "Deja programado sólo uno, y quita la tarea o el horario de lo demás."
+            + (apagar if "actions" in otros else ""),
+        )
+    ]
+
+
 def _revisar_sas(destino: str) -> list[Hallazgo]:
     """Fuera de esta PC sólo sirve IOM, con el servidor y la clave escritos en el destino."""
     metodo = metodo_configurado()
     if metodo == "simulado":
+        para_que = (
+            "allá no va a estar la base de práctica y la corrida fallaría"
+            if destino == "posit"
+            else "sirve para practicar el despliegue, no para decidir nada"
+        )
         return [
             Hallazgo(
                 "aviso",
                 "SAS_METODO",
-                "vale 'simulado': sirve para practicar, no se conecta a SAS",
-                "Antes de usarlo de verdad, pon tu servidor en .env y pruébalo: mlsas diagnostico",
+                f"vale 'simulado': {para_que}",
+                "Para usarlo de verdad, conecta tu SAS en .env, extrae, entrena y que una persona "
+                "apruebe ese modelo.",
             )
         ]
     if destino == "pc":
@@ -315,14 +353,35 @@ def _horario_utc() -> dict[str, str]:
     """La hora de la mañana en este equipo, escrita como la pide GitHub: en UTC."""
     ahora = datetime.now().astimezone()
     adelanto = ahora.utcoffset() or timedelta()
+    zona = str(timezone(adelanto))  # "UTC-06:00": en Windows el nombre cambia con el idioma
     lunes = datetime(2024, 1, 1, _HORA, _MINUTO) - adelanto
     primero = lunes.isoweekday() % 7  # cron: 0 es domingo
     dias = ",".join(str((primero + i) % 7) for i in range(5))
     dias = f"{primero}-{primero + 4}" if primero <= 2 else dias
     return {
-        "hora_local": f"{_HORA:02d}:{_MINUTO:02d} de tu equipo",
+        "hora": f"{_HORA:02d}:{_MINUTO:02d}",
+        "zona": zona,
         "cron": f"{lunes.minute} {lunes.hour} * * {dias}",
     }
+
+
+def _hora_de_actions() -> Hallazgo:
+    """El cron va en UTC: leyéndolo, nadie nota que no es la hora que quería."""
+    h = _horario_utc()
+    queda = (
+        f"lunes a viernes a las {h['hora']} de este equipo ({h['zona']}); en el archivo, en UTC: "
+        f"{h['cron']}"
+    )
+    if h["zona"] == "UTC":
+        return Hallazgo(
+            "aviso",
+            "horario",
+            f"{queda}. Casi todo contenedor o servidor está en UTC: puede que ésa no sea tu hora",
+            f"Repite el comando en tu PC, o cambia cron en {FLUJO}.",
+        )
+    return Hallazgo(
+        "ok", "horario", queda, f"Si no es la hora que quieres, cambia cron en {FLUJO}."
+    )
 
 
 # --- escribir sin pisar lo ajeno --------------------------------------------------------------
@@ -334,11 +393,10 @@ def _huella(datos: bytes) -> str:
 
 
 def _escribir(p: Proyecto, r: Resultado, archivos: dict[str, bytes], forzar: bool) -> None:
-    registro = p.ruta(REGISTRO)
-    todos: dict[str, dict[str, str]] = (
+    registro = p.ruta("despliegue", r.destino, REGISTRO)
+    antes: dict[str, str] = (
         json.loads(registro.read_text(encoding="utf-8")) if registro.is_file() else {}
     )
-    antes = todos.get(r.destino, {})
     ahora = {}
     actuales = {x: _huella(p.ruta(x).read_bytes()) for x in archivos if p.ruta(x).is_file()}
     cambiados = {x for x, h in actuales.items() if h not in (_huella(archivos[x]), antes.get(x))}
@@ -371,7 +429,7 @@ def _escribir(p: Proyecto, r: Resultado, archivos: dict[str, bytes], forzar: boo
             if not r.simulado:
                 ruta.unlink()
     if not r.simulado:
-        salida.volcar_json(todos | {r.destino: ahora}, registro)
+        salida.volcar_json(ahora, registro)
 
 
 def _guardar(ruta: Path, datos: bytes) -> None:
@@ -439,11 +497,21 @@ def _manifiesto(archivos: dict[str, bytes]) -> bytes:
 
 
 def _siguientes_pc(p: Proyecto) -> list[str]:
+    hora = f"{_HORA:02d}:{_MINUTO:02d}"
+    antes = [
+        "Estos archivos llevan las rutas de este equipo: si va a correr en otro, repite el comando "
+        "allá. No los subas a git",
+        "Acuerda la hora con quien usa el resultado: antes de que lo necesite, y después de que "
+        f"estén listos los datos. {hora} es sólo un punto de partida",
+    ]
     if sys.platform == "win32":
         ps = "powershell -ExecutionPolicy Bypass -File despliegue\\pc\\"
         return [
+            *antes,
+            "¿Tu sesión de Windows queda abierta a esa hora? Bloqueada sirve. Si la cierras, "
+            "registra la tarea con -SinSesion",
             f"Pruébalo a mano:           {ps}ejecutar.ps1",
-            f"Registra la tarea:         {ps}registrar-tarea.ps1",
+            f"Registra la tarea:         {ps}registrar-tarea.ps1 -Hora {hora}",
             f'Córrela sin esperar:       schtasks /Run /TN "mlsas\\{p.nombre}"',
             f"Mira qué pasó:             {ps}estado-tarea.ps1",
         ]
@@ -451,12 +519,16 @@ def _siguientes_pc(p: Proyecto) -> list[str]:
     if sys.platform == "darwin":
         archivo = f"mlsas.{p.nombre}.plist"
         return [
+            *antes,
+            f"Si es otra hora:   cambia Hour y Minute de los cinco días en despliegue/pc/{archivo}",
             probar,
             f"Copia el horario:  cp despliegue/pc/{archivo} ~/Library/LaunchAgents/",
             f"Actívalo:          launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{archivo}",
         ]
     unidad = f"mlsas-{p.nombre}"
     return [
+        *antes,
+        f"Si es otra hora:   cambia OnCalendar en despliegue/pc/{unidad}.timer",
         probar,
         "Copia el horario:  mkdir -p ~/.config/systemd/user && "
         f"cp despliegue/pc/{unidad}.* ~/.config/systemd/user/",
@@ -468,12 +540,25 @@ def _siguientes_pc(p: Proyecto) -> list[str]:
 
 def _siguientes_docker(_: Proyecto) -> list[str]:
     dc = "docker compose -f despliegue/docker/compose.yaml"
+    clave = "despliegue/docker/claves/sas_clave.txt"
+    if metodo_configurado() == "simulado":
+        antes = [
+            f"Crea {clave} con cualquier texto: para practicar no hay clave, pero Compose lo pide",
+            "Copia la base de práctica a donde la ve el contenedor, porque no va en la imagen: "
+            "skill ml-desplegar, references/docker.md",
+        ]
+    else:
+        antes = [
+            f"La persona escribe la clave de SAS en {clave}; no va a git",
+            "Servidor, usuario y avisos se leen de .env: pon SAS_METODO=iom, SAS_HOST y "
+            "SAS_USUARIO",
+        ]
     return [
-        "La persona escribe la clave de SAS en despliegue/docker/claves/sas_clave.txt; no va a git",
-        "Servidor, usuario y avisos se leen de .env: pon SAS_METODO=iom, SAS_HOST y SAS_USUARIO",
+        *antes,
         f"Construye:   {dc} build correr",
         f"Pruébalo:    {dc} run --rm correr; el código de salida es el de mlsas correr",
-        f"Prográmalo en el servidor, de lunes a viernes:  {dc} run --rm -T correr",
+        "Prográmalo en el servidor, de lunes a viernes:  "
+        f"{dc} run --rm -T correr correr --programada",
     ]
 
 
@@ -498,9 +583,11 @@ def _siguientes_actions(_: Proyecto) -> list[str]:
         "Instala un runner dentro de la red de SAS, con la etiqueta 'sas': "
         "Settings > Actions > Runners > New self-hosted runner",
         "En Settings > Secrets and variables > Actions crea las variables MLSAS_TRABAJO, SAS_HOST "
-        "y SAS_USUARIO, y el secreto SAS_CLAVE",
-        'Sube los archivos:  git add .github despliegue && git commit -m "Programa la corrida" '
-        "&& git push",
+        "y SAS_USUARIO, y el secreto SAS_CLAVE. Tu .env no llega al runner: si quieres avisos, "
+        "crea ahí también los suyos",
+        "Al final sube los archivos: en cuanto llegan a la rama principal, el horario se enciende "
+        'solo.  git add .github despliegue/actions   luego  git commit -m "Programa la corrida"   '
+        "y  git push",
         "Pruébalo en la pestaña Actions: 'mlsas correr' > Run workflow",
     ]
 

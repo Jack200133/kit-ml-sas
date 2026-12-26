@@ -40,6 +40,29 @@ def test_paso(tmp_path):
     assert evaluados == [6, 3, 0]
 
 
+def test_un_corte_sin_nada_que_medir_se_salta(tmp_path):
+    """Si cierran los domingos, entrenar una regresión por día fallaba de lunes a miércoles."""
+    diaria = {"frecuencia": "diaria"}
+    p = _proyecto(_yaml_clientes("regresion"), tmp_path, datos=diaria)
+    lunes = p.periodo("2026-06-15")
+    abiertos = {lunes.mas(-n) for n in range(60) if n % 7 != 1}
+    cortes = validacion.cortes(p, lunes, abiertos)
+    assert [str(c.periodos[0]) for c in cortes] == ["2026-06-12", "2026-06-13", "2026-06-15"]
+    assert [str(c.origen) for c in cortes] == ["2026-06-11", "2026-06-12", "2026-06-14"]
+    # Cuando no alcanza la historia, se dice igual que siempre.
+    with pytest.raises(ErrorDatos, match="hacen falta"):
+        validacion.exigir_historia(p, [lunes], validacion.cortes(p, lunes, {lunes}))
+    # En pronóstico basta con que se venda algún día de los que se evalúan.
+    for horizonte, evaluados in (
+        (1, ["06-12", "06-13", "06-15"]),
+        (7, ["06-01", "06-08", "06-15"]),
+    ):
+        otra = {"horizonte": horizonte, "paso": None}
+        p = _proyecto(_yaml_demanda(), tmp_path, datos=diaria, validacion=otra)
+        cortes = validacion.cortes(p, lunes, abiertos)
+        assert [str(c.periodos[-1])[5:] for c in cortes] == evaluados
+
+
 @pytest.mark.parametrize(("maduracion", "hueco"), [(0, 1), (1, 1), (3, 3)])
 def test_fuera_de_tiempo_respeta_la_maduracion(tmp_path, maduracion, hueco):
     p = _proyecto(_yaml_clientes("clasificacion"), tmp_path, datos={"maduracion": maduracion})

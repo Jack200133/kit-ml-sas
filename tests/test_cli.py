@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mlsas import candado, cli, config, correr, reentrenamiento
+from mlsas import campeon, candado, cli, config, correr, promocion, reentrenamiento
 from mlsas.errores import ErrorDatos
 
 
@@ -71,6 +71,14 @@ def test_con_json_hay_un_solo_objeto(con_modelo, sas_falso, mlsas, orden, codigo
         assert r["error"] in avance
 
 
+def test_modelos_muestra_validacion_antes_que_prueba(con_modelo, mlsas):
+    p = con_modelo("regresion")
+    codigo, texto, _ = mlsas("modelos", "--proyecto", str(p.raiz))
+    encabezado = next(x for x in texto.splitlines() if x.startswith("| candidato"))
+    assert codigo == 0 and encabezado.index("validación") < encabezado.index("prueba")
+    assert "sin dato" not in texto
+
+
 def test_correr_respeta_sus_opciones(con_modelo, sas_falso, mlsas):
     p = con_modelo("regresion", produccion={"tabla_sas": "TRABAJO.PRED"})
     orden = ["correr", "--corte", "2025-06", "--proyecto", str(p.raiz), "--forzar"]
@@ -83,6 +91,9 @@ def test_correr_respeta_sus_opciones(con_modelo, sas_falso, mlsas):
         sas_falso.llamadas.clear()
         assert mlsas(*orden, *opciones)[0] == 0
         assert sas_falso.llamadas == pasos
+    marca = p.estado / "programada.json"
+    assert not marca.exists()  # las corridas a mano no cuentan
+    assert mlsas(*orden, "--programada")[0] == 0 and marca.is_file()
 
 
 def test_lo_que_alguien_debe_mirar_sale_con_3(con_modelo, mlsas, monkeypatch):
@@ -100,6 +111,40 @@ def test_lo_que_alguien_debe_mirar_sale_con_3(con_modelo, mlsas, monkeypatch):
     assert codigo == 3 and "Decide." in texto
 
 
+def test_comparar_sin_modelo_en_uso_no_es_un_error(crear_proyecto, mlsas):
+    p = crear_proyecto("regresion")
+    codigo, texto, avance = mlsas("comparar", "--proyecto", str(p.raiz))
+    assert codigo == 4 and "Todavía no hay un modelo en producción" in texto
+    assert "ERROR" not in avance
+
+
+def test_lo_que_solo_hay_que_esperar_no_se_llama_error(con_modelo, mlsas):
+    p = con_modelo("regresion")
+    codigo, _, avance = mlsas("predecir", "--corte", "2020-01", "--proyecto", str(p.raiz))
+    assert codigo == 4 and avance.startswith("TODAVÍA NO: ")
+
+
+def test_caso_dice_que_falta_confirmar(crear_proyecto, mlsas):
+    p = crear_proyecto("regresion", caso={"duenos": {"aprueba": "PROVISIONAL: Ana"}})
+    codigo, texto, _ = mlsas("caso", "--proyecto", str(p.raiz))
+    assert codigo == 0 and "caso.duenos.aprueba" in texto and "es PROVISIONAL" in texto
+
+
+def test_sin_servidor_de_git_proponer_dice_quien_y_como(crear_proyecto, mlsas, monkeypatch):
+    """«Sube la rama y abre el pull request» no le sirve a quien no usa GitHub."""
+    p = crear_proyecto("regresion")
+    hecho = {"rama": "modelo/v1", "base": "main", "pull_request": "", "subida": False}
+    monkeypatch.setattr(
+        promocion, "proponer", lambda *_: hecho | {"descripcion": ".mlsas/propuestas/v1.md"}
+    )
+    orden = ("proponer", "v1", "--proyecto", str(p.raiz))
+    texto = mlsas(*orden)[1]
+    assert "mlsas promover v1 --aprobado-por" in texto and "git push" not in texto
+    monkeypatch.setattr(promocion, "tiene_servidor", lambda _: True)
+    texto = mlsas(*orden)[1]
+    assert "git push -u origin modelo/v1" in texto and "promover" not in texto
+
+
 def test_entrenar_dice_que_sigue(crear_proyecto, mlsas):
     p = crear_proyecto("regresion", modelo={"candidatos": ["lineal"]})
     orden = ["entrenar", "--proyecto", str(p.raiz), "--json"]
@@ -110,6 +155,19 @@ def test_entrenar_dice_que_sigue(crear_proyecto, mlsas):
     assert r["siguiente"].endswith(f"mlsas comparar {r['version']}")
     codigo, texto, avance = mlsas("comparar", *orden[1:3])
     assert codigo in (0, 3) and "1 de " in avance
+    # Si el que está en uso era de práctica, no hay con quién comparar al que aprendió de SAS.
+    campeon.escribir(p, campeon.leer(p) | {"datos_simulados": True})
+    codigo, texto, _ = mlsas("comparar", *orden[1:3])
+    assert codigo == 4 and "es de práctica" in texto
+    assert texto.strip().endswith(f"mlsas proponer {r['version']}")
+    assert mlsas("comparar", "no-existe", *orden[1:3])[0] == 1
+
+
+def test_un_metodo_mal_escrito_es_algo_por_corregir(crear_proyecto, mlsas, monkeypatch):
+    monkeypatch.setenv("SAS_METODO", "simulada")
+    p = crear_proyecto("regresion")
+    codigo, _, avance = mlsas("sas", "librerias", "--proyecto", str(p.raiz))
+    assert codigo == 2 and "'simulada'" in avance and ".env" in avance
 
 
 @pytest.mark.parametrize("orden", ["entrnar", "entrenar --corte", "proponer", "", "sas porbar"])

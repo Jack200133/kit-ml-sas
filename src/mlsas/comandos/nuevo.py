@@ -15,8 +15,8 @@ Crea la carpeta de un proyecto, o completa la que ya tienes sin tocar tus archiv
   mlsas nuevo . --tipo clasificacion          (en la carpeta actual)
 
 Tipos:
-  pronostico      cuánto habrá en los próximos períodos: ventas por semana
-  regresion       cuánto vale algo de cada caso: el gasto de un cliente
+  pronostico      cuánto habrá en los próximos períodos, si ya hay historia: ventas por semana
+  regresion       cuánto vale algo que no tiene su propia historia: lo que venderá una tienda nueva
   clasificacion   qué tan probable es que algo ocurra: que un cliente cancele
 
 Termina con código 3 si algo necesita que lo mires, como un .gitignore que no protege las claves.

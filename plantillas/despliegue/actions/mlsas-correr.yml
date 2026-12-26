@@ -9,8 +9,9 @@ name: mlsas correr
 
 on:
   schedule:
-    # {{hora_local}}, de lunes a viernes, escrita en UTC. Un minuto poco común: al
-    # comienzo de cada hora GitHub atrasa corridas, o las descarta.
+    # {{hora}} ({{zona}}), de lunes a viernes, escrita en UTC. En github.com puedes escribirla
+    # en tu hora si agregas debajo de cron, por ejemplo:  timezone: America/Mexico_City
+    # Un minuto poco común: al comienzo de cada hora GitHub atrasa corridas, o las descarta.
     - cron: "{{cron}}"
   workflow_dispatch:
 
@@ -47,6 +48,12 @@ jobs:
           SAS_LIB_TRABAJO: ${{ vars.SAS_LIB_TRABAJO }}
           AVISO_CUANDO: ${{ vars.AVISO_CUANDO }}
           AVISO_WEBHOOK: ${{ secrets.AVISO_WEBHOOK }}
+          AVISO_CORREO: ${{ vars.AVISO_CORREO }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PUERTO: ${{ vars.SMTP_PUERTO }}
+          SMTP_USUARIO: ${{ vars.SMTP_USUARIO }}
+          SMTP_CLAVE: ${{ secrets.SMTP_CLAVE }}
+          SMTP_DE: ${{ vars.SMTP_DE }}
         run: python despliegue/actions/en_runner.py correr
 
   avisar:

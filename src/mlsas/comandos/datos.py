@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..errores import SALIDA_CONFIGURACION
+from ..errores import SALIDA_CONFIGURACION, ErrorConfiguracion
 from .comun import anotar, cargar, emitir, grupo, nuevo
 
 
@@ -39,6 +39,11 @@ def agregar(sub: Any) -> None:
     _elegir(c)
     c.add_argument(
         "--periodos", type=int, default=12, metavar="N", help="cuántos mostrar (por defecto, 12)"
+    )
+    c.add_argument(
+        "--columna",
+        metavar="NOMBRE",
+        help="sólo esa columna, período por período: desde cuándo cambió",
     )
     c = nuevo(hijos, "cortes", _cortes, "Lista los cortes ya extraídos")
     c.add_argument("--conjunto", help="sólo ese conjunto")
@@ -117,7 +122,12 @@ def _validar(args: argparse.Namespace) -> int:
     hallazgos += extraccion.revisar_programas(p, base.conjunto, base.manifiesto)
     malo = salida.hay_errores(hallazgos)
     de_la_extraccion = base.manifiesto.get("avisos", [])
-    texto = [f"Base '{base.conjunto}', corte {base.corte}: {len(base.df):,} filas."]
+    # Si el último intento de extraer falló, sigue aquí la base anterior: la fecha lo delata.
+    cuando = str(base.manifiesto.get("inicio", ""))[:16].replace("T", " ")
+    texto = [
+        f"Base '{base.conjunto}', corte {base.corte}: {len(base.df):,} filas"
+        + (f", extraídas el {cuando}." if cuando else ".")
+    ]
     texto += [str(h) for h in hallazgos]
     texto += [f"[AVISO] extracción: {x}" for x in de_la_extraccion]
     if malo:
@@ -143,6 +153,8 @@ def _perfil(args: argparse.Namespace) -> int:
     from .. import datos, salida
 
     p, base = _base(args)
+    if args.columna:
+        return _perfil_columna(args, p, base)
     perfil = datos.perfil(p.datos, base.df, p.es_pronostico)
     r = {"conjunto": base.conjunto, "corte": str(base.corte), **perfil}
     r["periodos"] = _por_periodo(p, base.df)[-max(1, args.periodos) :]
@@ -182,6 +194,49 @@ def _perfil(args: argparse.Namespace) -> int:
         salida.tabla(encabezados, periodos),
     ]
     emitir(args, r, "\n".join(texto))
+    return 0
+
+
+def _perfil_columna(args: argparse.Namespace, p: Any, base: Any) -> int:
+    from .. import datos, salida
+
+    columna, n = args.columna.lower(), salida.numero
+    if columna not in base.df:
+        raise ErrorConfiguracion(
+            f"La base '{base.conjunto}' no tiene la columna '{columna}'.",
+            f"Tiene: {', '.join(base.df.columns)}.",
+        )
+    if columna in {*p.llave, *p.datos.sensibles}:
+        raise ErrorConfiguracion(
+            f"'{columna}' es parte de la llave o está marcada como sensible: no se resume.",
+            "Elige otra columna. Para ver esa, abre la tabla en Enterprise Guide.",
+        )
+    periodos = datos.columna_por_periodo(p.datos, base.df, columna, p.es_pronostico)
+    periodos = periodos[-max(1, args.periodos) :]
+    filas = []
+    for x in periodos:
+        fila = [x["periodo"], f"{x['filas']:,}", f"{x['vacios']:.1%}"]
+        if "distintos" in x:
+            comunes = ", ".join(f"{k} ({v:,})" for k, v in x["frecuentes"].items())
+            fila += [f"{x['distintos']:,}", comunes or "—"]
+        elif "media" in x:
+            fila += [f"{x['ceros']:.0%}", *(n(x[k]) for k in ("media", "p50", "p1", "p99"))]
+        else:
+            fila += ["muy pocos casos", *["—"] * 4]
+        filas.append(fila)
+    por_valor = any("distintos" in x for x in periodos)
+    resto = (
+        ["distintos", "más comunes"] if por_valor else ["ceros", "media", "mediana", "p1", "p99"]
+    )
+    texto = [
+        f"Columna '{columna}' de '{base.conjunto}', corte {base.corte}.",
+        "",
+        salida.tabla(["período", "filas", "vacíos", *resto], filas),
+    ]
+    if not por_valor:
+        texto += ["", "Entre p1 y p99 está el 98% central de los valores."]
+    r = {"conjunto": base.conjunto, "corte": str(base.corte), "columna": columna}
+    emitir(args, r | {"periodos": periodos}, "\n".join(texto))
     return 0
 
 

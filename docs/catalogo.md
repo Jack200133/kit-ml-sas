@@ -26,6 +26,8 @@ mlsas catalogo importar diccionario.xlsx --confirmar   si está bien, lo guarda
 mlsas catalogo importar diccionario.xlsx --mapeo "significado=Explicación del negocio"
 ```
 
+Las observaciones y comentarios también se guardan. Salen en `mlsas catalogo ver TABLA`, en «LO QUE ADVIERTE EL DICCIONARIO». Si el comando dice «Sin usar», mira esos títulos: para guardar uno, repite con `--mapeo "notas=Título de la columna"`.
+
 Cuando salga una versión nueva del mismo archivo, repite el comando: ya sabe leerlo. Un PDF se abre con Word y se guarda como .docx.
 
 **3. La entrevista.** Pídele al agente «ayúdame a documentar la tabla VENTAS.FACTURAS». Te hará ocho preguntas, con una propuesta para cada una, y escribirá la ficha como borrador. Sólo una persona la marca como revisada (`status: stable`). También puedes llenarla tú: `mlsas catalogo ver VENTAS.FACTURAS` termina con lo que falta.

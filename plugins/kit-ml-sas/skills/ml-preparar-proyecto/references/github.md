@@ -34,10 +34,30 @@ Crea `.github/CODEOWNERS` con los usuarios de GitHub de quienes aprueban:
 
 `proyecto.yaml` también, porque ahí están el error aceptable y la alerta: aflojarlos es otra forma de aprobar un modelo.
 
+## Cambiar un programa cuando ya hay un modelo en uso
+
+Un cambio en `sas/` o en `proyecto.yaml` mueve las predicciones igual que cambiar de modelo. Por eso va en una rama y otra persona lo ve antes:
+
+```bash
+git switch -c arreglo-descuento
+git add sas docs catalogo proyecto.yaml
+git commit -m "Descuento: la fuente lo manda en porcentaje desde marzo"
+git push -u origin arreglo-descuento
+```
+
+Mira `git status` antes de seguir: si queda algo del arreglo sin guardar, por ejemplo un parámetro nuevo, el programa fallará donde corre. Después, `git switch main`: si la corrida programada usa esta misma carpeta, toma lo que haya en ella a esa hora.
+
+En el pull request cuenta qué cambió, desde cuándo y qué alerta se fue al repetir el corte. No prometas que el error baja ya: se mide con lo que se entregó antes del arreglo.
+
+`src/variables.py` es otra cosa: el modelo en uso lleva su propia copia, así que un cambio ahí no tiene efecto hasta entrenar y aprobar otro.
+
 ## Si GitHub Actions va a proponer modelos
 
 Settings → Actions → General → Workflow permissions: marca «Allow GitHub Actions to create and approve pull requests». Sólo hace falta para que el reentrenamiento abra el pull request; la aprobación sigue siendo de una persona.
 
 ## Sin GitHub
 
-Sirve cualquier servidor de git, o ninguno. `mlsas proponer VERSION` prepara la rama y el texto del cambio, y quien aprueba lo une o ejecuta `mlsas promover VERSION --aprobado-por "Su nombre"`.
+Sirve cualquier servidor de git, o ninguno.
+
+- **Un modelo:** `mlsas proponer VERSION` prepara la rama y el texto del cambio, y quien aprueba lo une o ejecuta `mlsas promover VERSION --aprobado-por "Su nombre"`.
+- **Un programa:** la misma rama de arriba, sin `git push`. Quien aprueba lee `git diff main...arreglo-descuento` y, si está de acuerdo, la une: `git merge arreglo-descuento`, parado en `main`. Anota quién lo aprobó en `docs/decisiones.md`.

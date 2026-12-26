@@ -129,6 +129,8 @@ jobs:
           cd "$PROYECTO"
           env -i HOME="$HOME" bash despliegue/pc/ejecutar.sh
           grep "Fin con código 0" .mlsas/registros/*.log
+          env -i HOME="$HOME" bash despliegue/pc/ejecutar.sh --programada
+          mlsas estado | grep "sola el"
           if [ "$RUNNER_OS" = macOS ]; then
             plutil -lint despliegue/pc/*.plist
           else
@@ -144,6 +146,8 @@ jobs:
           "PowerShell $($PSVersionTable.PSVersion)"
           powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\ejecutar.ps1
           if ($LASTEXITCODE -ne 0) { throw "ejecutar.ps1 terminó con $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\ejecutar.ps1 -Programada
+          if (-not (mlsas estado | Select-String 'sola el')) { throw 'estado no vio la corrida.' }
           powershell -NoProfile -ExecutionPolicy Bypass -File despliegue\pc\registrar-tarea.ps1
           if ($LASTEXITCODE -ne 0) { throw "registrar-tarea.ps1 terminó con $LASTEXITCODE" }
           $tarea = Get-ScheduledTask -TaskPath '\mlsas\'
@@ -211,5 +215,5 @@ jobs:
           export MLSAS_DATOS="$PWD/../datos"
           compose=(docker compose -f despliegue/docker/compose.yaml -f ../sin-red.yaml)
           "${compose[@]}" build correr
-          "${compose[@]}" run --rm -T -e SAS_SIMULADO=/datos/simulado.sqlite correr
+          "${compose[@]}" run --rm -T -e SAS_SIMULADO=/datos/simulado.sqlite correr correr --programada
           "${compose[@]}" run --rm -T --entrypoint java correr -version

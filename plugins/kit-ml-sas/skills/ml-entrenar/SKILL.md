@@ -60,7 +60,7 @@ Después de cada cambio: `mlsas entrenar`, y un renglón en `docs/decisiones.md`
 
 ## 5. Antes de decir que está listo
 
-- `mlsas entrenar` terminó en 0 con la configuración final.
+- El último `mlsas entrenar` terminó en 0 y fue con la configuración que se queda. Si probaste un cambio y lo quitaste, entrena otra vez: se propone el candidato tal como se entrenó, no lo que hoy dicen los archivos.
 - Cada columna usada existe el día en que se va a predecir.
 - Puedes explicar en dos frases por qué las variables más importantes tienen sentido para el negocio. Si una no lo tiene, investígala.
 - `docs/decisiones.md` cuenta qué se probó y qué se descartó.

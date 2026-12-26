@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from itertools import combinations
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from . import estimadores
-from .datos import numeros
+from .datos import anunciados, cierres, numeros
 from .errores import ErrorDatos, ErrorModelo
 from .periodos import Periodo
 
@@ -29,6 +30,11 @@ _REZAGOS = {"diaria": 14, "semanal": 8, "mensual": 6}
 _VENTANAS = {"diaria": (7, 28, 91), "semanal": (4, 13, 52), "mensual": (3, 6, 12)}
 _ESCALA = {"diaria": 28, "semanal": 13, "mensual": 6}
 _PASO_PANDAS = {"diaria": "D", "semanal": "7D", "mensual": "MS"}
+# Con ``rellenar: nada``, cuántos períodos dice una fila que la serie sigue. Por día, una semana:
+# un domingo pocas traen, y no por eso se fueron.
+_DURA_UNA_FILA = {"diaria": 7, "semanal": 1, "mensual": 1}
+_PARA_UN_RANGO = 20  # errores que hacen falta para decir entre cuánto y cuánto
+_LAS_DEMAS = -1  # el rango de los casos de los que se vieron muy pocos: el de todos juntos
 MAX_CATEGORIAS = 200
 MAX_FILAS = 600_000
 
@@ -48,6 +54,7 @@ class Ajustes:
     conocidas_futuro: list[str] = field(default_factory=list)
     excluir: list[str] = field(default_factory=list)
     rellenar: str = "cero"
+    vigencia: int | None = None
     transformacion: str = "ninguna"
     semilla: int = 42
 
@@ -84,14 +91,30 @@ class Panel:
             m[serie, tiempo] = df[columna].to_numpy(dtype=float, na_value=np.nan)
             return m
 
+        con_fila = np.zeros(forma, dtype=bool)
+        con_fila[serie, tiempo] = True
         self.y = matriz(a.objetivo) if a.objetivo in df else np.full(forma, np.nan)
         self.y[:, self.o_ultimo + 1 :] = np.nan
         observado = np.isfinite(self.y)
         self.inicio = np.where(observado.any(axis=1), observado.argmax(axis=1), forma[1])
+        self.cerrado = np.zeros(forma[1], dtype=bool)
         if a.rellenar == "cero":
             posicion = np.arange(forma[1])
             hueco = ~observado & (posicion >= self.inicio[:, None]) & (posicion <= self.o_ultimo)
             self.y[hueco] = 0.0
+            # Un feriado en que todo cerró no es demanda cero: el modelo creería que así será el
+            # mismo día de la semana siguiente.
+            movidas = (np.isfinite(self.y) & (self.y != 0)).sum(axis=0)[: self.o_ultimo + 1]
+            self.cerrado[: self.o_ultimo + 1] = cierres(movidas, a.frecuencia)
+            self.y[:, self.cerrado] = np.nan
+        self.siguen: np.ndarray | None = None
+        if a.vigencia:
+            self.siguen = _hace_poco(np.isfinite(self.y) & (self.y != 0), a.vigencia)
+        elif a.rellenar == "nada":
+            # Un período en que nadie trajo filas no dice quién se fue: se mira el anterior.
+            hay = np.where(con_fila.any(axis=0), np.arange(forma[1]), 0)
+            recientes = _hace_poco(con_fila, _DURA_UNA_FILA[a.frecuencia])
+            self.siguen = recientes[:, np.maximum.accumulate(hay)]
 
         propias = {*a.entidad, a.fecha, a.objetivo, *a.excluir, *a.categoricas}
         numericas = [
@@ -99,11 +122,20 @@ class Panel:
         ]
         self.futuras = {c: matriz(c) for c in a.conocidas_futuro if c in numericas}
         self.pasadas = {c: matriz(c) for c in numericas if c not in self.futuras}
+        self.traen = con_fila.any(axis=0)  # los períodos en que alguna serie trae fila
+        visto = df[df[a.fecha] <= pd.Timestamp(ultimo.inicio)]
+        self.anunciado = self.fechas.isin(
+            anunciados(visto, a.fecha, self.futuras, self.fechas[self.cerrado])
+        )
+        self.sin_saber: dict[str, np.ndarray] = {}
+        if a.rellenar == "cero" and self.futuras:
+            grupos = self._grupos()
+            for c, m in self.futuras.items():
+                self.sin_saber[c] = _completar(m, con_fila, grupos)
         for m in self.pasadas.values():
             m[:, self.o_ultimo + 1 :] = np.nan
 
         # Categorías: la última conocida de cada serie, sin mirar después del corte.
-        visto = df[df[a.fecha] <= pd.Timestamp(ultimo.inicio)]
         self.categorias: dict[str, np.ndarray] = {}
         for c in [*a.entidad, *a.categoricas]:
             if c in a.entidad:
@@ -125,13 +157,83 @@ class Panel:
     def series(self) -> int:
         return len(self.entidades)
 
+    def _grupos(self) -> list[np.ndarray]:
+        """Grupo de cada serie según las partes de su llave, del más general al más fino."""
+        columnas = self.a.entidad
+        partes = [list(p) for n in range(1, len(columnas)) for p in combinations(columnas, n)]
+        return [
+            np.zeros(self.series, dtype=int),
+            *(self.entidades.groupby(p, dropna=False).ngroup().to_numpy() for p in partes),
+        ]
+
+    def vigentes(self, origenes: np.ndarray | int) -> np.ndarray:
+        """Qué series se pronostican desde cada origen (series × orígenes).
+
+        Hace falta haber visto la serie alguna vez. Con ``vigencia``, además, que se haya movido
+        hace poco; con ``rellenar: nada``, que siga trayendo su fila, aunque el objetivo venga
+        vacío. Pronosticar a las demás sería inventarle compras a quien se fue hace un año.
+        """
+        origenes = np.atleast_1d(origenes)
+        vistas = origenes >= self.inicio[:, None]
+        return vistas if self.siguen is None else vistas & self.siguen[:, origenes]
+
+    def ocurrido(self) -> np.ndarray:
+        """El objetivo con que se entrena y se mide.
+
+        Un cierre general no enseña nada ni se le reprocha a nadie, salvo que una columna conocida
+        a futuro lo anuncie: así el modelo aprende que en el próximo feriado no se vende, y se le
+        puede pedir. ``y`` lo deja vacío siempre, para que no pase por historia.
+        """
+        if not self.anunciado.any():
+            return self.y
+        y = self.y.copy()
+        y[(np.arange(y.shape[1]) >= self.inicio[:, None]) & self.anunciado] = 0.0
+        return y
+
     def observado(self) -> pd.DataFrame:
-        """Lo que ocurrió, en filas: entidad, fecha y ``real`` (con los ceros ya rellenados)."""
-        serie, tiempo = np.nonzero(np.isfinite(self.y))
+        """Lo que ocurrió, en filas: entidad, fecha y ``real``, con los ceros ya rellenados."""
+        y = self.ocurrido()
+        serie, tiempo = np.nonzero(np.isfinite(y))
         salida = self.entidades.iloc[serie].reset_index(drop=True)
         salida[self.a.fecha] = self.fechas[tiempo]
-        salida["real"] = self.y[serie, tiempo]
+        salida["real"] = y[serie, tiempo]
         return salida
+
+
+def _completar(m: np.ndarray, con_fila: np.ndarray, grupos: list[np.ndarray]) -> np.ndarray:
+    """Pone en ``m``, una columna conocida a futuro, su valor donde la serie no trae fila.
+
+    Con ``rellenar: cero`` esa fila que falta es una venta en cero, y un vacío ahí delataría la
+    respuesta: el error medido saldría muy bajo y después se pronosticaría de más, porque a los
+    períodos que vienen no les falta ninguna. Se copia de otra serie del mismo período si la
+    columna vale igual para todas (un feriado) o para su grupo (la promoción de un producto en
+    cada bodega). Si no, vale lo último que se supo. Devuelve dónde hubo que suponerlo.
+    """
+    falta = ~con_fila
+    valor = np.where(con_fila & np.isnan(m), -np.inf, m)  # en una fila, venir vacía es un dato
+    for grupo in grupos:
+        orden = np.argsort(grupo, kind="stable")
+        inicios = np.flatnonzero(np.diff(grupo[orden], prepend=-1))
+        bajo = np.fmin.reduceat(valor[orden], inicios, axis=0)
+        alto = np.fmax.reduceat(valor[orden], inicios, axis=0)
+        with np.errstate(invalid="ignore"):
+            igual = (bajo == alto) | (alto - bajo <= 1e-9 * np.abs(alto)) | np.isnan(bajo)
+        if igual.all():
+            valor = np.where(falta, bajo[grupo], valor)
+            break
+    sin_saber = np.isnan(valor)
+    ultima = np.maximum.accumulate(np.where(sin_saber, -1, np.arange(m.shape[1])), axis=1)
+    anterior = np.take_along_axis(valor, np.maximum(ultima, 0), axis=1)
+    valor = np.where(sin_saber & (ultima >= 0), anterior, valor)
+    m[:] = np.where(np.isneginf(valor), np.nan, valor)
+    return sin_saber
+
+
+def _hace_poco(m: np.ndarray, ventana: int) -> np.ndarray:
+    """Dónde hay al menos un verdadero en los últimos ``ventana`` períodos, ése incluido."""
+    cuenta = np.cumsum(m, axis=1, dtype=np.int32)
+    cuenta[:, ventana:] = cuenta[:, ventana:] - cuenta[:, :-ventana].copy()
+    return cuenta > 0
 
 
 def _media_movil(m: np.ndarray, ventana: int) -> np.ndarray:
@@ -354,6 +456,7 @@ class Pronosticador:
         """Entrena con lo ocurrido hasta ``panel.ultimo`` y nada más."""
         variables = _Variables(panel)
         self._aprender_categorias(panel)
+        ocurrido = panel.ocurrido()
         tope = panel.o_ultimo
         disponibles = [
             (o, h) for h in range(1, self.a.horizonte + 1) for o in range(1, tope - h + 1)
@@ -368,9 +471,9 @@ class Pronosticador:
         for h in range(1, self.a.horizonte + 1):
             for inicio in range(1, tope - h + 1, 64):
                 origenes = np.arange(inicio, min(inicio + 64, tope - h + 1))
-                real = panel.y[:, origenes + h].ravel()
+                real = ocurrido[:, origenes + h].ravel()
                 escala = variables.escala[:, origenes].ravel()
-                usar = np.isfinite(real) & (origenes >= panel.inicio[:, None]).ravel()
+                usar = np.isfinite(real) & panel.vigentes(origenes).ravel()
                 if fraccion < 1:
                     usar[usar] = azar.random(int(usar.sum())) < fraccion
                 if not usar.any():
@@ -432,17 +535,28 @@ class Pronosticador:
             parte["horizonte"] = h
             parte["prediccion"] = np.maximum(y, 0) if self.no_negativo else y
             parte["escala"] = escala
-            # Sin ninguna observación previa el pronóstico es sólo una suposición.
-            parte["con_historia"] = panel.inicio <= panel.o_ultimo
+            parte["vigente"] = panel.vigentes(panel.o_ultimo)[:, 0]
             partes.append(parte)
         salida = pd.concat(partes, ignore_index=True)
         return self._con_bandas(salida)
 
+    def _franja(self, df: pd.DataFrame) -> pd.Series:
+        """Con cuáles se compara cada pronóstico para saber cuánto puede fallar.
+
+        Por día no basta el horizonte: los cortes van de semana en semana, así que al validar
+        «mañana» fue siempre el mismo día, quizá un domingo cerrado en que no se falla nunca.
+        """
+        if self.a.frecuencia != "diaria":
+            return df["horizonte"]
+        semanas = (df["horizonte"] - 1) // 7
+        return semanas * 7 + df[self.a.fecha].dt.day_of_week
+
     def _con_bandas(self, df: pd.DataFrame) -> pd.DataFrame:
         if not self.bandas:
             return df
-        abajo = df["horizonte"].map(lambda h: self.bandas.get(h, (0.0, 0.0))[0])
-        arriba = df["horizonte"].map(lambda h: self.bandas.get(h, (0.0, 0.0))[1])
+        franja, resto = self._franja(df), self.bandas.get(_LAS_DEMAS, (0.0, 0.0))
+        abajo = franja.map(lambda x: self.bandas.get(x, resto)[0])
+        arriba = franja.map(lambda x: self.bandas.get(x, resto)[1])
         df["bajo"] = np.minimum(df["prediccion"], df["prediccion"] + abajo * df["escala"])
         df["alto"] = np.maximum(df["prediccion"], df["prediccion"] + arriba * df["escala"])
         if self.no_negativo:
@@ -452,15 +566,19 @@ class Pronosticador:
     def aprender_bandas(self, evaluado: pd.DataFrame, cobertura: float = 0.80) -> None:
         """Rango probable, medido con los errores que el modelo tuvo en validación."""
         self.bandas = {}
-        relativo = (evaluado["real"] - evaluado["prediccion"]) / evaluado["escala"]
         cola = (1 - cobertura) / 2
-        for h, grupo in relativo.groupby(evaluado["horizonte"]):
-            limpio = grupo.dropna()
-            if len(limpio) >= 20:
-                self.bandas[int(h)] = (
-                    float(limpio.quantile(cola)),
-                    float(limpio.quantile(1 - cola)),
-                )
+
+        def rango(errores: pd.Series) -> tuple[float, float]:
+            return float(errores.quantile(cola)), float(errores.quantile(1 - cola))
+
+        relativo = (evaluado["real"] - evaluado["prediccion"]) / evaluado["escala"]
+        relativo = relativo.dropna()
+        if len(relativo) < _PARA_UN_RANGO:
+            return
+        for franja, grupo in relativo.groupby(self._franja(evaluado)):
+            if len(grupo) >= _PARA_UN_RANGO:
+                self.bandas[int(franja)] = rango(grupo)
+        self.bandas[_LAS_DEMAS] = rango(relativo)
 
     def importancia(self, panel: Panel, real: np.ndarray) -> dict[str, float]:
         """Cuánto empeora el error si se desordena cada grupo de variables.
@@ -539,7 +657,7 @@ def linea_base(
         parte["horizonte"] = h
         parte["prediccion"] = np.where(np.isfinite(valor), valor, 0.0)
         parte["escala"] = escala
-        parte["con_historia"] = panel.inicio <= o
+        parte["vigente"] = panel.vigentes(o)[:, 0]
         partes.append(parte)
     salida = pd.concat(partes, ignore_index=True)
     if metodo == "columna" and planificada is not None:
@@ -547,7 +665,10 @@ def linea_base(
         propia = planificada[[*llave, columna]].rename(columns={columna: "__plan"})
         propia["__plan"] = numeros(planificada[columna])
         salida = salida.merge(propia, on=llave, how="left")
-        salida["prediccion"] = salida.pop("__plan")
+        propia = salida.pop("__plan")
+        # Donde falta queda el promedio reciente: se mide en los mismos casos que el modelo.
+        salida["sin_dato"] = propia.isna()
+        salida["prediccion"] = propia.fillna(salida["prediccion"])
     return salida
 
 

@@ -13,6 +13,9 @@ modelos/candidatos/
 modelos/anteriores/
 .mlsas/
 
+# Lleva las rutas de una sola PC: se genera en la que va a correr
+despliegue/pc/
+
 # Un proyecto de Enterprise Guide guarda usuarios, servidores y a veces claves
 *.egp
 

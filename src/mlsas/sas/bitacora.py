@@ -121,10 +121,34 @@ _COMPILADAS = tuple(
 )
 
 _SECRETO = re.compile(r"\{(?:sas|ecd)\w*\}[0-9A-Za-z+/=]+", re.IGNORECASE)
-_CLAVE = re.compile(
-    r"(?i)\b(\w*(?:password|passwd|pwd|pw|token|secret)|proxypass|pass|authkey|api_?key)"
-    r"(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;)]+)"
+# Hasta el espacio o el cierre, sin llevarse la comilla de afuera: noprompt="uid=a;pwd=b"
+_VALOR = r"(?:(?:\"[^\"]*\")+|(?:'[^']*')+|[^\s;)]+?(?=['\"]?(?:[\s;)]|$)))"
+_NOMBRE_CLAVE = (
+    r"(?:\w*(?:password|passwd|pwd|psw|pw|token|secret)\d*|(?:\w*_|meta|proxy)?pass\d*|authkey"
+    r"|encryptkey|api_?key|\w*contrase[^\s=:;,'\"()]*)"
 )
+_CLAVE = re.compile(rf"(?i)\b({_NOMBRE_CLAVE})(\s*=\s*){_VALOR}")
+# Una cadena de conexión: la clave llega hasta el punto y coma, aunque traiga espacios o signos.
+_CADENA = re.compile(r"\"[^\"]*\"|'[^']*'")
+_CLAVE_EN_CADENA = re.compile(rf"(?i)\b({_NOMBRE_CLAVE}\s*=\s*)[^\s;][^;\n]*(?=.)", re.S)
+# Las contraseñas de tabla son nombres de SAS: «read=1» es una columna.
+_CLAVE_TABLA = re.compile(
+    r"(?i)(?<![\w.&])((?:read|write|alter)\s*=\s*)(?:'[^']+'|\"[^\"]+\"|[a-z_&][\w&]*\b(?!\.\w))"
+)
+_PWENCODE = re.compile(rf"(?i)(\bproc\s+pwencode\b[^;]*?\bin\s*=\s*){_VALOR}")
+# En una macro el nombre puede seguir: clave_ora, pwd_dwh.
+_NOMBRE_MACRO = rf"(?:{_NOMBRE_CLAVE}(?:_\w+)?|\w*clave\w*)"
+VALOR_MACRO = r"(?:%\w+\((?:[^()]|\([^()]*\))*\)|\"[^\"]*\"|'[^']*'|[^;])+"
+_CLAVE_MACRO = re.compile(
+    rf"(?i)(%let\s+(?P<let>{_NOMBRE_MACRO})\s*=\s*)(?P<a>{VALOR_MACRO})"
+    rf"|(\bsymputx?\s*\(\s*['\"](?P<symput>{_NOMBRE_MACRO})\s*['\"]\s*,\s*)(?P<b>{_VALOR})"
+    rf"|(\bmacro\s+variable\s+(?P<ver>{_NOMBRE_MACRO})\s+resolves\s+to\s+)(?P<c>.+)"
+    rf"|(\bparameter\s+(?P<par>{_NOMBRE_MACRO})\s+has\s+value\s+)(?P<d>.+)"
+    r"|(%(?!(?:if|let|put|(?:nr)?str|sysfunc|sysevalf|eval)\b)\w+(?:\s+\w+)?\s*\("
+    r"(?:[^;]*?[,\s])??(?P<arg>\w*clave\w*)\s*=\s*)(?P<e>'[^']*'|\"[^\"]*\"|[^\s,;)]+)"
+)
+# «clave» también es la llave de una tabla: %let clave=id_cliente se deja.
+_SOLO_NOMBRES = re.compile(r"[^\W\d]*(?:[\s.,&'\"()][^\W\d]*)*")
 _REGISTRO = re.compile(r"^(?:RULE|REGLA):|^\d+\s+CHAR\s|^(?:ZONE|NUMR)\s|^\S+=|_ERROR_=|^\s+\S+=\S")
 # «Invalid numeric data, NOMBRE='Ana'», «INPUT('123',8.)», «converting the varchar value 'Ana'»:
 # el mensaje cita el dato de una fila.
@@ -280,7 +304,19 @@ def para_guardar(texto: str, codigo: str) -> str:
 
 def sin_claves(texto: str) -> str:
     """Tapa las contraseñas de SAS, codificadas o escritas tal cual."""
-    return _CLAVE.sub(r"\1\2<oculto>", _SECRETO.sub("<oculto>", texto))
+    texto = _SECRETO.sub("<oculto>", texto)
+    texto = _CADENA.sub(lambda m: _CLAVE_EN_CADENA.sub(r"\1<oculto>", m[0]), texto)
+    texto = _CLAVE_MACRO.sub(_tapar_macro, texto)
+    texto = _CLAVE.sub(r"\1\2<oculto>", _PWENCODE.sub(r"\1<oculto>", texto))
+    return _CLAVE_TABLA.sub(r"\1<oculto>", texto)
+
+
+def _tapar_macro(m: re.Match[str]) -> str:
+    nombre = m["let"] or m["symput"] or m["ver"] or m["par"] or m["arg"]
+    valor = m["a"] or m["b"] or m["c"] or m["d"] or m["e"]
+    if "clave" in nombre.lower() and _SOLO_NOMBRES.fullmatch(valor):
+        return m[0]
+    return m[0][: -len(valor)] + "<oculto>"
 
 
 def limpiar(texto: str) -> str:

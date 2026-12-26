@@ -6,6 +6,8 @@
 - [Macros que pone el kit](#macros-que-pone-el-kit)
 - [Ejemplo 1: base de un pronóstico semanal](#ejemplo-1-base-de-un-pronóstico-semanal)
 - [Ejemplo 2: base mensual de clientes](#ejemplo-2-base-mensual-de-clientes)
+- [Ejemplo 3: pronóstico de clientes que entran y salen](#ejemplo-3-pronóstico-de-clientes-que-entran-y-salen)
+- [Si el pronóstico es diario](#si-el-pronóstico-es-diario)
 - [Parámetros propios](#parámetros-propios)
 
 ## Encabezado
@@ -42,21 +44,21 @@ El SAS simulado del demo sólo entiende `PROC SQL`: los ejemplos con pasos `DATA
 
 ## Ejemplo 1: base de un pronóstico semanal
 
-`sas/historia/01_ventas.sas` es el del `SKILL.md`: unidades por semana, producto y bodega. El segundo agrega las semanas que se van a pronosticar, porque ahí irán las promociones ya planificadas:
+`sas/historia/01_ventas.sas` es el del `SKILL.md`: unidades por semana, producto y bodega. El segundo arma todas las semanas de cada uno, con ventas o sin ellas, y las 4 que se van a pronosticar, porque ahí irán las promociones ya planificadas:
 
 ```sas
 /* mlsas
-descripcion: Ventas conocidas y las 4 semanas por pronosticar, todavía sin ventas
+descripcion: Una fila por producto, bodega y semana, desde su primera venta hasta la última por pronosticar
 crea: SEMANAS
 llave: SEMANA, PRODUCTO, BODEGA
 filas_minimas: 100
 fecha: SEMANA
 avisos_permitidos: cartesiano
 */
-/* El cartesiano es a propósito: cada producto y bodega se repite en cada semana futura. */
-data WORK.FUTURAS;
-  do i = 1 to 4;
-    SEMANA = intnx('week.2', &CORTE_FIN, i, 'b');
+/* El cartesiano es a propósito: cada producto y bodega se repite en cada semana. */
+data WORK.CALENDARIO;
+  do i = 0 to intck('week.2', &DESDE, &CORTE_FIN) + 4;
+    SEMANA = intnx('week.2', &DESDE, i, 'b');
     output;
   end;
   format SEMANA date9.;
@@ -64,12 +66,17 @@ data WORK.FUTURAS;
 run;
 
 proc sql noremerge;
+  create table WORK.SERIES as
+  select PRODUCTO, BODEGA, min(SEMANA) as PRIMERA format=date9.
+  from &LIB..VENTAS_SEMANA
+  group by PRODUCTO, BODEGA;
+
   create table &LIB..SEMANAS as
-  select SEMANA, PRODUCTO, BODEGA, UNIDADES from &LIB..VENTAS_SEMANA
-  union all
-  select f.SEMANA, s.PRODUCTO, s.BODEGA, . as UNIDADES
-  from WORK.FUTURAS as f,
-       (select distinct PRODUCTO, BODEGA from &LIB..VENTAS_SEMANA) as s;
+  select c.SEMANA, s.PRODUCTO, s.BODEGA, v.UNIDADES
+  from WORK.SERIES as s
+  inner join WORK.CALENDARIO as c on c.SEMANA >= s.PRIMERA
+  left join &LIB..VENTAS_SEMANA as v
+    on v.SEMANA = c.SEMANA and v.PRODUCTO = s.PRODUCTO and v.BODEGA = s.BODEGA;
 quit;
 ```
 
@@ -100,9 +107,11 @@ proc sql noremerge;
 quit;
 ```
 
-- Las semanas futuras sólo hacen falta si hay columnas en `datos.conocidas_futuro` (aquí, `PROMOCION`). Sin ellas, sobra el segundo programa.
-- En esas filas el objetivo va **vacío**, no en cero: un cero diría que no se vendió nada.
-- Una semana pasada sin ventas no aparece, y está bien: `datos.rellenar: cero` la completa. Si una semana sin fila significa «no sabemos», usa `rellenar: nada`.
+- El segundo programa sólo hace falta si hay columnas en `datos.conocidas_futuro` (aquí, `PROMOCION`). Trae también las semanas pasadas sin ventas: sin esas filas no se sabría si el producto estaba en promoción y aun así no se vendió.
+- En las semanas sin ventas y en las que vienen, el objetivo va **vacío**, no en cero. `datos.rellenar: cero` completa las pasadas, y así una carga que no llegó no se confunde con venta cero.
+- Si en una semana no vende nadie, y lo normal son 10 casos o más, se toma como cierre o carga que falta, no como cero, y se avisa. Si cierran cada año en las mismas semanas, sí se aprende, desde la segunda vez. Para no esperar, agrega una columna `CIERRE` (1 o 0) y ponla en `conocidas_futuro`.
+- Si una semana sin fila significa «no sabemos», usa `rellenar: nada`. En ese caso sólo se pronostica a quien traiga su fila en el corte, aunque venga con el objetivo vacío.
+- Si hay productos que se descontinúan, `datos.vigencia` los saca de la lista (ejemplo 3).
 
 ## Ejemplo 2: base mensual de clientes
 
@@ -180,6 +189,49 @@ quit;
 - El objetivo queda vacío en los meses recientes, y `datos.maduracion: 3` le dice al kit que no entrene con ellos.
 - Si un cliente puede tener varios contratos, la llave se repite y el paso se detiene: hay que decidir antes cuál cuenta.
 - `PLAN` sale del contrato como está hoy. Si el cliente pudo cambiar de plan, ese dato no es el que tenía entonces: busca la tabla histórica o déjalo fuera.
+
+## Ejemplo 3: pronóstico de clientes que entran y salen
+
+Con productos suele bastar `rellenar: cero`. Con clientes, tiendas o cuentas que un día se van, no: quien se fue hace un año seguiría en la lista. La base sigue siendo una consulta sencilla; quién sigue contando se dice en `proyecto.yaml`.
+
+```sas
+/* mlsas
+descripcion: Compra de cada cliente por mes; un mes sin facturas no trae fila
+crea: BASE
+llave: ID_CLIENTE, MES
+filas_minimas: 1000
+fecha: MES
+*/
+proc sql noremerge;
+  create table &LIB..BASE as
+  select ID_CLIENTE, intnx('month', FECHA, 0, 'b') as MES format=date9., sum(MONTO) as COMPRA
+  from VENTAS.FACTURAS
+  where FECHA between &DESDE and &HASTA
+    and ESTADO ne 'X'
+  group by 1, 2;
+quit;
+```
+
+```yaml
+datos:
+  entidad: [id_cliente]
+  fecha: mes
+  objetivo: compra
+  rellenar: cero       # un mes sin facturas es un mes sin compra
+  vigencia: 3          # se pronostica a quien compró en los últimos 3 meses, contando el del corte
+```
+
+- Cuántos meses son es del negocio: pregúntalo y escríbelo también en `caso.poblacion`.
+- No agregues los meses sin compra en SAS. El kit pone el cero al medir, y así quien dejó de comprar cuenta en el error: si sólo se midiera a quienes siguieron, saldría mejor de lo que es.
+- Cualquier valor distinto de cero es movimiento, también una devolución. Si no debe contar, déjala fuera en el programa.
+- Quien nunca ha comprado no aparece: un pronóstico necesita historia.
+
+## Si el pronóstico es diario
+
+- **El día en que siempre se cierra** no necesita filas. Si un domingo nunca trae datos, la corrida del lunes lo toma como cerrado y sigue. Usa `rellenar: cero`; con `nada`, el modelo no sabe que ese día se cierra y le pone un número.
+- **Un feriado en que nadie vendió** no cuenta como venta cero, para que el modelo no lo repita el mismo día de la semana siguiente. La corrida de la mañana siguiente termina en «todavía no» (código 4), porque un feriado se ve igual que una carga que no llegó; la próxima sigue sola. Si hace falta ese mismo día: `mlsas correr --corte` con el último día que sí trae datos.
+- **Para que pronostique cero en los feriados que vienen,** hay que avisarle: una columna `FERIADO` (1 o 0) y `conocidas_futuro: [feriado]`. Arma los días como el segundo programa del ejemplo 1, con `'day'` en vez de `'week.2'` y 7 en vez de 4: los feriados pasados también llevan su fila, con el objetivo vacío. Sin ella, el modelo nunca vio uno. Hacen falta varios en la historia.
+- **Si no corre todos los días,** el horizonte cubre los días sin corrida. De lunes a viernes, la del viernes pronostica por lo menos hasta el lunes.
 
 ## Parámetros propios
 

@@ -3,6 +3,7 @@
 ## Contenido
 
 - [El error pasó el límite](#el-error-pasó-el-límite)
+- [Si eran los datos](#si-eran-los-datos)
 - [La línea base acertó más](#la-línea-base-acertó-más)
 - [Una entrada cambió (PSI)](#una-entrada-cambió-psi)
 - [Más faltantes](#más-faltantes)
@@ -21,9 +22,18 @@ El promedio de los últimos `monitoreo.periodos_evaluacion` períodos superó `m
 3. ¿Hay también alertas de entrada en el mismo período? Empieza por ellas.
 4. ¿La línea base también empeoró? Entonces el período fue difícil para cualquiera.
 
-El reporte recomienda reentrenar cuando fallan dos períodos o más. Si falló uno solo, pide revisar los datos de ese período: una carga a medias se ve igual que un modelo malo, y reentrenar con ella le enseña el error.
+El reporte sólo recomienda reentrenar cuando fallan dos períodos o más y las entradas están normales. Si falló uno solo, o también hay alertas de entrada, pide revisar los datos primero: una carga a medias se ve igual que un modelo malo, y reentrenar con ella le enseña el error.
 
-Si los datos están bien y dura dos o más períodos: `ml-reentrenar`.
+Si revisaste los datos, están bien y dura dos o más períodos: `ml-reentrenar`.
+
+## Si eran los datos
+
+1. **Desde cuándo.** `mlsas datos perfil --columna NOMBRE` muestra la columna período por período. Si los valores saltaron unas 100 o 1,000 veces, el reporte pregunta si cambió la unidad: suele ser un porcentaje que antes venía como fracción.
+2. **Pregunta a quien conoce la tabla** qué cambió. Que el salto se vea no dice cuál de los dos valores es el correcto.
+3. **Corrige el programa** en `sas/`, para los períodos de antes y los de después (skill `ml-extraer-datos`, «Cambios a mitad de la historia»), y anótalo en la ficha de la tabla.
+4. **Repite ese corte sin escribir en SAS:** `mlsas correr --corte CORTE --forzar --sin-publicar --sin-avisar`, con el corte que sale en el reporte de la alerta. La alerta de entrada debe irse; si sigue, no era eso. El error puede quedar igual: mide lo que ya se entregó con el dato malo, y bajará en los próximos períodos. Con `produccion.publicar_csv: true`, el CSV de ese corte sí se reemplaza.
+5. **Con el visto bueno de la persona,** `mlsas correr --corte CORTE --forzar` lo publica de nuevo. Repite también los cortes posteriores que salieron con el dato malo. Di cuáles fueron y a quién le llegaron.
+6. **Lleva el arreglo a donde corre.** Va en una rama que otra persona revisa; cómo hacerlo, con GitHub o sin él, está en la skill `ml-preparar-proyecto`. Si la corrida programada usa otra copia del proyecto, volverá a fallar hasta que ahí también se actualice.
 
 ## La línea base acertó más
 
@@ -39,7 +49,7 @@ El PSI compara cómo se reparte una columna hoy con cómo se repartía al entren
 | 0.10 a 0.25 | cambio leve; el kit no avisa |
 | más de 0.25 | cambio claro |
 
-Con pocas filas el PSI sube por azar; el kit lo descuenta: si el azar basta para explicar el cambio, el PSI sale 0. Pregunta en orden: ¿cambió la unidad o la definición?, ¿entró o salió un grupo entero (una región, un producto)?, ¿es temporada? Un cambio en una variable poco importante para el modelo casi no afecta.
+Con pocas filas el PSI sube por azar; el kit lo descuenta: si el azar basta para explicar el cambio, el PSI sale 0. Pregunta en orden: ¿cambió la unidad o la definición? (`mlsas datos perfil --columna NOMBRE`), ¿entró o salió un grupo entero (una región, un producto)?, ¿es temporada? Un cambio en una variable poco importante para el modelo casi no afecta.
 
 ## Más faltantes
 

@@ -30,7 +30,10 @@ datos:
   excluir: []                     # columnas que el modelo no debe usar
   sensibles: []                   # datos de personas: los reportes no muestran su contenido.
                                   # Si el modelo tampoco debe usarlos, escríbelos también en excluir
-  rellenar: cero                  # período sin fila: cero (no hubo ventas) o nada (no se sabe)
+  rellenar: cero                  # período sin fila: cero (no hubo ventas) o nada (no se sabe). Con
+                                  # nada, quien no trae fila en el corte ya no se pronostica
+  # vigencia: 3                   # si los casos se van (clientes, tiendas, productos): sólo se
+                                  # pronostica a quien tuvo movimiento en los últimos 3 períodos
 
 # --- 3. SAS ---------------------------------------------------------------------------------
 sas:
@@ -81,7 +84,7 @@ monitoreo:
   psi_alerta: 0.25                # cuánto cambió una columna: menos de 0.10 es normal
   faltantes_alerta: 0.10          # aumento de datos vacíos
   filas_alerta: 0.20              # cambio en la cantidad de filas
-  periodos_evaluacion: 4          # períodos recientes con que se mide el error real
+  periodos_evaluacion: {{evaluacion}}          # períodos recientes con que se mide el error real
 
 # Si el equipo ya documenta sus tablas en otra carpeta, se lee también:
 # catalogo:

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Corre "mlsas correr" con el Python del proyecto, guarda un registro y devuelve su código.
 # Lo usan systemd, cron y launchd; también se puede correr a mano:  bash despliegue/pc/ejecutar.sh
+# Lo que se agregue pasa a "mlsas correr". --programada la pone sólo el programador de tareas: con
+# ella, "mlsas estado" distingue una corrida que salió sola de una prueba a mano.
 #
 # Registros:  .mlsas/registros/corrida-FECHA.log
 # Códigos:    los de mlsas (0, 1, 2, 3, 4) y 124 si pasó el límite de tiempo.
@@ -28,7 +30,7 @@ fi
 # cron y launchd arrancan con un PATH mínimo.
 export PATH="$PATH:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"
 export PYTHONUTF8=1 PYTHONUNBUFFERED=1
-set -- "$python" -m mlsas correr
+set -- "$python" -m mlsas correr "$@"
 
 limite="${MLSAS_LIMITE_MINUTOS:-240}"
 if command -v timeout >/dev/null 2>&1; then

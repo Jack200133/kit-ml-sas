@@ -256,6 +256,56 @@ def test_servidor_apagado(entorno):
     assert error.value.codigo_salida == 4
 
 
+@pytest.mark.parametrize("numero", [8561, 8581])
+def test_puerto_de_otro_servicio_apagado(entorno, numero):
+    entorno("falso", SAS_PUERTO=str(numero))
+    with pytest.raises(ErrorConfiguracion, match=f"^El puerto {numero} suele ser") as error:
+        SesionSaspy()
+    assert "casi siempre 8591. No se llega" in error.value.mensaje
+    assert error.value.que_hacer.startswith("Pon SAS_PUERTO=8591")
+
+
+@pytest.mark.parametrize(
+    ("variables", "causa", "cuida_la_cuenta"),
+    [
+        ({"SAS_CLAVE": "mala"}, "rechazó el usuario o la clave", True),
+        ({"FALSO_MODO": "cuelga_al_abrir", "SAS_LIMITE_ABRIR": "2"}, "no contestó en 2", False),
+    ],
+)
+def test_puerto_de_otro_servicio_que_contesta(
+    monkeypatch, entorno, puerto, variables, causa, cuida_la_cuenta
+):
+    entorno("falso", **variables)
+    monkeypatch.setitem(conexion.OTROS_PUERTOS, puerto, "el de otro servicio")
+    with pytest.raises(ErrorConfiguracion, match=f"^El puerto {puerto} suele ser el de") as error:
+        SesionSaspy()
+    assert causa in error.value.mensaje
+    assert ("bloquean la cuenta" in error.value.que_hacer) is cuida_la_cuenta
+
+
+@pytest.mark.parametrize("texto", ["status from the peer", "encryption algorithms"])
+def test_el_puerto_va_antes_que_la_causa(monkeypatch, entorno, puerto, texto):
+    entorno("falso")
+    error = conexion.explicar(texto)
+    assert conexion._por_el_puerto(error) is None
+    monkeypatch.setitem(conexion.OTROS_PUERTOS, puerto, "el de otro servicio")
+    assert conexion._por_el_puerto(error).mensaje.endswith(error.mensaje)
+
+
+def test_fallas_que_no_son_del_puerto(monkeypatch, entorno, puerto, proyecto):
+    monkeypatch.setitem(conexion.OTROS_PUERTOS, puerto, "el de otro servicio")
+    entorno("falso", SAS_METODO="cfg", SAS_CFGFILE="sascfg_personal.py")
+    (proyecto.raiz / "sascfg_personal.py").write_text(
+        "SAS_config_names = ['a']\na = {'iomhost': 'x', 'omruser': 'u', 'omrpw': 'mala'}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ErrorConexion, match="^SAS rechazó"):  # su puerto está en ese archivo
+        SesionSaspy(proyecto)
+    entorno("falso", FALSO_MODO="java_muere")
+    with pytest.raises(ErrorConfiguracion, match="^Java no arrancó"):
+        SesionSaspy()
+
+
 @pytest.mark.parametrize(("metodo", "modo"), [("falso", "cuelgue"), ("iom", "java_atascado")])
 def test_cuelgue_al_abrir(entorno, metodo, modo):
     modo = "cuelga_al_abrir" if modo == "cuelgue" else modo

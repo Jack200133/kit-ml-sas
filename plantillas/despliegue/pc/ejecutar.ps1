@@ -19,7 +19,10 @@ param(
     [string] $Python = '{{python}}',
     # Wait-Process admite un máximo de 32767 segundos (546 minutos).
     [ValidateRange(1, 540)] [int] $LimiteMinutos = 240,
-    [ValidateRange(1, 3650)] [int] $ConservarDias = 90
+    [ValidateRange(1, 3650)] [int] $ConservarDias = 90,
+    # La pone sólo el Programador de tareas (registrar-tarea.ps1): con ella, "mlsas estado"
+    # distingue una corrida que salió sola de una prueba a mano.
+    [switch] $Programada
 )
 
 Set-StrictMode -Version 3.0
@@ -50,10 +53,12 @@ $env:PYTHONUNBUFFERED = '1'
 $salida = "$log.salida.tmp"
 $errores = "$log.errores.tmp"
 
-Write-Registro "Inicio: $Python -m mlsas correr (PowerShell $($PSVersionTable.PSVersion))"
+$orden = @('-m', 'mlsas', 'correr')
+if ($Programada) { $orden += '--programada' }
+Write-Registro "Inicio: $Python $orden (PowerShell $($PSVersionTable.PSVersion))"
 $opciones = @{
     FilePath               = $Python
-    ArgumentList           = '-m', 'mlsas', 'correr'
+    ArgumentList           = $orden
     WorkingDirectory       = $raiz
     NoNewWindow            = $true
     PassThru               = $true

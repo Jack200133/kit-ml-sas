@@ -4,4 +4,4 @@
 # MAILTO, si el equipo tiene correo configurado.
 #
 # min hora día mes día-semana  comando
-37 6 * * 1-5  /bin/bash "{{guion}}"
+37 6 * * 1-5  /bin/bash "{{guion}}" --programada

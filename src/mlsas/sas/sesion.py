@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from ..config import Proyecto
-from ..errores import ErrorSAS
+from ..errores import ErrorConfiguracion, ErrorSAS
 from . import bitacora, guardia
 
 if TYPE_CHECKING:
@@ -127,11 +127,19 @@ def metodo_configurado() -> str:
     """Valor de ``SAS_METODO``; ``auto`` si no está definido."""
     metodo = (os.environ.get("SAS_METODO") or "auto").strip().lower()
     if metodo not in METODOS:
-        raise ErrorSAS(
+        raise ErrorConfiguracion(
             f"SAS_METODO vale '{metodo}' y debe ser uno de: {', '.join(METODOS)}.",
             "Corrígelo en el archivo .env del proyecto.",
         )
     return metodo
+
+
+def practicando() -> bool:
+    """¿El proyecto usa la base inventada? Con ``SAS_METODO`` mal escrito se supone que no."""
+    try:
+        return metodo_configurado() == "simulado"
+    except ErrorConfiguracion:
+        return False
 
 
 def abrir(p: Proyecto | None = None) -> Sesion:

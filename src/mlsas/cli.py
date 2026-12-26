@@ -16,7 +16,13 @@ from types import FrameType
 from typing import Any
 
 from . import __version__, salida
-from .errores import SALIDA_CONFIGURACION, SALIDA_ERROR, ErrorMLSAS, explicar
+from .errores import (
+    SALIDA_CONFIGURACION,
+    SALIDA_ERROR,
+    SALIDA_TODAVIA_NO,
+    ErrorMLSAS,
+    explicar,
+)
 
 # El orden es el de la ayuda: sigue los pasos del proceso.
 GRUPOS = (
@@ -92,7 +98,8 @@ def _decir(mensaje: str, que_hacer: str, codigo: int, en_json: bool) -> None:
     """Un error, para la persona en stderr y, si se pidió, como el único objeto de stdout."""
     if en_json:
         print(salida.volcar_json({"error": mensaje, "que_hacer": que_hacer, "codigo": codigo}))
-    print(f"ERROR: {ErrorMLSAS(mensaje, que_hacer)}", file=sys.stderr)
+    que = "TODAVÍA NO" if codigo == SALIDA_TODAVIA_NO else "ERROR"
+    print(f"{que}: {ErrorMLSAS(mensaje, que_hacer)}", file=sys.stderr)
 
 
 def construir() -> argparse.ArgumentParser:

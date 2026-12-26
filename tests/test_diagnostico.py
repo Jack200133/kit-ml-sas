@@ -7,12 +7,14 @@ import socket
 import subprocess
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from test_conexion import CLAVE, USUARIO, entorno, puerto  # noqa: F401
 
 from mlsas import diagnostico
 from mlsas.cli import principal
 from mlsas.sas import conexion
+from mlsas.sas.simulador import SesionSimulada
 
 
 @pytest.fixture(autouse=True)
@@ -83,6 +85,38 @@ def test_clave_mala_y_servidor_apagado(entorno, carpeta, capsys):
     assert "VPN" in salida and "no se intentó abrir" in salida
 
 
+def test_puerto_que_no_es_el_de_trabajo(entorno, carpeta, capsys):
+    entorno("falso", SAS_PUERTO="8561")
+    _proyecto(carpeta)
+    for orden in (["diagnostico", "--sin-sesion"], ["diagnostico"], ["sas", "probar"]):
+        assert principal(orden) == 2, orden
+        salida = "".join(capsys.readouterr())
+        assert "El puerto 8561 suele ser el del servidor de metadatos" in salida
+        assert "Qué hacer: Pon SAS_PUERTO=8591 en .env" in salida
+
+
+def test_puerto_raro_que_en_esa_empresa_si_sirve(entorno, carpeta, capsys, monkeypatch, puerto):
+    entorno("falso")
+    _proyecto(carpeta)
+    monkeypatch.setitem(conexion.OTROS_PUERTOS, puerto, "el de otro servicio")
+    assert principal(["diagnostico"]) == 0
+    assert principal(["sas", "probar"]) == 0
+    assert "Todo lo que se revisó está bien" in capsys.readouterr().out
+    assert principal(["diagnostico", "--sin-sesion"]) == 2  # sin abrir no se puede saber
+    assert "compruébalo con mlsas diagnostico" in capsys.readouterr().out
+
+
+def test_la_terminal_gana_sobre_env(entorno, carpeta, capsys, monkeypatch, puerto):
+    entorno("falso")
+    _proyecto(carpeta)
+    (carpeta / ".env").write_text("SAS_PUERTO=8561\n", encoding="utf-8")
+    assert principal(["diagnostico", "--sin-sesion"]) == 0
+    assert f"contesta en el puerto {puerto}" in capsys.readouterr().out
+    monkeypatch.delenv("SAS_PUERTO")
+    assert principal(["diagnostico", "--sin-sesion"]) == 2
+    assert "El puerto 8561" in capsys.readouterr().out
+
+
 def test_sin_sesion_y_env_fuera_de_un_proyecto(entorno, carpeta, capsys, monkeypatch):
     entorno("falso", SAS_HOST="", SAS_CLAVE="")
     (carpeta / ".env").write_text(
@@ -112,6 +146,32 @@ def test_proyecto_con_error_igual_revisa_el_equipo(entorno, carpeta, capsys):
     assert principal(["diagnostico"]) == 2
     salida = capsys.readouterr().out
     assert "no es un YAML válido" in salida and "contesta en el puerto" in salida
+
+
+def test_env_cuenta_aunque_proyecto_yaml_este_roto(entorno, carpeta, capsys):
+    entorno("falso", SAS_METODO="")
+    (carpeta / ".env").write_text("SAS_METODO=simulado\n", encoding="utf-8")
+    (carpeta / "proyecto.yaml").write_text("caso: [", encoding="utf-8")
+    assert principal(["diagnostico"]) == 2
+    assert "se usaría 'simulado'" in capsys.readouterr().out
+
+
+def test_la_practica_no_parece_una_conexion_con_sas(entorno, carpeta, capsys):
+    base = carpeta / "s.sqlite"
+    entorno("falso", SAS_METODO="simulado", SAS_SIMULADO=str(base))
+    _proyecto(carpeta)
+    for orden in (["diagnostico"], ["sas", "probar"]):
+        assert principal(orden) == 2
+        salida = capsys.readouterr().out
+        assert "o están en la sesión: MILIB, SASHELP" in salida
+        assert "Qué hacer: Falta la base de práctica" in salida and "administrador" not in salida
+    with SesionSimulada(base) as s:
+        for libreria in ("MILIB", "SASHELP"):
+            s.subir(pd.DataFrame({"X": [1]}), libreria, "T")
+    assert principal(["diagnostico"]) == 0
+    cierre = capsys.readouterr().out.rpartition("\n\n")[2]
+    assert "modo de práctica: los datos son inventados y no hay conexión con SAS" in cierre
+    assert "cambia SAS_METODO a auto en .env" in cierre and "está bien" not in cierre
 
 
 def test_carpeta_sincronizada():

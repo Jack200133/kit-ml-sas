@@ -43,6 +43,10 @@ from .salida import Hallazgo
 
 Anotar = Callable[[str], None]
 MAX_SEGMENTOS = 30
+_MESES = (
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+)  # fmt: skip
 
 
 @dataclass
@@ -70,6 +74,7 @@ class Preparados:
     ultimo: Periodo
     cortes: list[validacion.Corte]
     avisos: list[Hallazgo]
+    medibles: set[Periodo]
 
 
 # --- preparación ----------------------------------------------------------------------------
@@ -101,7 +106,8 @@ def preparar(p: Proyecto, corte: Periodo | None = None) -> Preparados:
     df = variables.aplicar(codigo, p.datos, base.df)
     ultimo = datos.ultimo_con_objetivo(p.datos, df, base.corte)
     df = df[(df[p.datos.fecha] <= pd.Timestamp(base.corte.inicio)) | p.es_pronostico]
-    cortes = validacion.cortes(p, ultimo)
+    medibles = periodos_medibles(p, df)
+    cortes = validacion.cortes(p, ultimo, medibles)
     conocidos = df.loc[df[p.datos.objetivo].notna(), p.datos.fecha]
     validacion.exigir_historia(
         p, [datos.periodo_de(p.datos, conocidos.min())] if len(conocidos) else [], cortes
@@ -117,7 +123,14 @@ def preparar(p: Proyecto, corte: Periodo | None = None) -> Preparados:
         ]
         pasado = df[df[p.datos.fecha] <= pd.Timestamp(ultimo.inicio)]
         avisos += variables.sospechosas(pasado, pasado[p.datos.objetivo], candidatas, p.tipo)
-    return Preparados(base, df, codigo, ultimo, cortes, avisos)
+    return Preparados(base, df, codigo, ultimo, cortes, avisos, medibles)
+
+
+def periodos_medibles(p: Proyecto, df: pd.DataFrame) -> set[Periodo]:
+    """Los que traen algo con qué medir: en un domingo cerrado, con venta cero, no hay WAPE."""
+    y = df[p.datos.objetivo]
+    sirve = y.notna() & ((y != 0) | (p.metrica.principal != "wape"))
+    return {datos.periodo_de(p.datos, x) for x in df.loc[sirve, p.datos.fecha].unique()}
 
 
 # --- medición -------------------------------------------------------------------------------
@@ -156,7 +169,9 @@ def evaluar_base(
         tabla["ingenuo"] = pronostico.error_ingenuo(panel)
     else:
         entrena, evalua = validacion.separar(p, df, corte)
-        tabla = tabular.linea_base(p.datos, df[entrena], df[evalua], lb.metodo, lb.columna)
+        tabla = tabular.linea_base(
+            p.datos, df[entrena], df[evalua], lb.metodo, lb.columna, p.tipo == "clasificacion"
+        )
     return con_real(receta, df, ultimo, tabla, corte)
 
 
@@ -171,8 +186,8 @@ def con_real(
     llave = receta.llave
     if receta.es_pronostico:
         real = pronostico.Panel(df, receta.ajustes(), ultimo).observado()
-        # Una serie que aún no existía en el origen no se podía pronosticar.
-        tabla = tabla[tabla["con_historia"]].drop(columns="con_historia")
+        # Una serie que no estaba en el origen no se habría pronosticado.
+        tabla = tabla[tabla["vigente"]].drop(columns="vigente")
     else:
         real = df[[*llave, receta.datos.objetivo]].rename(columns={receta.datos.objetivo: "real"})
     unida = tabla.merge(real, on=llave, how="inner", validate="m:1")
@@ -216,9 +231,12 @@ def entrenar(
     listos = preparar(p, corte)
     df, ultimo, principal = listos.df, listos.ultimo, p.metrica.principal
     nombres = nombres_metricas(p)
+    de_validacion = [c for c in listos.cortes if c.uso == "validacion"]
+    de_prueba = [c for c in listos.cortes if c.uso == "prueba"]
     anotar(
         f"Datos hasta {ultimo}: {len(df):,} filas, "
-        f"{df[p.datos.entidad].drop_duplicates().shape[0]:,} casos, {len(listos.cortes)} cortes."
+        f"{df[p.datos.entidad].drop_duplicates().shape[0]:,} casos. "
+        f"{len(de_validacion)} cortes para elegir y {len(de_prueba)} de prueba."
     )
 
     recetas = {
@@ -226,8 +244,6 @@ def entrenar(
     }
     una = next(iter(recetas.values()))
     bases = {c.nombre: evaluar_base(p, una, df, c, ultimo) for c in listos.cortes}
-    de_validacion = [c for c in listos.cortes if c.uso == "validacion"]
-    de_prueba = [c for c in listos.cortes if c.uso == "prueba"]
 
     fichas: list[dict[str, Any]] = []
     tablas: dict[str, list[pd.DataFrame]] = {}
@@ -249,6 +265,7 @@ def entrenar(
         anotar(f"  {nombre}: {principal} {valor} en validación ({ficha['segundos']} s)")
 
     ganador = _elegir(fichas, principal)
+    de_ganador = next(x for x in fichas if x["nombre"] == ganador)
     receta = recetas[ganador]
     prueba, por_corte_prueba = [], []
     estimador = None
@@ -267,13 +284,20 @@ def entrenar(
     prueba_unida = pd.concat(prueba, ignore_index=True)
     base_unida = evaluado_base[evaluado_base["uso"] == "prueba"]
 
-    veredicto, motivos = juzgar(p, medida.get(principal, math.nan), base_prueba.get(principal))
+    # Sin ningún valor propio, la línea base es sólo un promedio: ganarle no dice nada de lo que
+    # se hace hoy.
+    sin_base = "sin_dato" in base_unida and bool(base_unida["sin_dato"].all())
+    contra = None if sin_base else base_prueba.get(principal)
+    veredicto, motivos = juzgar(p, medida.get(principal, math.nan), contra)
 
     anotar(f"Ganó {ganador}. Entrenando con toda la historia...")
     final = receta.entrenar(df, ultimo)
     sensibles = sensibles_en_uso(p, final, listos.base.df)
     avisos = [*_aviso_sensibles(sensibles), *listos.avisos]
-    avisos += [*_aviso_base(base_unida), *_avisos_resultado(p, medida, fichas, ganador)]
+    primero = datos.periodo_de(p.datos, df[p.datos.fecha].min())
+    avisos += _aviso_mes(p, primero, ultimo, listos.cortes)
+    avisos += _aviso_semana(p, listos.cortes)
+    avisos += [*_aviso_base(p, base_unida), *_avisos_resultado(p, medida, de_ganador)]
     final.estimador.aprender_bandas(evaluado)
     final.version = _version_nueva(p)
     pasado = listos.base.df
@@ -303,7 +327,7 @@ def entrenar(
             "prueba": base_prueba,
         },
         "mejora": metricas.mejora(
-            principal, medida.get(principal, math.nan), base_prueba.get(principal, math.nan)
+            principal, medida.get(principal, math.nan), math.nan if contra is None else contra
         ),
         "candidatos": fichas,
         "cortes": [
@@ -318,10 +342,11 @@ def entrenar(
         "datos": {
             "filas": len(df),
             "casos": int(df[p.datos.entidad].drop_duplicates().shape[0]),
-            "desde": str(datos.periodo_de(p.datos, df[p.datos.fecha].min())),
+            "desde": str(primero),
             "hasta": str(ultimo),
             "sha256": sha256(listos.base.carpeta / "base.parquet"),
             "conjunto": listos.base.conjunto,
+            "simulados": listos.base.simulada,
         },
         "variables_sha256": sha256_texto(listos.codigo),
         "versiones": versiones(),
@@ -335,10 +360,12 @@ def entrenar(
             "caso": p.nombre,
             "veredicto": veredicto,
             "candidatos_probados": len(recetas),
+            "datos_simulados": listos.base.simulada,
             "metrica": {
                 "nombre": principal,
                 "valor": medida.get(principal),
                 "linea_base": base_prueba.get(principal),
+                "validacion": de_ganador["validacion"].get(principal),
             },
         },
     )
@@ -448,23 +475,81 @@ def _aviso_sensibles(columnas: list[str]) -> list[Hallazgo]:
     ]
 
 
-def _aviso_base(prueba: pd.DataFrame) -> list[Hallazgo]:
+def _aviso_mes(
+    p: Proyecto, primero: Periodo, ultimo: Periodo, cortes: list[validacion.Corte]
+) -> list[Hallazgo]:
+    """Diciembre no se parece a octubre: dice si nadie midió un mes como el que sigue."""
+    sigue = ultimo.mas(1)
+    if not p.es_pronostico or p.datos.frecuencia != "mensual":
+        return []
+    if any(x.inicio.month == sigue.inicio.month for c in cortes for x in c.periodos):
+        return []
+    v = p.validacion
+    # Cortes que hacen falta para que el más antiguo evalúe ese mes, un año antes. Con un paso
+    # mayor que el horizonte quedan meses sin medir, por muchos cortes que haya.
+    salteado = bool(v.paso and v.paso > v.horizonte)
+    paso = v.horizonte if salteado else v.paso or v.horizonte
+    hacen_falta = math.ceil((12 - v.horizonte) / paso) + 1
+    queda = primero.distancia(cortes[-1].origen.mas(-(hacen_falta - 1) * paso))
+    cambio = f"sube validacion.cortes a {hacen_falta - v.prueba}"
+    if salteado:
+        cambio = f"baja validacion.paso a {paso} y {cambio}"
+    return [
+        Hallazgo(
+            "aviso",
+            _MESES[sigue.inicio.month - 1],
+            "es el mes que sigue y ningún corte midió uno igual: si ese mes es distinto a los "
+            "demás, el error real puede no parecerse a éste",
+            f"Para medirlo, {cambio}."
+            if queda >= 11
+            else "Falta historia para medirlo: dilo al presentar el resultado.",
+        )
+    ]
+
+
+def _aviso_semana(p: Proyecto, cortes: list[validacion.Corte]) -> list[Hallazgo]:
+    """Un sábado no se parece a un lunes: por día, la prueba debe cubrir la semana."""
+    v = p.validacion
+    if p.datos.frecuencia != "diaria" or v.esquema == "por_entidad":
+        return []
+    dias = {x.inicio.weekday() for c in cortes if c.uso == "prueba" for x in c.periodos}
+    if len(dias) >= 5:
+        return []
+    hacen_falta = math.ceil(7 / v.horizonte) if p.es_pronostico else 7
+    return [
+        Hallazgo(
+            "aviso",
+            "prueba",
+            f"sólo mide {len(dias)} de los días de la semana, y un sábado no se parece a un lunes",
+            f"Pon validacion.prueba: {hacen_falta} y otros tantos en validacion.cortes"
+            + (", y quita validacion.paso." if v.paso else "."),
+        )
+    ]
+
+
+def _aviso_base(p: Proyecto, prueba: pd.DataFrame) -> list[Hallazgo]:
     """La estimación actual del negocio suele faltar en los casos nuevos, que son los difíciles."""
-    faltan = float(prueba["prediccion"].isna().mean())
-    if not 0.01 <= faltan < 1:
+    promedios = {
+        "pronostico": "el promedio reciente de cada serie",
+        "regresion": f"el promedio de {p.datos.objetivo}",
+        "clasificacion": "el promedio de esa columna",
+    }
+    faltan = float(prueba["sin_dato"].mean()) if "sin_dato" in prueba else 0.0
+    if faltan < 0.01:
         return []
     return [
         Hallazgo(
             "aviso",
             "línea base",
-            f"no tiene valor en {faltan:.0%} de los casos de prueba: su error se mide sólo en los "
-            "demás y el del modelo en todos, así que la comparación no es pareja",
+            f"no tiene valor en {faltan:.0%} de los casos de prueba: ahí se usó "
+            f"{promedios[p.tipo]}, para medirla en los mismos casos que el modelo",
+            "Si hoy se hace otra cosa en esos casos, calcúlala en SAS y ponla en esa columna.",
         )
     ]
 
 
 def _avisos_resultado(
-    p: Proyecto, prueba: dict[str, float], fichas: list[dict[str, Any]], ganador: str
+    p: Proyecto, prueba: dict[str, float], ficha: dict[str, Any]
 ) -> list[Hallazgo]:
     avisos = []
     principal = p.metrica.principal
@@ -472,7 +557,6 @@ def _avisos_resultado(
     if math.isfinite(sesgo) and abs(sesgo) > 0.10:
         lado = "de más" if sesgo > 0 else "de menos"
         avisos.append(Hallazgo("aviso", "sesgo", f"en promedio estima {abs(sesgo):.0%} {lado}"))
-    ficha = next(f for f in fichas if f["nombre"] == ganador)
     en_validacion = ficha["validacion"].get(principal, math.nan)
     peor = metricas.mejora(principal, prueba.get(principal, math.nan), en_validacion)
     if math.isfinite(peor) and peor < -0.25:
@@ -628,6 +712,7 @@ def listar(p: Proyecto) -> list[dict[str, Any]]:
                 "veredicto": ficha.get("veredicto"),
                 "metrica": ficha.get("metrica"),
                 "entrenado_hasta": ficha.get("entrenado_hasta"),
+                "datos_simulados": bool(ficha.get("datos_simulados")),
             }
         )
     return salida_

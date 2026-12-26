@@ -9,7 +9,7 @@ MCP es la forma en que Claude Code, Codex y GitHub Copilot usan programas de fue
 | Herramienta | Qué responde | Usa SAS |
 |---|---|---|
 | `catalogo_buscar` | qué tablas documentadas hablan de un tema | no |
-| `catalogo_ver` | la ficha de una tabla: qué es una fila, clave, corte, trampas | no |
+| `catalogo_ver` | la ficha de una tabla: qué es una fila, clave, corte, trampas y lo que advierte su diccionario | no |
 | `sas_tablas` | tablas de una librería, con filas y etiqueta | sí |
 | `sas_columnas` | columnas de una tabla y cuáles son sensibles | sí |
 | `sas_resumen` | agregados de una columna, en total o por grupo | sí |

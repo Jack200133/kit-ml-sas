@@ -22,7 +22,9 @@ Usa esta lista como mapa, no como formulario: salta lo que la persona ya dijo y 
 | ¿Cuándo se llega a saber el valor real? | `datos.maduracion` | «Al cerrar la semana» / «tres meses después» |
 | ¿Cuándo quedan listos los datos del último período? | `produccion.espera_dias` | «El martes en la mañana» |
 | ¿Quién queda fuera? | `caso.poblacion` | «Productos descontinuados y bodegas de tránsito» |
+| ¿Los casos se van, como un cliente que deja de comprar? ¿Cuándo dejan de contar? | `caso.poblacion` y, en un pronóstico, `datos.vigencia` | «Activo es quien compró en los últimos 3 meses» |
 | ¿Qué se sabe de antemano del futuro? | `datos.conocidas_futuro` | «El plan de promociones y los feriados» |
+| Si es por día: ¿qué días no se abre? ¿Corre también el fin de semana? | `validacion.horizonte`, columna de feriados (skill `ml-extraer-datos`, «Si el pronóstico es diario») | «Cerramos domingos y feriados» |
 | ¿Hay épocas o sucesos raros en la historia? | notas para entrenar | «En marzo la bodega norte estuvo cerrada» |
 
 Cuidado con dos confusiones comunes:

@@ -53,6 +53,11 @@ _VARIABLES = (
     "SAS_SIMULADO",
 )
 _PRUEBA = "_MLSAS_DIAGNOSTICO"
+_PRACTICA = (
+    "Estás en modo de práctica: los datos son inventados y no hay conexión con SAS.\n"
+    "Para usar tu SAS, cambia SAS_METODO a auto en .env y escribe SAS_HOST, SAS_USUARIO y "
+    "SAS_CLAVE."
+)
 
 
 @dataclass
@@ -87,6 +92,8 @@ class Diagnostico:
             SALIDA_CONFIGURACION: "Hay algo que corregir (código 2). Repetir no ayuda.",
             SALIDA_TODAVIA_NO: "SAS no responde (código 4). Intenta más tarde.",
         }[self.codigo]
+        if self.metodo == "simulado":  # que un «todo bien» no parezca una conexión con SAS
+            final = _PRACTICA if self.codigo == SALIDA_OK else f"{final}\n{_PRACTICA}"
         return "\n".join([*map(str, self.hallazgos), "", final])
 
 
@@ -102,9 +109,9 @@ def revisar(p: Proyecto | None, carpeta: Path, sin_sesion: bool = False) -> Diag
         return d
     d.bien("método", f"se usaría '{d.metodo}': {porque}")
     if d.metodo == "simulado":
-        d.nota("método", "la sesión simulada sirve para practicar; no es SAS")
+        d.nota("método", "es el modo de práctica: datos inventados, sin conexión con SAS")
     else:
-        _requisitos(d)
+        _requisitos(d, sin_sesion)
     if sin_sesion:
         d.nota("sesión", "no se abrió (--sin-sesion)")
     elif d.codigo != SALIDA_OK:
@@ -190,7 +197,7 @@ def _git(carpeta: Path, *orden: str) -> bool:
         return False
 
 
-def _requisitos(d: Diagnostico) -> None:
+def _requisitos(d: Diagnostico, sin_sesion: bool) -> None:
     try:
         d.bien("paquete", f"saspy {metadata.version('saspy')}")
     except metadata.PackageNotFoundError:
@@ -210,9 +217,23 @@ def _requisitos(d: Diagnostico) -> None:
         s = conexion.servidor()
         d.bien("credenciales", "hay usuario y clave (no se muestran)")
         conexion.probar_red(s)
-        d.bien("red", f"el servidor de SAS_HOST contesta en el puerto {s.puerto}")
     except ErrorMLSAS as error:
         d.fallo("conexión", error)
+        return
+    contesta = f"el servidor de SAS_HOST contesta en el puerto {s.puerto}"
+    if s.puerto not in conexion.OTROS_PUERTOS:
+        d.bien("red", contesta)
+    elif sin_sesion or d.codigo != SALIDA_OK:
+        d.fallo(
+            "red",
+            conexion.puerto_de_otro(
+                s.puerto,
+                "Ahí contesta algo, pero sin abrir una sesión no se sabe qué es.",
+                si_es="compruébalo con mlsas diagnostico, que abre una sesión",
+            ),
+        )
+    else:
+        d.nota("red", f"{contesta}, que suele ser {conexion.OTROS_PUERTOS[s.puerto]}")
 
 
 def _java(d: Diagnostico) -> None:
@@ -256,6 +277,10 @@ def _librerias(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
             "falta anotar en proyecto.yaml cuáles se van a leer (sas.librerias_lectura)",
         )
         return
+    if s.metodo == "simulado":
+        if faltan := [lib for lib in pedidas if lib not in visibles]:
+            d.error("librerías", f"no están en la sesión: {', '.join(faltan)}", s.que_hay())
+        return
     for libreria in pedidas:
         if libreria not in visibles:
             d.error(
@@ -265,7 +290,7 @@ def _librerias(d: Diagnostico, s: Sesion, p: Proyecto | None) -> None:
                 "pide al administrador que se asigne sola al entrar, o agrega su LIBNAME.",
             )
     presentes = [lib for lib in pedidas if lib in visibles]
-    if not presentes or s.metodo == "simulado":
+    if not presentes:
         return
     df = s.consultar(
         "select distinct upcase(libname) as nombre length=8, readonly as solo_lectura length=8 "

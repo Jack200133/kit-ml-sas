@@ -26,9 +26,15 @@ def reentrenar(
         "reporte_entrenamiento": nuevo.carpeta_reporte,
         "comparacion": None,
     }
-    if campeon.leer(p) is None:
+    actual = campeon.leer(p)
+    if not campeon.hay_rival(actual, {"datos_simulados": nuevo.datos["datos"]["simulados"]}):
         cambiar = nuevo.apto
-        motivos = nuevo.datos["motivos"] or ["No hay un modelo en producción contra el cual medir."]
+        sin_rival = (
+            "El modelo en uso es de práctica: no se compara con uno que aprendió de tu SAS."
+            if actual
+            else "No hay un modelo en producción contra el cual medir."
+        )
+        motivos = nuevo.datos["motivos"] or [sin_rival]
     else:
         comparado = comparacion.comparar(p, nuevo.version, corte, anotar)
         resultado["comparacion"] = comparado

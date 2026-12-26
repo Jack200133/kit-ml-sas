@@ -88,6 +88,7 @@ class Receta:
             conocidas_futuro=[c for c in d.conocidas_futuro if c not in fuera],
             excluir=sorted(fuera),
             rellenar=d.rellenar,
+            vigencia=d.vigencia,
             transformacion=self.transformacion,
             semilla=self.semilla,
         )

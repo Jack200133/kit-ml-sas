@@ -2,7 +2,10 @@
 #   Construir:       docker compose -f despliegue/docker/compose.yaml build correr
 #   Correr una vez:  docker compose -f despliegue/docker/compose.yaml run --rm correr
 #   Otro comando:    docker compose -f despliegue/docker/compose.yaml run --rm correr estado
-# El horario lo pone el servidor (cron, systemd o el Programador de tareas).
+# El horario lo pone el servidor (cron, systemd o el Programador de tareas), con este comando:
+#   docker compose -f despliegue/docker/compose.yaml run --rm -T correr correr --programada
+# El primer "correr" es el servicio de abajo; el segundo, el comando. --programada le dice a
+# "mlsas estado" que salió sola: a mano no se pone.
 
 name: {{nombre}}
 

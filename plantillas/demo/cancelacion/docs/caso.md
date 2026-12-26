@@ -38,4 +38,4 @@ el modelo le haya dado más riesgo al que canceló. Adivinar da 0.50. Atención 
 ## Fuera de este caso
 
 - Qué ofrecerle a cada cliente. El modelo dice quién, no qué hacer.
-- Clientes dados de baja por falta de pago.
+- Por qué se va cada quien. Los datos dicen que canceló, no el motivo.

@@ -95,6 +95,13 @@ def test_pronostico_semanal_usa_ocho_cortes(tmp_path):
 
 
 @pytest.mark.parametrize("tipo", TIPOS)
+def test_por_dia_la_prueba_cubre_una_semana(tmp_path, tipo):
+    p = config.cargar(_crear(tmp_path / "x", tipo, frecuencia="diaria", git=False).carpeta)
+    v = p.validacion
+    assert v.prueba * (v.horizonte if tipo == "pronostico" else 1) == 7 and v.cortes >= 7
+
+
+@pytest.mark.parametrize("tipo", TIPOS)
 def test_el_ejemplo_de_sas_pasa_la_revision(tmp_path, tipo):
     carpeta = _crear(tmp_path / "x", tipo, git=False).carpeta
     p = _completar(carpeta)
@@ -265,6 +272,10 @@ def test_sin_git(tmp_path, monkeypatch):
         (
             {"url": "https://u:secreto@ejemplo.org/kit.git", "vcs_info": {"commit_id": "abc"}},
             "kit-ml-sas[sas] @ git+https://ejemplo.org/kit.git@abc",
+        ),
+        (  # quien no tiene git instala el ZIP
+            {"url": "https://u:secreto@ejemplo.org/kit.zip", "archive_info": {"hash": "x"}},
+            "kit-ml-sas[sas] @ https://ejemplo.org/kit.zip",
         ),
     ],
 )

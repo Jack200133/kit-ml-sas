@@ -43,8 +43,8 @@ La persona copia `.env.example` como `.env` y completa `SAS_HOST`, `SAS_PUERTO` 
 mlsas diagnostico
 ```
 
-- Código 0: funciona. Dice versión y codificación de SAS.
-- Código 2: hay algo que corregir (clave, servidor, permiso, Java). Repetir no ayuda.
+- Código 0: funciona. Dice versión y codificación de SAS. Si termina con «Estás en modo de práctica», **no** es SAS: cambia `SAS_METODO`.
+- Código 2: hay algo que corregir (clave, servidor, puerto, permiso, Java). Repetir no ayuda. Con el puerto 8561 u 8581 sale este código: son de otros servicios de SAS.
 - Código 4: SAS no contestó. Revisa la VPN y vuelve a intentar más tarde.
 
 El mensaje ya trae la causa traducida. Si no alcanza, busca el texto en [references/problemas.md](references/problemas.md).
@@ -77,4 +77,13 @@ Con los comandos de arriba se logra lo mismo, así que no lo instales si la empr
 
 `mlsas estado` debe mostrar avance en el paso 3. Sigue con `ml-catalogar-tablas`: escribir consultas sin saber qué significa cada tabla es la causa más común de modelos equivocados.
 
-Si no se logra conectar hoy, el proyecto no se detiene: con `SAS_METODO=simulado` y `mlsas demo` se practica todo el proceso, y el catálogo se puede adelantar con un diccionario en Excel. Deja escrito qué falta y a quién pedirlo.
+## Si hoy no se logra conectar
+
+El proyecto no se detiene. Sin conexión se puede:
+
+- leer el proceso que ya existe en Enterprise Guide: `mlsas egp proyecto.egp`, y sigue `ml-extraer-datos`;
+- pasar el diccionario de Excel al catálogo y dejar las fichas en borrador, con `ml-catalogar-tablas`;
+- escribir los programas SAS y revisarlos con `mlsas extraer --solo-revisar`;
+- practicar todo el proceso con datos inventados, **en otra carpeta**: `mlsas demo demanda practica`.
+
+Deja escrito qué falta y a quién pedirlo. No pongas `SAS_METODO=simulado` en el proyecto de verdad para «avanzar»: saldría un modelo de datos inventados.

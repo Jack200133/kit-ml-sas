@@ -96,7 +96,7 @@ Con [saspy](https://github.com/sassoftware/saspy), desde SAS 9.4 y Enterprise Gu
 | Método | Dónde | Qué usa |
 |---|---|---|
 | **COM** | Windows con Enterprise Guide instalado | lo mismo que Enterprise Guide; no hace falta Java |
-| **IOM** | Windows, Linux o Mac | Java, y el servidor y puerto que ya usa Enterprise Guide (casi siempre 8591) |
+| **IOM** | Windows, Linux o Mac | Java, y el servidor y el puerto del Workspace Server de SAS (casi siempre 8591) |
 
 `SAS_METODO=auto` escoge. La clave vive en `.env`, que no va a git, o en el archivo `authinfo` de SAS. `mlsas diagnostico` revisa cada pieza y dice cuál falla. Más en [docs/conexion-sas.md](docs/conexion-sas.md).
 

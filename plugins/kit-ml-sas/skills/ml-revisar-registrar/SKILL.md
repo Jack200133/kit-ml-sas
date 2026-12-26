@@ -17,11 +17,13 @@ Al terminar hay un pull request (o una carpeta de evidencia, si no usan GitHub) 
 
 ```text
 mlsas modelos
-mlsas comparar VERSION
 mlsas datos validar
+mlsas comparar VERSION
 ```
 
-`comparar` mide el candidato y el modelo en producción con los mismos datos, y recomienda cambiar (código 3) o mantener (código 0). Si todavía no hay modelo en producción, la comparación es contra la línea base y ya está en el reporte de entrenamiento.
+`modelos` lista las versiones. Propón la que mejor salió en **validación** con los mismos datos, que no siempre es la última; elegir mirando la prueba es quedarse con la que tuvo suerte.
+
+`comparar` mide el candidato y el modelo en producción con los mismos datos, y recomienda cambiar (código 3) o mantener (código 0). Si todavía no hay uno en producción, lo dice y termina en 4: entonces la comparación que vale es contra la línea base, y ya está en el reporte de entrenamiento.
 
 Pide más certeza mientras más candidatos compitieron (90% con uno, 95% con dos): el mejor de varios siempre parece un poco mejor de lo que es. No repitas entrenamientos hasta que diga «cambiar»: cada intento extra es otra oportunidad de ganar por azar, y el comando no puede contarlos.
 
@@ -47,9 +49,11 @@ Corrige lo que encuentre y vuelve a entrenar si cambia el modelo. Lo que decidas
 mlsas registrar VERSION
 ```
 
-Guarda en MLflow parámetros, métricas, reporte y modelo. Es opcional y repetirlo no duplica nada. Para instalarlo, usar un servidor compartido o entender los alias: [references/mlflow.md](references/mlflow.md).
+Guarda en MLflow parámetros, métricas, reporte y modelo. Es opcional: si MLflow no está instalado, el comando lo dice; sigue sin él y menciónalo al cerrar. Repetirlo no duplica nada. Para instalarlo, usar un servidor compartido o entender los alias: [references/mlflow.md](references/mlflow.md).
 
 ## 4. Prepara la propuesta
+
+Antes, pon al día `docs/ficha-modelo.md` y `docs/decisiones.md` y guárdalos en git. Es lo que lee quien aprueba, y la propuesta sale de lo que ya está guardado.
 
 ```text
 mlsas proponer VERSION --motivo "baja el error de 27% a 18% y no empeora en productos nuevos" --pr
@@ -64,11 +68,12 @@ Después entrega el enlace con un resumen corto: qué mejora, cuánto, dónde si
 
 ## Sin GitHub
 
-La persona, no tú, corre en su terminal:
+1. Corre `mlsas proponer` sin `--pr`. El texto queda en `.mlsas/propuestas/VERSION.md`: dáselo a quien aprueba junto con el reporte de entrenamiento.
+2. Si está de acuerdo, esa persona, no tú, corre en su terminal:
 
-```text
-mlsas promover VERSION --aprobado-por "Nombre Apellido"
-```
+   ```text
+   mlsas promover VERSION --aprobado-por "Nombre Apellido"
+   ```
 
 Queda escrito quién aprobó, cuándo y por qué en `modelos/historial.md`.
 
@@ -80,3 +85,5 @@ Queda escrito quién aprobó, cuándo y por qué en `modelos/historial.md`.
 ## Volver al modelo anterior
 
 Con GitHub, la persona abre el PR que lo cambió y usa **Revert**. Sin GitHub, corre `mlsas promover --regresar --aprobado-por "…" --motivo "…"`. Es rápido y no se pierde nada: ante un problema en producción, primero se regresa y después se investiga.
+
+Lo ya entregado sigue siendo del modelo retirado. Con el visto bueno de la persona, rehazlo con `mlsas correr --corte CORTE --forzar`; si se regresó con Revert, antes haz `git pull`.

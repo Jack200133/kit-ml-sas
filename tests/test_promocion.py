@@ -5,15 +5,18 @@ Los repositorios y el servidor (``git init --bare``) son de verdad, en carpetas 
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import comparar_con
 
-from mlsas import campeon, modelo, promocion
+from mlsas import campeon, config, estado, modelo, promocion
 from mlsas.errores import EnMarcha, ErrorAprobacion, ErrorMLSAS, ErrorModelo
 
 IGNORADOS = ".mlsas/\ndatos/\nreportes/\nmodelos/candidatos/\nmodelos/anteriores/\n"
@@ -104,6 +107,116 @@ def test_promover_exige_la_evidencia(crear_proyecto, guardar_candidato):
     promocion.promover(p, "v2", "Ana Prueba", "decisión del comité")
     with pytest.raises(ErrorModelo, match="ya está en producción"):
         promocion.promover(p, "v2", "Ana Prueba")
+
+
+def test_un_candidato_de_practica_no_llega_a_produccion(sin_git, monkeypatch):
+    p = sin_git
+    ruta = p.ruta("modelos", "candidatos", "v2", "ficha.json")
+    ficha = json.loads(ruta.read_text("utf-8")) | {"datos_simulados": True}
+    ruta.write_text(json.dumps(ficha), encoding="utf-8")
+    monkeypatch.setenv("SAS_METODO", "com")
+    with pytest.raises(ErrorAprobacion, match="datos inventados"):
+        promocion.promover(p, "v2", "Ana Prueba", "con motivo tampoco")
+    assert campeon.leer(p)["version"] == "v1"
+    monkeypatch.setenv("SAS_METODO", "simulado")  # el demo sí tiene que poder terminarse
+    promocion.promover(p, "v2", "Ana Prueba")
+    assert campeon.leer(p)["datos_simulados"]
+
+
+def test_uno_de_practica_no_le_hace_sombra_al_real(sin_git, monkeypatch):
+    """Con SAS de verdad, comparar contra el de práctica recomendaba quedarse con el de práctica."""
+    p = sin_git
+    campeon.escribir(p, campeon.leer(p) | {"datos_simulados": True})
+    shutil.rmtree(p.ruta("reportes/comparacion"))
+    guardado = p.ruta("modelos", "campeon", "ficha.json")
+    ficha = json.loads(guardado.read_text("utf-8")) | {"datos_simulados": True}
+    guardado.write_text(json.dumps(ficha), encoding="utf-8")
+    assert "--motivo" not in promocion.como_aprobar(p, "v2")
+    promocion.promover(p, "v2", "Ana Prueba")
+    assert campeon.leer(p)["version"] == "v2"
+    with pytest.raises(ErrorAprobacion, match="v1 se entrenó con datos inventados"):
+        promocion.regresar(p, "Ana Prueba", "falló")
+    assert campeon.leer(p)["version"] == "v2"
+    monkeypatch.setenv("SAS_METODO", "simulado")
+    assert promocion.regresar(p, "Ana Prueba", "sigo practicando")["version"] == "v1"
+
+
+def test_el_comando_de_aprobar_funciona_copiado_tal_cual(crear_proyecto, guardar_candidato):
+    p = crear_proyecto("regresion")
+    guardar_candidato(p, "malo", veredicto="no_apto")
+    assert promocion.como_aprobar(p, "malo").endswith('"Su Nombre" --motivo "..."')
+    guardar_candidato(p, "v1")
+    assert promocion.como_aprobar(p, "v1").endswith('"Su Nombre"')
+    promocion.promover(p, "v1", "Ana Prueba")
+    guardar_candidato(p, "v2", mejor_que="v1")
+    assert promocion.como_aprobar(p, "v2").endswith('"Su Nombre"')
+    comparar_con(p, "v2", "v1", veredicto="mantener")
+    assert promocion.como_aprobar(p, "v2").endswith('--motivo "..."')
+
+
+@pytest.mark.parametrize(
+    ("acordado", "dice"),
+    [
+        ({"aceptable": 4.0}, r"4.80 no alcanza el valor aceptable \(4.00\).*era 12.00"),
+        ({"principal": "rmse"}, "se midió con MAE y hoy proyecto.yaml pide RMSE"),
+        ({"aceptable": None}, "no dice desde qué valor"),
+    ],
+)
+def test_manda_lo_acordado_hoy_y_no_lo_de_cuando_se_entreno(
+    crear_proyecto, guardar_candidato, capsys, acordado, dice
+):
+    from mlsas import cli
+
+    p = crear_proyecto("regresion")
+    guardar_candidato(p, "v1")
+    reporte = p.carpeta_reporte("entrenamiento", "v1")
+    reporte.mkdir(parents=True)
+    guardado = {"metrica": {"principal": "mae", "aceptable": 12}}
+    (reporte / "resultados.json").write_text(json.dumps(guardado), encoding="utf-8")
+    ruta = p.raiz / "proyecto.yaml"
+    contenido = yaml.safe_load(ruta.read_text(encoding="utf-8"))
+    contenido["metrica"] |= acordado
+    ruta.write_text(yaml.safe_dump(contenido, allow_unicode=True), encoding="utf-8")
+    p = config.cargar(p.raiz)
+    with pytest.raises(ErrorAprobacion, match=dice):
+        promocion.promover(p, "v1", "Ana Prueba")
+    assert promocion.como_aprobar(p, "v1").endswith('--motivo "..."')
+    assert "hoy no cumple lo acordado" in promocion._cuerpo(p, "v1", "")
+    assert cli.principal(["modelos", "--proyecto", str(p.raiz)]) == 0
+    assert "era apto; hoy no cumple" in capsys.readouterr().out
+    assert cli.principal(["modelos", "--json", "--proyecto", str(p.raiz)]) == 0
+    assert json.loads(capsys.readouterr().out)["candidatos"][0]["cumple_hoy"] is False
+    promocion.promover(p, "v1", "Ana Prueba", "de todos modos sirve")
+    assert campeon.leer(p)["veredicto"] == "no_apto"
+
+
+def test_aflojar_lo_acordado_no_vuelve_apto_a_un_candidato(crear_proyecto, guardar_candidato):
+    p = crear_proyecto("regresion")
+    guardar_candidato(p, "v1", veredicto="no_apto")
+    reporte = p.carpeta_reporte("entrenamiento", "v1")
+    reporte.mkdir(parents=True)
+    guardado = {"metrica": {"aceptable": 4}, "motivos": ["mae 4.80 no alcanza."]}
+    (reporte / "resultados.json").write_text(json.dumps(guardado), encoding="utf-8")
+    with pytest.raises(ErrorAprobacion, match="era 4.00; hoy es 12.00; .*no lo vuelve apto"):
+        promocion.promover(p, "v1", "Ana Prueba")
+
+
+def test_dice_si_lo_entregado_es_del_modelo_que_se_quito(sin_git, capsys):
+    from mlsas import cli
+
+    p = sin_git
+    for corte, version in (("2025-01", "v2"), ("2025-02", "v1")):
+        carpeta = p.ruta("datos", "salida", corte)
+        carpeta.mkdir(parents=True)
+        ficha = {"caso": p.nombre, "corte": corte, "modelo": version, "datos_simulados": False}
+        (carpeta / "manifiesto.json").write_text(json.dumps(ficha), encoding="utf-8")
+    orden = ["promover", "--aprobado-por", "Ana Prueba", "--proyecto", str(p.raiz)]
+    assert cli.principal([*orden, "v2"]) == 0
+    dicho = capsys.readouterr().out
+    assert "corte 2025-02 siguen siendo del modelo v1" in dicho
+    assert dicho.strip().endswith("mlsas correr --corte 2025-02 --forzar")
+    assert cli.principal([*orden, "--regresar", "--motivo", "falló", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["siguiente"] is None  # lo entregado ya es de v1
 
 
 def test_ida_y_vuelta_varias_veces(sin_git):
@@ -233,9 +346,9 @@ def test_proponer_no_toca_nada_de_la_persona(con_git):
     git(p.raiz, "add", "listo.txt")
     with (p.raiz / "proyecto.yaml").open("a", encoding="utf-8") as archivo:
         archivo.write("# a medias\n")
-    antes, estado = foto(p.raiz), git(p.raiz, "status", "--porcelain")
+    antes, sin_guardar = foto(p.raiz), git(p.raiz, "status", "--porcelain")
     r = promocion.proponer(p, "v2", "baja el error")
-    assert foto(p.raiz) == antes and git(p.raiz, "status", "--porcelain") == estado
+    assert foto(p.raiz) == antes and git(p.raiz, "status", "--porcelain") == sin_guardar
     assert git(p.raiz, "branch", "--show-current") == r["base"] == "main"
     assert len(git(p.raiz, "worktree", "list").splitlines()) == 1
     cambiados = git(p.raiz, "diff", "--name-only", "main", "modelo/v2").splitlines()
@@ -253,9 +366,60 @@ def test_se_sabe_que_hay_propuesto(con_git, tmp_path):
     git(tmp_path, "init", "-q", "--bare", str(servidor))
     git(con_git.raiz, "remote", "add", "origin", str(servidor))
     git(con_git.raiz, "push", "-q", "origin", "modelo/v2", "modelo/v2:modelo/v3")
+    ordenes = "git branch -D modelo/v2   y   git push origin --delete modelo/v2"
+    assert promocion.como_descartar(con_git, "v2") == ordenes
     git(con_git.raiz, "branch", "-D", "modelo/v2")
     git(con_git.raiz, "fetch", "-q")
     assert promocion.propuestas(con_git) == ["v3", "v2"]
+    # Lo que se aconseja tiene que quitarla de la lista; si no, insistiría para siempre.
+    assert promocion.como_descartar(con_git, "v2") == "git push origin --delete modelo/v2"
+    git(con_git.raiz, "push", "-q", "origin", "--delete", "modelo/v2")
+    assert promocion.propuestas(con_git) == ["v3"]
+
+
+@pytest.mark.parametrize("como", ["merge", "squash"])
+def test_un_revert_en_git_tambien_la_retira(con_git, como):
+    """El Revert borra su renglón del historial, y la rama puede quedar o no."""
+    p = con_git
+    promocion.proponer(p, "v2")
+    assert "v2 propuesto" in estado.revisar(p)["pasos"][7]["evidencia"]
+    if como == "merge":
+        git(p.raiz, "merge", "-q", "--no-ff", "-m", "une", "modelo/v2")
+        git(p.raiz, "revert", "--no-edit", "-m", "1", "HEAD")
+    else:
+        git(p.raiz, "merge", "-q", "--squash", "modelo/v2")
+        confirmar(p.raiz)
+        git(p.raiz, "revert", "--no-edit", "HEAD")
+    assert "v2" not in p.ruta("modelos", "historial.md").read_text(encoding="utf-8")
+    for con_rama in (True, False):
+        if not con_rama:
+            git(p.raiz, "branch", "-D", "modelo/v2")
+        paso = estado.revisar(p)["pasos"][7]
+        assert (paso["estado"], paso["evidencia"]) == ("hecho", "v2 ya estuvo en uso y se quitó")
+
+
+def test_se_ve_lo_que_propuso_otro_equipo(con_git, tmp_path):
+    promocion.proponer(con_git, "v2")
+    git(tmp_path, "clone", "-q", "--bare", str(con_git.raiz), "srv.git")
+    git(tmp_path, "clone", "-q", "srv.git", "colega")
+    paso = estado.revisar(config.cargar(tmp_path / "colega"))["pasos"][7]
+    assert paso["estado"] == "en curso" and "v2 propuesto" in paso["evidencia"]
+    assert "pull request de la rama modelo/v2" in paso["siguiente"]
+
+
+def test_se_sabe_si_una_propuesta_es_de_practica(con_git, monkeypatch):
+    """Aunque el candidato no esté en este equipo: lo dice la rama."""
+    p, ficha = con_git, con_git.ruta("modelos", "candidatos", "v2", "ficha.json")
+    promocion.proponer(p, "v2")
+    assert not promocion.es_de_practica(p, "v2")
+    git(p.raiz, "branch", "-D", "modelo/v2")
+    dicho = json.loads(ficha.read_text("utf-8")) | {"datos_simulados": True}
+    ficha.write_text(json.dumps(dicho), encoding="utf-8")
+    monkeypatch.setenv("SAS_METODO", "simulado")
+    promocion.proponer(p, "v2")
+    assert promocion.es_de_practica(p, "v2")
+    shutil.rmtree(ficha.parent)
+    assert promocion.es_de_practica(p, "v2")
 
 
 def test_unir_la_rama_es_aprobar(con_git):
@@ -491,5 +655,6 @@ def test_donde_no_hay_git_se_confia_en_el_archivo(con_git, monkeypatch):
     monkeypatch.setenv("PATH", "")
     assert promocion.rama_actual(p) == ""
     promocion.exigir_aprobado(p)
-    with pytest.raises(ErrorMLSAS, match="No encuentro git"):
+    with pytest.raises(ErrorMLSAS, match="No encuentro git") as error:
         promocion.proponer(p, "v2")
+    assert "sin pull request: mlsas promover v2 --aprobado-por" in error.value.que_hacer

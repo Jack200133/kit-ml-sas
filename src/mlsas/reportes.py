@@ -32,6 +32,8 @@ NOMBRE_BASE = {
     "tasa": "la tasa promedio",
 }
 
+DATOS_SIMULADOS = "Datos inventados (SAS_METODO=simulado): sirven para practicar, no para decidir."
+
 
 def _formato(nombre: str) -> Callable[[float], str]:
     return lambda v: metricas.texto(nombre, v)
@@ -53,8 +55,9 @@ def _compacto(valor: float) -> str:
 def _avisos(avisos: list[Any]) -> list[str]:
     textos = []
     for a in avisos:
-        donde, mensaje = (a["donde"], a["mensaje"]) if isinstance(a, dict) else (a.donde, a.mensaje)
-        textos.append(f"{donde}: {mensaje}")
+        x = a if isinstance(a, dict) else vars(a)
+        que_hacer = str(x.get("que_hacer") or "")
+        textos.append(f"{x['donde']}: {x['mensaje']}{'. ' if que_hacer else ''}{que_hacer}")
     return textos
 
 
@@ -63,7 +66,13 @@ def _debajo(texto: str) -> str:
     return f'<p class="tenue">{graficos.escape(texto)}</p>'
 
 
-def _escribir(carpeta: Path, titulo: str, cuerpo: str, resumen: str) -> None:
+def _escribir(
+    carpeta: Path, titulo: str, cuerpo: str, resumen: str, simulados: bool = False
+) -> None:
+    if simulados:
+        cuerpo = graficos.estado("aviso", DATOS_SIMULADOS) + cuerpo
+        encabezado, _, resto = resumen.partition("\n")
+        resumen = f"{encabezado}\n\n**{DATOS_SIMULADOS}**\n{resto}"
     salida.escribir_texto(carpeta / "reporte.html", graficos.pagina(titulo, cuerpo))
     salida.escribir_texto(carpeta / "resumen.md", resumen)
 
@@ -219,7 +228,9 @@ def entrenamiento(
             ]
         ),
     ]
-    _escribir(carpeta, titulo, "".join(partes), resumen_entrenamiento(p, r))
+    _escribir(
+        carpeta, titulo, "".join(partes), resumen_entrenamiento(p, r), r["datos"].get("simulados")
+    )
 
 
 def _num(valor: Any) -> float:
@@ -296,9 +307,12 @@ def resumen_entrenamiento(p: Proyecto, r: dict[str, Any]) -> str:
     ]
     if r["avisos"]:
         lineas += ["Para revisar:", "", *(f"- {x}" for x in _avisos(r["avisos"])), ""]
+    usos = [c["uso"] for c in r["cortes"]]
     lineas.append(
         f"Datos hasta {r['entrenado_hasta']}: {r['datos']['filas']:,} filas, "
-        f"{r['datos']['casos']:,} casos."
+        f"{r['datos']['casos']:,} casos. Se eligió con {usos.count('validacion')} cortes de "
+        f"validación y se midió en {usos.count('prueba')} de prueba, que no influyeron en la "
+        "elección."
     )
     return "\n".join(lineas) + "\n"
 
@@ -355,7 +369,11 @@ def comparacion(p: Proyecto, c: dict[str, Any], carpeta: Path) -> None:
         "<p><strong>La decisión es de una persona.</strong> Este reporte sólo recomienda.</p>",
     ]
     _escribir(
-        carpeta, f"{p.nombre}: comparación de modelos", "".join(partes), resumen_comparacion(p, c)
+        carpeta,
+        f"{p.nombre}: comparación de modelos",
+        "".join(partes),
+        resumen_comparacion(p, c),
+        c.get("datos_simulados"),
     )
 
 
@@ -495,7 +513,13 @@ def monitoreo(p: Proyecto, m: dict[str, Any], carpeta: Path) -> None:
         ]
     if m["avisos"]:
         partes += ["<h2>Para revisar</h2>", graficos.lista(m["avisos"])]
-    _escribir(carpeta, f"{p.nombre}: monitoreo", "".join(partes), resumen_monitoreo(p, m))
+    _escribir(
+        carpeta,
+        f"{p.nombre}: monitoreo",
+        "".join(partes),
+        resumen_monitoreo(p, m),
+        m.get("datos_simulados"),
+    )
 
 
 def resumen_monitoreo(p: Proyecto, m: dict[str, Any]) -> str:

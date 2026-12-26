@@ -30,6 +30,19 @@ from .nombres import es_familia, generalizar, nombre_archivo, separar
 from .texto import leer_csv, plano, una_linea
 
 SIN_DOCUMENTAR = "sin documentar"
+DEL_FUTURO = "PUEDE TRAER INFORMACIÓN DEL FUTURO"
+# «Se calcula con la compra del mes siguiente»: al predecir, ese dato todavía no existe.
+_HABLA_DEL_FUTURO = re.compile(
+    r"\b(?:mes(?:es)?|semanas?|dias|anos?|trimestres?|periodos?|cortes?|cierres?)"
+    r" (?:siguiente|proxim|posterior)"
+    r"|\b(?:siguientes?|proxim[oa]s?|posterior(?:es)?) (?:\d+ )?"
+    r"(?:mes|semana|dias|ano|trimestre|periodo|corte|cierre)"
+    r"|(?<!uso )(?<!usos )\bfutur[oa]s?\b(?! uso)"
+    r"|\b(?:despues del|posterior(?:es)? al) (?:mes|corte|cierre)"
+)
+_FECHA_DE_CARGA = re.compile(
+    r"\bdia (?:\w+ ){0,2}del? (?:mes|semana|trimestre) (?:siguiente|proxim)"
+)
 
 
 @dataclass
@@ -49,13 +62,14 @@ class Columna:
     sensible: str = ""  # "prohibida" | "cuidado" | ""
     decidida: bool = True  # False: lo dice el nombre de la columna, no una persona
     otros: list[str] = field(default_factory=list)  # significados que no coinciden
+    notas: list[str] = field(default_factory=list)  # lo que advierten los diccionarios
     existe: bool = True
 
     @property
     def documentada(self) -> bool:
         return self.origen != SIN_DOCUMENTAR
 
-    def linea(self) -> str:
+    def linea(self, con_notas: bool = True) -> str:
         """``SEGMENTO | char 1 | A premium, B masivo [ficha]``."""
         tipo = " ".join(t for t in (self.tipo or "?", self.largo) if t)
         detalles = [self.significado or "sin documentar"]
@@ -78,6 +92,8 @@ class Columna:
             texto += " · SÓLO EN TOTALES DE 11 O MÁS"
         if not self.existe:
             texto += " · YA NO EXISTE EN SAS"
+        if con_notas and self.notas:  # al final: quien recorta la línea no pierde «PROHIBIDA»
+            texto += f" · nota: {' / '.join(self.notas)}"
         return texto
 
     def _medido(self) -> list[str]:
@@ -192,6 +208,14 @@ class Catalogo:
                 salida.setdefault(fila["columna"], []).append(fila)
         return salida
 
+    def notas(self, tabla: str) -> dict[str, list[str]]:
+        """Observaciones de los diccionarios, por columna. Primero, en ``""``, las de la tabla."""
+        salida: dict[str, list[str]] = {"": []}
+        for columna, filas in self.diccionario(tabla).items():
+            textos = (_nota(f["notas"], f["fuente"]) for f in filas if f.get("notas"))
+            salida[columna] = list(dict.fromkeys(textos))
+        return {columna: textos for columna, textos in salida.items() if textos}
+
     # --- listas de códigos --------------------------------------------------------------
 
     @cached_property
@@ -261,6 +285,14 @@ class Catalogo:
             "librería. No adivines nombres de tablas."
         )
 
+    def sin_clave(self, nombre: str) -> bool:
+        """¿La ficha de esa tabla dice ``clave: ninguna``? Entonces cruzarla duplica filas."""
+        try:
+            leida = self.ficha_de(self.resolver(nombre))
+        except ErrorMLSAS:  # no existe o está mal escrita: eso lo dice «validar»
+            return False
+        return bool(leida and leida.sin_clave)
+
     def familia_de(self, tabla: str) -> str:
         """La familia que hoy reúne a una tabla mensual, si la hay."""
         general = generalizar(tabla)
@@ -296,7 +328,7 @@ class Catalogo:
         """Las columnas de la tabla con todo lo que se sabe de cada una."""
         leida, fisicas = self.ficha_de(tabla), self.leer(tabla, "columnas")
         notas = leida.notas if leida else {}
-        diccionario = self.diccionario(tabla)
+        diccionario, observaciones = self.diccionario(tabla), self.notas(tabla)
         diccionario.pop("", None)
         perfil = {fila["columna"]: fila for fila in self.leer(tabla, "perfil")}
         marcas = self.marcas(tabla)
@@ -311,6 +343,7 @@ class Catalogo:
                 formato=fisica.get("formato", ""),
                 desde=fisica.get("desde", ""),
                 perfil=perfil.get(nombre, {}),
+                notas=observaciones.get(nombre, []),
                 existe=nombre in por_nombre or not fisicas,
             )
             _documentar(columna, notas.get(nombre, ""), diccionario.get(nombre, []), fisica)
@@ -326,6 +359,14 @@ class Catalogo:
         if self.raiz and ruta.is_relative_to(self.raiz):
             return ruta.relative_to(self.raiz).as_posix()
         return str(ruta)
+
+
+def _nota(texto: str, fuente: str) -> str:
+    """La observación con su fuente; delante, el aviso si la columna parece mirar adelante."""
+    aviso = f"{DEL_FUTURO}, pregunta cuándo se conoce. "
+    # «Listo el día 5 del mes siguiente» dice cuándo se carga, no con qué se calcula.
+    parece = _HABLA_DEL_FUTURO.search(_FECHA_DE_CARGA.sub(" ", plano(texto)))
+    return f"{aviso if parece else ''}{texto} [{fuente or 'diccionario'}]"
 
 
 def _documentar(

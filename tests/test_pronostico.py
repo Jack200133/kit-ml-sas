@@ -48,7 +48,7 @@ def caso(tmp_path):
 def _correr(p, receta, df, corte: str = CORTE) -> pd.DataFrame:
     corte = p.periodo(corte)
     r = receta.entrenar(df, corte).predecir(df, corte)
-    return r[r.con_historia].drop(columns="con_historia").reset_index(drop=True)
+    return r[r.vigente].drop(columns="vigente").reset_index(drop=True)
 
 
 def _series(valores: dict[str, list[float]], fin: str = "2025-12-29") -> pd.DataFrame:
@@ -284,10 +284,75 @@ def test_log1p_ida_y_vuelta():
     np.testing.assert_allclose(r.sort_values("e").prediccion, [20] * 3 + [500] * 3, rtol=0.02)
 
 
-def test_serie_que_aun_no_vende_no_cuenta_con_historia():
+def test_serie_que_aun_no_vende_no_se_pronostica():
     df = _series({"a": [10.0] * 40, "b": [7.0] * 3})
     r = _pronosticar(df, fin="2025-11-24")
-    assert set(r[r.con_historia].e) == {"a"} and set(r[~r.con_historia].e) == {"b"}
+    assert set(r[r.vigente].e) == {"a"} and set(r[~r.vigente].e) == {"b"}
+
+
+def test_quien_ya_no_trae_fila_no_se_pronostica():
+    """Con ``rellenar: nada`` la fila del corte dice quién sigue: vale aunque venga vacía."""
+    lleno = [10.0] * 40
+    df = _series({"sigue": lleno, "se fue": [*lleno[:-1], np.nan], "sin dato": lleno})
+    df.loc[(df.e == "sin dato") & (df.f == "2025-12-29"), "y"] = np.nan
+
+    def vigentes(tabla):
+        return set(tabla[tabla.vigente].e)
+
+    todas = {"sigue", "se fue", "sin dato"}
+    assert vigentes(_pronosticar(df)) == todas
+    assert vigentes(_pronosticar(df, rellenar="nada")) == todas - {"se fue"}
+    corte = Periodo.desde_texto("2025-12-29", "semanal")
+    panel = pronostico.Panel(df, _ajustes(rellenar="nada"), corte)
+    assert vigentes(pronostico.linea_base(panel, "ultimo")) == todas - {"se fue"}
+
+    def filas(tabla) -> int:
+        panel = pronostico.Panel(tabla, _ajustes(rellenar="nada"), corte)
+        return pronostico.Pronosticador(panel.a, "lineal").ajustar(panel).filas
+
+    # Tampoco se aprende de quien no estaba en el origen: 38, 37 y 36 saltos por serie completa.
+    completa, con_hueco = 38 + 37 + 36, [*lleno[:20], np.nan, *lleno[21:]]
+    assert filas(df) == 3 * completa - 2 * 3
+    assert filas(_series({"a": con_hueco, "b": lleno})) == 2 * completa - 2 * 3
+    # Una semana en que nadie trajo filas no dice que alguien se fuera: sólo falta el resultado.
+    assert filas(_series({"a": con_hueco})) == completa - 3
+
+
+def _diaria(ultimo: str, vigente_hasta: str, **cambios) -> set[str]:
+    """Quién se pronostica en una base diaria que no trae domingos."""
+    dias = pd.date_range("2025-03-03", ultimo)
+    dias = dias[dias.day_of_week < 6]
+    df = pd.DataFrame([(d, e, 5.0) for e in ("sigue", "se fue") for d in dias], columns=list("fey"))
+    df = df[(df.e == "sigue") | (df.f <= pd.Timestamp(vigente_hasta))]
+    a = _ajustes(frecuencia="diaria", temporada=7, rellenar="nada", **cambios)
+    panel = pronostico.Panel(df.reset_index(drop=True), a, Periodo.desde_texto(ultimo, "diaria"))
+    r = pronostico.Pronosticador(a, "lineal").ajustar(panel).predecir(panel)
+    return set(r[r.vigente].e)
+
+
+def test_un_domingo_cerrado_no_saca_a_nadie():
+    """Por día, faltar un día no es irse: hacen falta siete sin traer fila."""
+    sabado, domingo = "2025-06-07", "2025-06-08"
+    for ultimo in (sabado, domingo):
+        assert _diaria(ultimo, sabado) == {"sigue", "se fue"}
+        assert _diaria(ultimo, "2025-05-30") == {"sigue"}
+    assert _diaria(domingo, "2025-06-02") == {"sigue", "se fue"}
+
+
+@pytest.mark.parametrize("rellenar", ["cero", "nada"])
+def test_vigencia_dice_cuanto_dura_quien_dejo_de_comprar(rellenar):
+    """Con 3, cuenta quien compró en los últimos tres períodos; los ceros no son compras."""
+    lleno = [10.0] * 40
+    df = _series({f"hace {n}": [*lleno[: 40 - n], *[0.0] * n] for n in range(5)})
+    a = _ajustes(rellenar=rellenar, vigencia=3)
+    r = _pronosticar(df, rellenar=rellenar, vigencia=3)
+    assert set(r[r.vigente].e) == {"hace 0", "hace 1", "hace 2"}
+    # Al medir, quien se fue cuenta con su cero: callarlo haría ver mejor al modelo.
+    panel = pronostico.Panel(df, a, Periodo.desde_texto("2025-12-29", "semanal"))
+    real = panel.observado()
+    assert real[(real.e == "hace 2") & (real.f == "2025-12-29")].real.tolist() == [0.0]
+    # Un origen vale mientras no pasen tres períodos sin comprar.
+    assert panel.vigentes(np.arange(35, 40)).sum(axis=1).tolist() == [5, 5, 5, 4, 3]
 
 
 def test_sin_historia_suficiente():
@@ -304,6 +369,140 @@ def test_rellenar():
     np.testing.assert_array_equal(cero.y[:, :4], [[1, 0, 3, 0], [np.nan, 5, 5, 5]])
     nada = pronostico.Panel(df, _ajustes(rellenar="nada"), corte)
     np.testing.assert_array_equal(nada.y[:, :4], [[1, np.nan, 3, np.nan], [np.nan, 5, 5, 5]])
+
+
+def test_la_fila_que_falta_no_delata_la_venta_cero():
+    """Con una base que sólo trae lo vendido, lo que se mide es lo que pasará en producción."""
+    azar = np.random.default_rng(1)
+    semanas = pd.date_range("2024-01-01", periods=70, freq="7D")
+    promo = azar.random((4, 70)) < 0.2
+    filas = [
+        (f, f"P{q}", f"B{b}", 0.0 if (t + q + b) % 3 == 0 else azar.poisson(30 + 20 * b), v)
+        for q in range(4)
+        for b in range(3)
+        for t, (f, v) in enumerate(zip(semanas, promo[q].astype(float), strict=True))
+    ]
+    df = pd.DataFrame(filas, columns=["f", "q", "b", "y", "promo"])
+    corte, vendido = Periodo.desde_fecha(semanas[65].date(), "semanal"), df[df.y > 0]
+    a = _ajustes(entidad=["q", "b"], conocidas_futuro=["promo"])
+    # En producción, lo que viene trae todas sus filas.
+    despues = df[df.f > semanas[65]].assign(y=np.nan)
+    en_marcha = pd.concat([vendido[vendido.f <= semanas[65]], despues])
+    medido, real = (
+        pronostico.Pronosticador(a, "hgb", RAPIDO["hgb"]).ajustar(panel).predecir(panel).prediccion
+        for panel in (pronostico.Panel(x, a, corte) for x in (vendido, en_marcha))
+    )
+    np.testing.assert_allclose(medido, real)
+    assert real.min() > 5
+
+
+def test_completar_lo_que_se_sabe_de_antemano():
+    x = np.nan
+    fila = np.array([[1, 1, 0, 1], [1, 0, 1, 1], [1, 1, 0, 1]], bool)
+
+    def completar(m, *grupos):
+        m = np.array(m, float)
+        sin_saber = pronostico._completar(m, fila, [np.array(g) for g in grupos])
+        return m.tolist(), sin_saber.sum()
+
+    # Igual para todas las series: se copia de otra. Igual en su grupo: de la de al lado.
+    assert completar([[0, 1, x, 0], [0, x, 5, 0], [0, 1, x, 0]], [0, 0, 0]) == (
+        [[0, 1, 5, 0]] * 3,
+        0,
+    )
+    por_grupo, faltan = completar([[0, 1, x, 0], [0, x, 5, 0], [9, 8, x, 9]], [0] * 3, [0, 0, 1])
+    assert por_grupo == [[0, 1, 5, 0], [0, 1, 5, 0], [9, 8, 8, 9]] and faltan == 1
+    # Una fila que viene vacía también dice algo: no se le inventa valor.
+    solo, faltan = completar([[7, x, x, 7], [7, x, 7, 7], [6, 6, x, 6]], [0] * 3)
+    np.testing.assert_array_equal(solo, [[7, x, x, 7], [7, 7, 7, 7], [6, 6, 6, 6]])
+    assert faltan == 3
+
+
+FERIADOS = ["2025-02-04", "2025-03-13", "2025-04-04", "2025-05-01", "2025-06-04", "2025-06-11"]
+
+
+def _con_feriados(corte: str, en_cero: bool = False, casos: int = 12) -> pd.DataFrame:
+    """Ventas por día con cinco feriados en que todo cerró y uno por venir, el 2025-06-11."""
+    feriados = pd.to_datetime(FERIADOS)
+    dias = pd.date_range("2025-01-06", pd.Timestamp(corte) + pd.Timedelta(days=7))
+    df = pd.MultiIndex.from_product([range(casos), dias], names=["e", "f"]).to_frame(index=False)
+    df["y"] = 20.0 + 5 * df.e + df.f.dt.day_of_week
+    df["feriado"] = df.f.isin(feriados).astype(float)
+    df["y"] = df.y.mask(df.feriado == 1, 0.0 if en_cero else np.nan).mask(df.f > corte)
+    return df
+
+
+@pytest.mark.parametrize("en_cero", [False, True])
+def test_un_feriado_en_que_todo_cerro_no_es_venta_cero(en_cero):
+    """Si contara como cero, el mismo día de la semana siguiente saldría en cero."""
+    corte = "2025-06-08"
+    df = _con_feriados(corte, en_cero)
+    por_dia = dict(frecuencia="diaria", temporada=7, horizonte=7)
+
+    def total(tabla, dia: str) -> float:
+        return tabla[tabla.f == dia].prediccion.sum()
+
+    normal = 20 * 12 + 5 * 66 + 2 * 12  # un miércoles
+    solo = _ajustes(**por_dia)
+    panel = pronostico.Panel(df.drop(columns="feriado"), solo, Periodo.desde_texto(corte, "diaria"))
+    assert panel.cerrado.sum() == 5
+    real = panel.observado()
+    assert real[real.f == "2025-06-04"].empty and len(real[real.f == "2025-06-05"]) == 12
+    assert total(pronostico.linea_base(panel, "estacional"), "2025-06-11") > 0.8 * normal
+    m = pronostico.Pronosticador(solo, "hgb", {"max_iter": 60}).ajustar(panel)
+    assert total(m.predecir(panel), "2025-06-11") > 0.9 * normal
+
+    # Avisado, el modelo sabe que ese día tampoco se abre; los demás no cambian.
+    avisado = _ajustes(**por_dia, conocidas_futuro=["feriado"])
+    panel = pronostico.Panel(df, avisado, Periodo.desde_texto(corte, "diaria"))
+    r = pronostico.Pronosticador(avisado, "hgb", {"max_iter": 60}).ajustar(panel).predecir(panel)
+    assert total(r, "2025-06-11") < 0.1 * normal
+    assert total(r, "2025-06-10") > 0.9 * normal
+    # Y como se le avisó, se le mide.
+    real = panel.observado()
+    assert (real[real.f == "2025-06-04"].real == 0).sum() == 12
+    # Una carga que falta también puede traer filas, pero nadie la anunció.
+    falta = pd.Timestamp("2025-05-20")
+    con_falta = df.assign(y=df.y.mask(df.f == falta, 0.0 if en_cero else np.nan))
+    panel = pronostico.Panel(con_falta, avisado, Periodo.desde_texto(corte, "diaria"))
+    assert list(panel.fechas[panel.cerrado & ~panel.anunciado]) == [falta]
+    assert np.isnan(panel.ocurrido()[:, panel.fechas == falta]).all()
+    # Sin filas en los feriados pasados no hay qué aprender, y los ceros no ensucian lo demás.
+    sin_filas = df[~(df.f.isin(pd.to_datetime(FERIADOS)) & (df.f <= corte))]
+    panel = pronostico.Panel(sin_filas, avisado, Periodo.desde_texto(corte, "diaria"))
+    assert np.isnan(panel.ocurrido()[:, panel.cerrado]).all()
+
+
+@pytest.mark.parametrize(
+    ("frecuencia", "paso", "cierran", "sigue"),
+    [
+        ("semanal", "7D", ["2023-12-25", "2024-12-23", "2024-12-30"], "2025-12-22"),
+        ("mensual", "MS", ["2023-12-01", "2024-12-01"], "2025-12-01"),
+    ],
+)
+def test_lo_que_cierra_cada_anio_si_se_aprende(frecuencia, paso, cierran, sigue):
+    """Sin esos ceros se pronosticaba una venta normal para cuando no hay nadie."""
+    fechas = pd.date_range("2023-01-02" if paso == "7D" else "2023-01-01", sigue, freq=paso)[:-1]
+    df = pd.MultiIndex.from_product([range(12), fechas], names=["e", "f"]).to_frame(index=False)
+    df["y"] = 20.0 + df.e
+    # A mitad de 2024 faltó una carga: eso no se repite y no cuenta.
+    una_vez = fechas[len(fechas) // 2]
+    df = df[~df.f.isin([*pd.to_datetime(cierran), una_vez])]
+    a = _ajustes(frecuencia=frecuencia, temporada=52 if frecuencia == "semanal" else 12)
+    panel = pronostico.Panel(df, a, Periodo.desde_fecha(fechas[-1], frecuencia))
+    assert list(panel.fechas[panel.cerrado]) == [una_vez]
+    assert (panel.observado().real == 0).sum() == 12 * len(cierran)
+    base = pronostico.linea_base(panel, "estacional")
+    assert base[base.f == sigue].prediccion.sum() == 0
+
+
+def test_con_pocas_series_un_dia_vacio_si_es_cero():
+    corte = "2025-06-08"
+    df = _con_feriados(corte, casos=9).drop(columns="feriado")
+    a = _ajustes(frecuencia="diaria", temporada=7)
+    panel = pronostico.Panel(df, a, Periodo.desde_texto(corte, "diaria"))
+    assert not panel.cerrado.any()
+    assert (panel.observado().real == 0).sum() == 9 * 5
 
 
 # --- línea base -----------------------------------------------------------------------------
@@ -327,6 +526,8 @@ def test_linea_base_a_mano():
     assert pronostico.error_ingenuo(larga) == 4, "con historia compara contra el ciclo anterior"
     plan = df.assign(f=df.f + pd.Timedelta(weeks=5), plan=[1, 2, 3, 4, 5, 6])
     assert valores("columna", planificada=plan, columna="plan") == [2, 3, 4, 5, 6]
+    # Sin plan para la última semana, el promedio reciente: (30 + 40 + 50 + 60) / 4.
+    assert valores("columna", planificada=plan[:-1], columna="plan") == [2, 3, 4, 5, 45]
     with pytest.raises(ErrorDatos, match="'plan' trae 6 valores que no son números"):
         valores("columna", planificada=plan.assign(plan="1,5"), columna="plan")
 
@@ -374,6 +575,31 @@ def test_bandas(caso):
     assert list(arriba[[1, 2]]) == pytest.approx([1.28, 2.56], rel=0.1)
     assert (r.bajo >= 0).all()
     assert ((r.bajo <= r.prediccion) & (r.prediccion <= r.alto)).all()
+
+
+def test_por_dia_el_rango_depende_del_dia_de_la_semana():
+    """Al validar, «mañana» era siempre domingo, que se cierra: su rango salía de ancho cero."""
+    a = _ajustes(frecuencia="diaria", horizonte=7)
+    m, azar = pronostico.Pronosticador(a, "hgb"), np.random.default_rng(0)
+
+    def tabla(corte: str, casos: int) -> pd.DataFrame:
+        h = np.repeat(np.arange(1, 8), casos)
+        t = pd.DataFrame({"horizonte": h, "f": pd.Timestamp(corte) + pd.to_timedelta(h, "D")})
+        t["abre"] = t.f.dt.day_of_week != 6
+        return t.assign(escala=10.0, prediccion=100.0 * t.abre)
+
+    vistos = pd.concat([tabla(f"2026-05-{sabado:02d}", 40) for sabado in (2, 9, 16, 23)])
+    vistos["real"] = vistos.prediccion + azar.normal(0, 10, len(vistos)) * vistos.abre
+    m.aprender_bandas(vistos.reset_index(drop=True))
+    r = m._con_bandas(tabla("2026-06-02", 1))  # un martes
+    ancho = r.alto - r.bajo
+    assert ancho[~r.abre].max() < 1 and ancho[r.abre].min() > 15
+
+    # Con pocos casos por día se usa el rango de todos, y con muy pocos no se promete ninguno.
+    m.aprender_bandas(vistos.head(7 * 40).iloc[::4].reset_index(drop=True))
+    assert (m._con_bandas(tabla("2026-06-02", 1)).alto[r.abre] > 100).all()
+    m.aprender_bandas(vistos.head(10))
+    assert "alto" not in m._con_bandas(tabla("2026-06-02", 1))
 
 
 def test_lightgbm(caso):

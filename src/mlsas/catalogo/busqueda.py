@@ -71,7 +71,11 @@ def _puntuar(
 ) -> tuple[float, list[str], set[str]]:
     """Puntos de una tabla, sus tres mejores columnas y las palabras que aparecieron."""
     ficha = catalogo.ficha_de(tabla)
-    campos = [(6, plano(tabla)), (4, plano(catalogo.descripcion(tabla)[0]))]
+    campos = [
+        (6, plano(tabla)),
+        (4, plano(catalogo.descripcion(tabla)[0])),
+        (1, plano(" ".join(catalogo.notas(tabla).get("", [])))),
+    ]
     if ficha:
         campos += [
             (6, plano(ficha.campo("title"))),
@@ -112,7 +116,9 @@ def _textos_de_columnas(catalogo: Catalogo, tabla: str) -> dict[str, str]:
         partes.setdefault(nombre, []).append(nota)
     for nombre, filas in catalogo.diccionario(tabla).items():
         if nombre:
-            partes.setdefault(nombre, []).extend(f["significado"] for f in filas)
+            partes.setdefault(nombre, []).extend(
+                f"{f['significado']} {f.get('notas', '')}" for f in filas
+            )
     return {nombre: plano(" ".join(textos)) for nombre, textos in partes.items()}
 
 

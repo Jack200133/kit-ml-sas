@@ -14,7 +14,7 @@ from datetime import date, datetime
 import pandas as pd
 import pytest
 
-from mlsas.catalogo import almacen, codigos, corte, escaneo, lectura, perfil
+from mlsas.catalogo import almacen, codigos, corte, escaneo, lectura, perfil, validar
 from mlsas.errores import ErrorConfiguracion, ErrorDatos, ErrorSAS
 from mlsas.sas.sesion import Sesion
 
@@ -383,6 +383,27 @@ def test_perfil_prueba_la_clave(sas, carpeta):
         "menos de 11 filas con la clave incompleta"
     )
     assert perfilar(sas, corte="2026-09")["pruebas"][0]["resultado"] == "no se repite"
+
+
+def test_perfil_no_prueba_la_clave_si_la_tabla_no_tiene(sas, carpeta):
+    def ficha_con(clave: str) -> None:
+        texto = ficha.read_text(encoding="utf-8")
+        ficha.write_text(re.sub(r"clave: (\[.*?\]|ninguna) ", f"clave: {clave} ", texto), "utf-8")
+
+    def consejos() -> str:
+        return " ".join(h.que_hacer for h in validar.validar(None, "clientes_mes")["hallazgos"])
+
+    escanear(sas)
+    ficha = carpeta / "tablas" / "dwh.clientes_mes.md"
+    ficha_con("[ID_CLIENTE, FECHA_CORTE]")
+    avisos = perfilar(sas, corte="2026-10", clave=())["avisos"]
+    assert any("SE REPITE" in a and "va clave: ninguna" in a for a in avisos)
+    assert "Si no la hay, escribe clave: ninguna." in consejos()
+
+    ficha_con("ninguna")
+    assert "escribe clave: ninguna" not in consejos()  # lo que midió el perfil ya está contestado
+    d = perfilar(sas, corte="2026-10", clave=())
+    assert d["pruebas"] == [] and not any("clave" in aviso for aviso in d["avisos"])
 
 
 def test_perfil_no_lee_columnas_prohibidas_ni_muestra_extremos(sas, carpeta):

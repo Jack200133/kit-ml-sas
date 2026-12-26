@@ -25,11 +25,11 @@ Las preguntas completas, con ejemplos de respuestas y un `proyecto.yaml` lleno, 
 
 | La pregunta es… | `caso.tipo` | Una fila de datos |
 |---|---|---|
-| ¿Cuánto habrá en los próximos períodos? (hay historia por período) | `pronostico` | cada caso en cada período |
-| ¿Cuánto vale algo que todavía no se observa? | `regresion` | cada caso en cada corte |
+| ¿Cuánto habrá en los próximos períodos? Ese mismo caso ya se midió antes: ventas por semana, compra mensual de cada cliente | `pronostico` | cada caso en cada período |
+| ¿Cuánto vale algo que no tiene su propia historia? Lo que venderá una tienda nueva | `regresion` | cada caso en cada corte |
 | ¿Qué tan probable es que ocurra? | `clasificacion` | cada caso en cada corte, objetivo 0 o 1 |
 
-Si aún no hay carpeta, créala ahora: `mlsas nuevo mi-proyecto --tipo pronostico` (detalles en `ml-preparar-proyecto`).
+Si aún no hay carpeta, créala ahora: `mlsas nuevo mi-proyecto --tipo pronostico` (detalles en `ml-preparar-proyecto`). El tipo decide cómo son `proyecto.yaml`, `src` y `sas`. Si resultó ser otro, crea una carpeta nueva con el correcto y pasa `docs` y `catalogo`; el `.env` lo copia la persona.
 
 ## 3. Escribe el acuerdo en `proyecto.yaml`
 
@@ -47,9 +47,12 @@ Los nombres de columnas van en minúsculas: así quedan al bajarlas de SAS. `sen
 
 Para la métrica: en pronóstico, `wape` y vigila el `sesgo`; en regresión, `mae` o `wape`; en clasificación, `auc` si importa ordenar y `brier` si el número se usa como probabilidad. Lee [references/metricas.md](references/metricas.md) antes de proponer otra cosa o de fijar los umbrales.
 
-**El error aceptable se acuerda antes de ver el del modelo.** Si se fija después, siempre se cumple y ya no protege a nadie. Si nadie sabe cuánto falla el método de hoy, escribe una cifra provisional y márcala así en `docs/caso.md`.
+**El error aceptable se acuerda antes de ver el del modelo.** Si se fija después, siempre se cumple y ya no protege a nadie.
 
-Deja en `PENDIENTE` los textos que nadie te haya respondido, y vacíos los números y las listas; no los rellenes con suposiciones.
+Cuando falta una respuesta, hay dos casos:
+
+- **Nadie la ha dado.** Deja `PENDIENTE` en el texto, y vacío el número o la lista. No lo rellenes con una suposición: `mlsas caso` lo va a pedir.
+- **Te piden que la propongas tú**, o nadie sabe cuánto falla el método de hoy. Escribe la cifra en `proyecto.yaml` y, en `docs/caso.md`, su porqué con la palabra PROVISIONAL en el mismo renglón. `mlsas caso` y `mlsas estado` la recuerdan hasta que quien decide la confirme y se quite la palabra; que sea antes de entrenar.
 
 ## 4. Di con franqueza cuándo no conviene
 

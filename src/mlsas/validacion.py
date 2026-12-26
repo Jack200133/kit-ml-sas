@@ -8,6 +8,7 @@ se miran una sola vez y son los que se reportan.
 from __future__ import annotations
 
 import zlib
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -43,15 +44,16 @@ class Corte:
         return f"entrena hasta {self.origen}, evalúa {self.periodos[0]}{hasta}"
 
 
-def cortes(p: Proyecto, ultimo: Periodo) -> list[Corte]:
+def cortes(p: Proyecto, ultimo: Periodo, medibles: Collection[Periodo] = ()) -> list[Corte]:
     """Cortes de validación y prueba, del más antiguo al más reciente.
 
-    ``ultimo`` es el último período con el objetivo ya conocido.
+    ``ultimo`` es el último período con el objetivo ya conocido, y ``medibles``, los que traen
+    algo que medir. Un corte que sólo evalúa un domingo cerrado no dice nada: se toma otro.
     """
     v = p.validacion
     if v.esquema == "por_entidad":
         return _por_entidad(v.cortes, ultimo)
-    lista = _en_el_tiempo(p, ultimo, v.cortes + v.prueba)
+    lista = _en_el_tiempo(p, ultimo, v.cortes + v.prueba, medibles)
     salida = []
     for i, (origen, periodos) in enumerate(lista):
         es_prueba = i >= v.cortes
@@ -61,19 +63,21 @@ def cortes(p: Proyecto, ultimo: Periodo) -> list[Corte]:
     return salida
 
 
-def cortes_de_comparacion(p: Proyecto, primero: Periodo, ultimo: Periodo) -> list[Corte]:
+def cortes_de_comparacion(
+    p: Proyecto, primero: Periodo, ultimo: Periodo, medibles: Collection[Periodo] = ()
+) -> list[Corte]:
     """Todos los cortes que la historia permite, hasta ocho, para comparar dos modelos.
 
     Con tres cortes no se distingue una mejora de 5% de la casualidad; con ocho, casi siempre.
     El más antiguo conserva al menos la mitad de la historia para entrenar.
     """
-    minimos = cortes(p, ultimo)
+    minimos = cortes(p, ultimo, medibles)
     if p.validacion.esquema == "por_entidad":
         return minimos
     mitad = primero.distancia(ultimo) // 2
     lista = [
         (origen, periodos)
-        for origen, periodos in _en_el_tiempo(p, ultimo, max(_COMPARACION, len(minimos)))
+        for origen, periodos in _en_el_tiempo(p, ultimo, max(_COMPARACION, len(minimos)), medibles)
         if primero.distancia(origen) >= mitad
     ]
     if len(lista) <= len(minimos):
@@ -85,22 +89,22 @@ def cortes_de_comparacion(p: Proyecto, primero: Periodo, ultimo: Periodo) -> lis
 
 
 def _en_el_tiempo(
-    p: Proyecto, ultimo: Periodo, total: int
+    p: Proyecto, ultimo: Periodo, total: int, medibles: Collection[Periodo]
 ) -> list[tuple[Periodo, tuple[Periodo, ...]]]:
     """``total`` pares (origen, períodos evaluados), del más antiguo al más reciente."""
     v = p.validacion
+    cuantos = v.horizonte if p.es_pronostico else 1
+    # En el momento de predecir el corte s sólo se conocen los objetivos que ya maduraron.
+    hueco = 1 if p.es_pronostico else max(1, p.datos.maduracion)
+    primero = min(medibles, default=ultimo)
     lista: list[tuple[Periodo, tuple[Periodo, ...]]] = []
-    if p.es_pronostico:
-        paso = v.paso or v.horizonte
-        for i in range(total):
-            origen = ultimo.mas(-v.horizonte - i * paso)
-            lista.append((origen, tuple(origen.mas(h) for h in range(1, v.horizonte + 1))))
-    else:
-        # En el momento de predecir el corte s sólo se conocen los objetivos que ya maduraron.
-        hueco = max(1, p.datos.maduracion)
-        for i in range(total):
-            evaluado = ultimo.mas(-i * (v.paso or 1))
-            lista.append((evaluado.mas(-hueco), (evaluado,)))
+    hasta = ultimo
+    while len(lista) < total:
+        periodos = tuple(hasta.mas(-n) for n in reversed(range(cuantos)))
+        # Antes del primero ya no hay datos: se completan igual, y ``exigir_historia`` lo dice.
+        if not medibles or hasta < primero or any(x in medibles for x in periodos):
+            lista.append((periodos[0].mas(-hueco), periodos))
+        hasta = hasta.mas(-(v.paso or cuantos))
     lista.reverse()
     return lista
 

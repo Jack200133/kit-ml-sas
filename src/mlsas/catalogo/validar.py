@@ -149,19 +149,30 @@ class _Revision:
 
     def _completa(self) -> None:
         f, faltan = self.ficha, self.ficha.faltantes()
+        dudas = [duda for duda in f.pendientes() if duda not in faltan]
+        # Cuando es lo único que falta, casi siempre es porque la tabla no tiene.
+        sin_clave = "Si no tiene, porque repite filas, escribe clave: ninguna. "
+        pista = sin_clave if faltan == ["clave"] else ""
         if f.estado == "stable":
             if faltan:
                 self.error(
                     f"dice que está revisada y le falta: {', '.join(faltan)}",
-                    "Complétala, o cambia status a draft.",
+                    f"{pista}Complétala, o cambia status a draft.",
+                )
+            if dudas:
+                self.error(
+                    f"dice que está revisada y tiene sin confirmar: {', '.join(dudas)}",
+                    "Confírmalo con quien la conoce y borra la marca, o cambia status a draft.",
                 )
             if huecos := f.huecos():
                 self.error(f"quedó sin llenar: {', '.join(huecos[:4])}", "Escríbelo o bórralo.")
         elif f.estado == "draft":
-            if faltan:
+            partes = [f"falta: {', '.join(faltan)}"] if faltan else []
+            partes += [f"sin confirmar: {', '.join(dudas)}"] if dudas else []
+            if partes:
                 self.aviso(
-                    f"borrador; falta: {', '.join(faltan)}",
-                    f"Mira qué preguntar con: mlsas catalogo ver {f.tabla}",
+                    f"borrador; {'; '.join(partes)}",
+                    f"{pista}Mira qué preguntar con: mlsas catalogo ver {f.tabla}",
                 )
             else:
                 self.aviso(
@@ -218,6 +229,11 @@ class _Revision:
                     f"cruce {cardinalidad} con {con}: duplica filas y no dice cómo evitarlo",
                     'Agrega antes: "cómo resumir la otra tabla primero".',
                 )
+            elif self.catalogo.sin_clave(con) and not cruce.get("antes"):
+                self.error(
+                    f"cruce {cardinalidad} con {con}: esa tabla no tiene clave y duplica filas",
+                    'Agrega antes: "cómo resumir la otra tabla primero".',
+                )
             self._columnas_del_cruce(con, una_linea(cruce.get("por")))
 
     def _columnas_del_cruce(self, con: str, por: str) -> None:
@@ -244,7 +260,7 @@ class _Revision:
     def _columnas_que_no_existen(self) -> None:
         f = self.ficha
         usos = {
-            "clave": f.lista("clave"),
+            "clave": f.clave,
             "corte.columna": f.lista("corte.columna"),
             **{
                 f"sensibilidad.{campo}": f.lista(f"sensibilidad.{campo}")
@@ -280,6 +296,7 @@ class _Revision:
                 "permitidas. Mientras tanto se tratan como sensibles.",
             )
         permitidas = {una_linea(c).upper() for c in self.ficha.lista("sensibilidad.permitidas")}
+        permitidas -= sensibles.numeros_de_factura(self.ficha.meta, [*self.columnas.values()])
         for columna in sorted(permitidas & self.columnas.keys()):
             etiqueta = self.columnas[columna].get("etiqueta", "")
             if sensibles.clasificar(columna, etiqueta) == sensibles.PROHIBIDA:
@@ -315,8 +332,12 @@ class _Revision:
                 "Mira qué cambió en cambios.md y vuelve a firmar en verified.",
             )
         for prueba in self.catalogo.leer(f.tabla, "pruebas"):
-            if prueba["prueba"] == "clave" and "SE REPITE" in prueba["resultado"]:
-                self.aviso(f"en el perfil de {prueba['corte']} la clave {prueba['resultado']}")
+            repite = prueba["prueba"] == "clave" and "SE REPITE" in prueba["resultado"]
+            if repite and not f.sin_clave:
+                self.aviso(
+                    f"en el perfil de {prueba['corte']} la clave {prueba['resultado']}",
+                    "Busca qué columna falta en clave. Si no la hay, escribe clave: ninguna.",
+                )
 
     def _firmas(self) -> list[dict[str, Any]]:
         return [v for v in self.ficha.lista("verified") if isinstance(v, dict)]

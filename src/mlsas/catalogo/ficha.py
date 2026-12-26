@@ -8,7 +8,7 @@ blanco una sola vez y nunca vuelve a abrirla para escribir.
 from __future__ import annotations
 
 import re
-from collections.abc import Container
+from collections.abc import Container, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,7 +16,7 @@ from typing import Any
 from ..errores import ErrorConfiguracion
 from . import yaml_texto
 from .nombres import es_familia, nombre_archivo, separar
-from .sensibles import CUIDADO, PROHIBIDA, marcas
+from .sensibles import CUIDADO, PROHIBIDA, marcas, numeros_de_factura
 from .texto import como_lista, leer_texto, normal, plano, una_linea
 
 TIPO = "Tabla SAS"  # marca fija: por ella se reconoce una ficha que se fue a un repo público
@@ -58,7 +58,10 @@ _DEL_CORTE = {"corte", "dia", "fecha", "semana", "mes", "periodo", "anio", "ano"
 
 # Las ocho preguntas que llenan una ficha. Cada una dice qué campos completa.
 PREGUNTAS = (
-    ("¿Qué representa una fila? ¿Qué columnas, juntas, no se repiten?", ("grano", "clave")),
+    (
+        "¿Qué representa una fila? ¿Qué columnas, juntas, no se repiten? ¿O siempre se repiten?",
+        ("grano", "clave"),
+    ),
     (
         "¿Qué columna dice de qué fecha es cada fila? ¿Cómo sabes cuál es el último corte "
         "completo y qué día suele estar listo?",
@@ -87,6 +90,33 @@ PREGUNTAS = (
 _ENCABEZADO = re.compile(r"\A(\s*---[ \t]*\n)(.*?)\n---[ \t]*(?:\n(.*))?\Z", re.S)
 _COMENTARIO = re.compile(r"<!--.*?-->", re.S)
 _HUECO = re.compile(r"<[A-ZÁÉÍÓÚÑ¿][^<>a-záéíóúñ\n]{2,90}>")
+_SIN_CLAVE = re.compile(r"(?:ningun[oa]|no (?:tiene|hay)|sin (?:clave|llave)|se repite)\b.*|no")
+_PARA_BUSCAR = ("sinonimos", "tags")  # ahí «pendiente» es una palabra más, no una duda
+
+# Cómo se anota que algo no está confirmado. «Pendiente» y «por confirmar» también son estados de
+# una factura o de un pedido: sólo cuentan donde no pueden ser un código más.
+_ABRE = r"(?-i:(?<![A-Z\d] ))[(\[] ?"  # «P (pendiente)» explica un código
+_ACCION = r"(?:(?:confirma|defini|valida|verifica)(?:r|ci[oó]n)|revis(?:ar|i[oó]n)|preguntar)\b"
+_SIN_HACER = rf"(?:(?:por|sin|a) |falta (?:por )?|pendiente,? (?:de |por )?){_ACCION}"
+_PALABRA = r"(?:supuest[oa]|pendiente|provisional)"
+_EN_TEXTO = re.compile(
+    rf"(?-i:\bSUPUEST[OA]S?\b)|(?:^|{_ABRE}|[.;] ){_SIN_HACER}|{_ABRE}confirmar\b"
+    rf"|(?:^|{_ABRE}){_PALABRA} ?:"
+    # Tras un punto también, salvo que sea otro código: «PAGADA: ya se cobró. PENDIENTE: aún no».
+    r"|(?-i:^(?:(?!\b[A-ZÑ]{2,}:).)*\. (?:PENDIENTE|PROVISIONAL)(?=:|\W*$))",
+    re.I,
+)
+_EN_CAMPO = re.compile(  # un campo es corto: aquí también cuenta lo que va al final o tras una raya
+    rf"{_EN_TEXTO.pattern}|(?:, |[—–-] ){_SIN_HACER}"
+    rf"|(?:^|{_ABRE}|[—–-] ){_PALABRA}(?=$|[)\].]| [(—–-])"
+    r"|(?-i:[a-zñáéíóú\d)]{3}(?<!estado)[,;.]? (?:PENDIENTE|PROVISIONAL)(?=$|[:).;]))",
+    re.I,
+)
+_SOLO_LA_MARCA = re.compile(rf"\W*(?:{_PALABRA}|{_SIN_HACER})\W*", re.I)
+_TITULO_PENDIENTE = re.compile(
+    rf"(?:supuestos?|pendientes?(?=\W*$| y )|(?:pendientes? )?(?:por|sin|de) {_ACCION})\b", re.I
+)
+_TRAS_NUMERAL = re.compile(r"""(?:[^"'#]|"[^"]*"|'[^']*'|(?<=\S)#)*(?<!\S)#(.*)""")
 _NOTA = re.compile(
     r"\s*[-*]\s+(`[^`]+`(?:\s*(?:,|/|y)\s*`[^`]+`)*|[A-Z_][A-Z0-9_]{1,31}(?=\s*[:—–-]))"
     r"\s*[:—–-]*\s*(.*)"
@@ -101,6 +131,7 @@ class Ficha:
     meta: dict[str, Any]
     secciones: dict[str, str] = field(default_factory=dict)  # título -> texto
     notas: dict[str, str] = field(default_factory=dict)  # columna -> qué significa
+    comentarios: list[tuple[str, str]] = field(default_factory=list)  # campo y lo que va tras «#»
 
     @property
     def tabla(self) -> str:
@@ -111,16 +142,28 @@ class Ficha:
         return una_linea(self.meta.get("status")) or "draft"
 
     def campo(self, nombre: str) -> Any:
-        """Valor de ``grano`` o ``corte.tipo``; vacío si falta o si sigue el hueco ``<...>``."""
+        """Valor de ``grano`` o ``corte.tipo``; vacío si falta, o si sólo dice que falta."""
         valor: Any = self.meta
         for parte in nombre.split("."):
             valor = valor.get(parte) if isinstance(valor, dict) else None
         if isinstance(valor, str):
-            return "" if _HUECO.fullmatch(valor.strip()) else valor.strip()
+            return "" if _no_dice_nada(valor) else valor.strip()
         return "" if valor is None else valor
 
     def lista(self, nombre: str) -> list[Any]:
-        return [v for v in como_lista(self.campo(nombre)) if v not in (None, "")]
+        valores = [v for v in como_lista(self.campo(nombre)) if v not in (None, "")]
+        return valores if nombre in _PARA_BUSCAR else [v for v in valores if not _no_dice_nada(v)]
+
+    @property
+    def sin_clave(self) -> bool:
+        """``clave: ninguna``: la tabla repite filas. Es una respuesta, no un campo por llenar."""
+        valores = [plano(una_linea(valor)) for valor in self.lista("clave")]
+        return bool(valores) and all(map(_SIN_CLAVE.fullmatch, valores))
+
+    @property
+    def clave(self) -> list[str]:
+        """Las columnas que juntas no se repiten; vacía si no se sabe o si no hay."""
+        return [] if self.sin_clave else [una_linea(c).upper() for c in self.lista("clave")]
 
     def seccion(self, titulo: str) -> str:
         """Texto de la sección cuyo título empieza así, sin importar acentos ni mayúsculas."""
@@ -134,7 +177,25 @@ class Ficha:
         campos = ["title", "description", "grano", "clave", "corte.tipo", "sensibilidad.nivel"]
         if self.campo("corte.tipo") not in ("sin_corte", "nombre_tabla"):
             campos.insert(4, "corte.columna")
-        return [campo for campo in campos if not self.campo(campo)]
+        return [campo for campo in campos if not self.lista(campo)]
+
+    def pendientes(self) -> list[str]:
+        """Lo que alguien escribió como SUPUESTO, PENDIENTE, PROVISIONAL o «por confirmar»."""
+        encabezado = [*_textos(self.meta), *self.comentarios]
+        dudas = [campo for campo, texto in encabezado if _EN_CAMPO.search(texto)]
+        dudas += [
+            f"columna {columna}"
+            for columna, nota in self.notas.items()
+            if _EN_TEXTO.search(_sin_codigo(nota))
+        ]
+        for titulo, texto in self.secciones.items():
+            if self.notas and plano(titulo).startswith("columnas"):
+                continue  # ya se vio, columna por columna
+            lineas = [re.sub(r"^[-*+>] +", "", linea) for linea in _sin_codigo(texto).splitlines()]
+            por_el_titulo = texto and _TITULO_PENDIENTE.match(titulo)
+            if por_el_titulo or any(map(_EN_TEXTO.search, lineas)):
+                dudas.append(titulo)
+        return list(dict.fromkeys(dudas))
 
     def huecos(self) -> list[str]:
         """Los ``<TEXTO EN MAYÚSCULAS>`` que nadie ha reemplazado."""
@@ -144,17 +205,70 @@ class Ficha:
         return list(dict.fromkeys(vistos))
 
     def preguntas(self) -> list[str]:
-        """Lo que falta saber, como pregunta para quien conoce la tabla."""
-        return [pregunta for pregunta, campos in PREGUNTAS if any(map(self._falta, campos))]
+        """Lo que falta saber o confirmar, como pregunta para quien conoce la tabla."""
+        dudas = [plano(duda) for duda in self.pendientes()]
+        return [
+            pregunta
+            for pregunta, campos in PREGUNTAS
+            if any(self._falta(campo, dudas) for campo in campos)
+        ]
 
-    def _falta(self, campo: str) -> bool:
+    def _falta(self, campo: str, dudas: list[str]) -> bool:
+        if any(duda.startswith(plano(campo.removeprefix("# "))) for duda in dudas):
+            return True
         if campo.startswith("# "):
             return not self.seccion(campo[2:]).strip()
         if campo == "corte":
             return self.campo("corte.tipo") not in TIPOS_DE_CORTE
         if campo == "actualizacion.reescribe_historia":
             return self.campo(campo) in ("", "desconocido")
-        return not self.campo(campo)
+        return not self.lista(campo)
+
+
+def _textos(valor: Any, campo: str = "") -> Iterator[tuple[str, str]]:
+    """Cada texto del encabezado con el nombre de su campo: ``corte.representa``, ``cruces.por``."""
+    if isinstance(valor, dict):
+        for hijo, dentro in valor.items():
+            yield from _textos(dentro, f"{campo}.{hijo}".lstrip("."))
+    elif isinstance(valor, list):
+        for dentro in valor:
+            yield from _textos(dentro, campo)
+    elif campo not in _PARA_BUSCAR:
+        yield campo, una_linea(valor)
+
+
+def _comentarios(encabezado: str) -> Iterator[tuple[str, str]]:
+    """Cada comentario con su campo. YAML los descarta, y ``clave`` no deja anotar en otro lado.
+
+    El que va solo, justo arriba de un campo y alineado con él, habla de ese campo.
+    """
+    campo, padre = "encabezado", ""
+    solos: list[tuple[str, str]] = []  # sangría y texto de los que esperan a ver qué sigue
+    for linea in [*encabezado.splitlines(), ""]:
+        sangria = re.match(r" *", linea)[0]
+        comentario = _TRAS_NUMERAL.match(linea)
+        if linea.startswith(f"{sangria}#"):
+            solos.append((sangria, comentario[1].strip()))
+            continue
+        anterior, alineado = campo, None
+        if nombre := re.match(r" *([\w-]+):", linea):
+            padre = padre if sangria else nombre[1]
+            campo, alineado = f"{padre}.{nombre[1]}" if sangria else padre, sangria
+        yield from ((campo if s == alineado else anterior, texto) for s, texto in solos)
+        solos = []
+        if comentario:
+            yield campo, comentario[1].strip()
+
+
+def _sin_codigo(texto: str) -> str:
+    """En un programa, ``PENDIENTE`` es un valor."""
+    return re.sub(r"```.*?(?:```|\Z)|`[^`]*`", " ", texto, flags=re.S).replace("**", "")
+
+
+def _no_dice_nada(valor: object) -> bool:
+    """¿Vacío, con el hueco ``<...>`` de la ficha en blanco, o sólo «pendiente»?"""
+    texto = una_linea(valor)
+    return bool(not texto or _HUECO.fullmatch(texto) or _SOLO_LA_MARCA.fullmatch(texto))
 
 
 def columnas_del_cruce(
@@ -200,6 +314,7 @@ def interpretar(texto: str, ruta: Path) -> Ficha:
         )
     separar(ficha.tabla)
     ficha.notas = _leer_notas(ficha.seccion("columnas"))
+    ficha.comentarios = list(_comentarios(partes[2]))
     return ficha
 
 
@@ -261,7 +376,14 @@ def posibles_cortes(columnas: list[dict[str, str]]) -> str:
 def en_blanco(tabla: dict[str, Any], ahora: str) -> str:
     """Ficha nueva a partir de lo que vio el escaneo. Lo que propone lo decide una persona."""
     nombre, columnas = tabla["tabla"], tabla["columnas"]
-    sensibles = marcas({}, columnas)
+    meta = {"tabla": nombre, "description": tabla.get("etiqueta")}
+    sensibles = marcas(meta, columnas)
+    permitidas = "parecen datos personales y no lo son: [NOMBRE_COMERCIAL]"
+    if facturas := numeros_de_factura(meta, columnas):
+        permitidas = (
+            f"{', '.join(sorted(facturas))} parece el número de la factura: si es así, escríbelo "
+            "aquí; si es de una persona, en prohibidas"
+        )
 
     def de_nivel(nivel: str) -> str:
         return yaml_texto.escalar(sorted(c for c, m in sensibles.items() if m.nivel == nivel))
@@ -271,7 +393,10 @@ def en_blanco(tabla: dict[str, Any], ahora: str) -> str:
     orden = una_linea(tabla.get("orden"))
     pistas = [f"índices: {indices}"] if indices else []
     pistas += [f"orden: {orden}"] if orden else []
-    clave = "clave: []                   # las que juntas no se repiten: [ID_CLIENTE, FECHA_CORTE]"
+    clave = (
+        "clave: []                   # las que juntas no se repiten: [ID_CLIENTE, FECHA_CORTE]\n"
+        "                            # si no hay, porque repite filas, escribe clave: ninguna"
+    )
     if pistas:
         clave += f"\n                            # el escaneo vio {'; '.join(pistas)}"
     descripcion = una_linea(tabla.get("etiqueta"))
@@ -330,7 +455,7 @@ sensibilidad:
   nivel: "<PUBLICO, INTERNO, CONFIDENCIAL O RESTRINGIDO>"
   prohibidas: {de_nivel(PROHIBIDA)}     # ni en el código ni en resultados
   cuidado: {de_nivel(CUIDADO)}          # sólo en totales de 11 casos o más
-  permitidas: []            # parecen datos personales y no lo son: [NOMBRE_COMERCIAL]
+  permitidas: []            # {permitidas}
 
 # 5. Quién responde
 responsable: "<EQUIPO O PUESTO, MEJOR QUE UNA PERSONA>"

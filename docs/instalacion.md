@@ -46,7 +46,13 @@ Es uno u otro. Si después la terminal no encuentra `mlsas`, corre `uv tool upda
 
 ### Sin git, sin internet o con la red restringida
 
-- **Sin git:** en la página del kit en GitHub, *Code → Download ZIP*. Extrae el archivo e instala la carpeta: `python -m pip install ".\kit-ml-sas-main[sas]"`.
+- **Sin git:** la misma orden con la dirección del ZIP.
+
+  ```bash
+  python -m pip install "kit-ml-sas[sas] @ https://github.com/Jack200133/kit-ml-sas/archive/refs/heads/main.zip"
+  ```
+
+  Si `pip` no llega a GitHub pero tu navegador sí: *Code → Download ZIP*, extrae el archivo e instala la carpeta con `python -m pip install ".\kit-ml-sas-main[sas]"`.
 - **Sin internet:** en una computadora con internet, con el mismo sistema operativo y la misma versión de Python, reúne todos los paquetes en una carpeta. Cópiala e instala desde ahí:
 
   ```bash
@@ -146,11 +152,12 @@ Qué puede ver el agente con ese servidor, cómo probarlo y qué pedirle a tecno
 Primero el comando y después las skills, que vienen dentro de él:
 
 ```bash
-python -m pip install --upgrade "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
+python -m pip uninstall -y kit-ml-sas
+python -m pip install "kit-ml-sas[sas] @ git+https://github.com/Jack200133/kit-ml-sas"
 mlsas instalar
 ```
 
-- Si `pip` no cambia nada porque el número de versión es el mismo, agrega `--force-reinstall --no-deps`.
+- Se quita antes de instalar porque, si el número de versión es el mismo, `pip` deja el que ya estaba y no avisa.
 - Con uv es `uv tool upgrade kit-ml-sas`; con pipx, `pipx upgrade kit-ml-sas`.
 - `mlsas instalar` no pisa lo que tú editaste: avisa y sigue. Para quedarte con lo del kit, agrega `--forzar`; tu versión se guarda en `.mlsas/respaldo`.
 - Como plugin: `claude plugin marketplace update kit-ml-sas` y `claude plugin update kit-ml-sas@kit-ml-sas`; `copilot plugin update kit-ml-sas@kit-ml-sas`; `codex plugin marketplace upgrade kit-ml-sas` y otra vez `codex plugin add kit-ml-sas@kit-ml-sas`.

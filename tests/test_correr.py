@@ -15,7 +15,18 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from mlsas import candado, cli, correr, estado, extraccion, monitoreo, notificar, prediccion, salida
+from mlsas import (
+    campeon,
+    candado,
+    cli,
+    correr,
+    estado,
+    extraccion,
+    monitoreo,
+    notificar,
+    prediccion,
+    salida,
+)
 from mlsas.errores import (
     DatosNoListos,
     EnMarcha,
@@ -77,6 +88,41 @@ def test_repetir_no_hace_nada(proyecto, sas_falso, avisos):
     assert sas_falso.llamadas == [] and len(avisos) == 1
     assert not _correr(proyecto, forzar=True)["repetida"]
     assert sas_falso.llamadas == ["abrir", "extraer", "publicar", "cerrar"]
+
+
+@pytest.mark.parametrize("falla", [False, True])
+def test_queda_dicho_que_la_llamo_el_programador(proyecto, sas_falso, falla):
+    """Aunque falle: lo que se quiere saber es si alguien la llama a su hora."""
+    marca = proyecto.ruta(".mlsas", correr.PROGRAMADA)
+    _correr(proyecto, publicar=False)
+    assert not marca.exists()
+    if falla:
+        sas_falso.fallas["extraer"] = ErrorSAS("ERROR: no existe la tabla")
+        with pytest.raises(ErrorSAS):
+            _correr(proyecto, programada=True)
+    else:
+        _correr(proyecto, programada=True)
+    dicho = json.loads(marca.read_text("utf-8"))
+    assert dicho["cuando"].startswith("20") and dicho["simulado"] is False
+    assert dicho["error"] == ("ERROR: no existe la tabla" if falla else "")
+    if falla:
+        assert _ficha(proyecto)["datos_simulados"] is False
+        sas_falso.fallas.clear()
+        _correr(proyecto)  # a mano, ya arreglada
+        assert correr.llamada(proyecto)["error"] == ""
+
+
+def test_un_modelo_de_practica_no_decide_con_tu_sas(proyecto, sas_falso, monkeypatch):
+    """Ni al revés: el error de dejar SAS_METODO=simulado en .env no se nota de otra forma."""
+    sas_falso.llamadas.clear()
+    monkeypatch.setenv("SAS_METODO", "simulado")
+    with pytest.raises(ErrorConfiguracion, match="estos datos son los de práctica"):
+        _correr(proyecto)
+    campeon.escribir(proyecto, campeon.leer(proyecto) | {"datos_simulados": True})
+    monkeypatch.setenv("SAS_METODO", "iom")
+    with pytest.raises(ErrorConfiguracion, match="sólo sirve para practicar"):
+        _correr(proyecto)
+    assert "extraer" not in sas_falso.llamadas  # se sabe antes de pasar horas extrayendo
 
 
 def test_sin_corte_usa_el_ultimo_cerrado(proyecto, monkeypatch, capsys):

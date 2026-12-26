@@ -16,7 +16,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -32,9 +32,10 @@ from .errores import (
     ErrorMLSAS,
     ErrorSAS,
 )
-from .periodos import Periodo, fecha_sas, normalizar_fechas
+from .periodos import Periodo, fecha_sas, normalizar_fechas, siempre_cerrado
 from .salida import Hallazgo
 from .sas import bitacora, consejos, guardia
+from .sas.directa import clase_de
 from .sas.sesion import Sesion, abrir, nombre_valido
 
 if TYPE_CHECKING:
@@ -302,14 +303,18 @@ def como_let(valores: dict[str, str]) -> str:
 
 
 def revisar_codigo(
-    p: Proyecto, codigo: str, nombre: str, valores: dict[str, str]
+    p: Proyecto, codigo: str, nombre: str, valores: dict[str, str], definidas: Iterable[str] = ()
 ) -> list[Hallazgo]:
-    """Guardia, consejos y catálogo (si hay) sobre un programa. Los errores impiden enviarlo."""
+    """Guardia, consejos y catálogo (si hay) sobre un programa. Los errores impiden enviarlo.
+
+    ``definidas`` son las variables macro que crean los demás programas del conjunto.
+    """
     hallazgos = [
         Hallazgo("error", f"{nombre}, línea {b.linea}", b.motivo, b.que_hacer)
         for b in guardia.revisar(codigo, p.librerias_escribibles, valores)
     ]
-    otros = consejos.revisar(codigo) + _segun_catalogo(p, codigo, valores)
+    otros = consejos.revisar(codigo) + consejos.sin_definir(codigo, [*valores, *definidas])
+    otros += _segun_catalogo(p, codigo, valores)
     return hallazgos + [replace(h, donde=f"{nombre}, {h.donde}") for h in otros]
 
 
@@ -324,7 +329,8 @@ def _segun_catalogo(p: Proyecto, codigo: str, valores: dict[str, str]) -> list[H
 
 def _exigir_codigo(p: Proyecto, pasos: list[Paso], valores: dict[str, str]) -> dict[str, list]:
     """Revisa todos los pasos antes de enviar el primero. Devuelve los hallazgos por paso."""
-    hallazgos = {x.nombre: revisar_codigo(p, x.codigo, x.nombre, valores) for x in pasos}
+    definidas = {m for x in pasos for m in consejos.macros_que_define(x.codigo)}
+    hallazgos = {x.nombre: revisar_codigo(p, x.codigo, x.nombre, valores, definidas) for x in pasos}
     graves = [h for lista in hallazgos.values() for h in lista if h.gravedad == "error"]
     if graves:
         detalle = "\n".join(f"  - {h}" for h in graves)
@@ -588,10 +594,24 @@ class _Corrida:
                     f"tenga una sola fila por llave.{retomar}",
                 )
         if paso.fecha:
-            self._exigir_corte(medido["ULTIMA"], f"la columna {paso.fecha} de {tabla}")
+
+            def dias() -> pd.Series:
+                con_hora = clase_de("num", formato or "") == "fechahora"
+                dia = f"datepart({paso.fecha})" if con_hora else paso.fecha
+                distintos = f"select distinct {dia} as DIA from {tabla}"
+                return self.sesion.consultar(distintos, "días con filas")["DIA"]
+
+            donde = f"la columna {paso.fecha} de {tabla}"
+            self._exigir_corte(medido["ULTIMA"], donde, dias)
         return avisos
 
-    def _exigir_corte(self, serie: pd.Series, donde: str) -> None:
+    def _exigir_corte(
+        self, serie: pd.Series, donde: str, dias: Callable[[], pd.Series] | None = None
+    ) -> bool:
+        """Verdadero si el corte es de los días en que nunca hay filas, como un domingo.
+
+        ``dias`` trae las fechas de la tabla, si en ``serie`` sólo viene la última.
+        """
         d = self.p.datos
         ultima = _fechas(serie, self.p).max()
         if str(ultima) == "NaT":
@@ -601,11 +621,21 @@ class _Corrida:
             )
         ultimo = Periodo.desde_fecha(ultima.date(), d.frecuencia, d.inicio_semana)
         if ultimo.inicio < self.corte.inicio:
+            fechas = _fechas(serie if dias is None else dias(), self.p)
+            if siempre_cerrado(fechas, self.corte):
+                if self.p.es_pronostico:
+                    return True
+                raise DatosNoListos(
+                    f"El {self.corte} no trae filas, y ese día de la semana nunca trae: no hay "
+                    "casos que predecir.",
+                    f"No hay nada que corregir: espera al día siguiente, o usa --corte {ultimo}.",
+                )
             raise DatosNoListos(
                 f"{donde[0].upper()}{donde[1:]} llega hasta {ultimo} y el corte es {self.corte}.",
                 f"La fuente todavía no carga ese período. Intenta más tarde o usa --corte {ultimo}."
                 " Si siempre tarda lo mismo, ponlo en produccion.espera_dias.",
             )
+        return False
 
     def _historia_corta(self, df: pd.DataFrame) -> list[str]:
         """Una fecha escrita a mano en un programa recorta la base sin que nada falle."""
@@ -617,7 +647,8 @@ class _Corrida:
             _fechas(df[columna], self.p).min().date(), d.frecuencia, d.inicio_semana
         )
         pedida = self.corte.mas(1 - self.p.sas.historia)
-        if primera.inicio <= pedida.inicio:
+        # Por día, el primero que se pidió puede haber caído en domingo o en feriado.
+        if pedida.distancia(primera) <= (6 if d.frecuencia == "diaria" else 0):
             return []
         return [
             f"la base empieza en {primera} y se pidió desde {pedida}: confirma si la fuente no "
@@ -642,7 +673,11 @@ class _Corrida:
                 f"En el último paso escribe: ... as {columna} format=date9.",
             )
         if columna is not None and len(df):
-            self._exigir_corte(df[columna], f"{tabla}.{columna}")
+            if self._exigir_corte(df[columna], f"{tabla}.{columna}"):
+                self.anotar(
+                    f"El {self.corte} no trae filas, y ese día de la semana nunca trae: se toma "
+                    "como cerrado."
+                )
             self._exigir_llave_unica(df, propias, tabla)
         objetivo = propias.get(d.objetivo)
         exige = self.p.es_pronostico and self.p.conjunto(self.conjunto).con_objetivo
@@ -714,6 +749,7 @@ def _fechas(serie: pd.Series, p: Proyecto, dias: bool = True) -> pd.Series:
 
 _PISTAS = (
     (r"simulador", "Para practicar sin SAS, escribe ese cálculo con PROC SQL."),
+    (r"base de práctica", "Mira qué base se usa y qué tiene con: mlsas sas probar"),
     (r"\d+-322|[Ss]yntax|[Ss]intaxis|not valid|no v[aá]lid",
      "Suele faltar una coma, un paréntesis o un punto y coma justo antes de ese punto."),
     (r"lock is not available|locked by|in use by|bloque",

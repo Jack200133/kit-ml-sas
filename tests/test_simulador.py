@@ -377,3 +377,22 @@ def test_base_vacia_explica_como_crear_datos(tmp_path, monkeypatch):
     monkeypatch.delenv("SAS_SIMULADO")
     with pytest.raises(ErrorSAS, match="necesita un proyecto"):
         SesionSimulada.desde_entorno(None)
+
+
+def test_sin_la_base_de_practica_lo_que_falta_es_la_base(tmp_path):
+    ruta = tmp_path / "s.sqlite"
+    programa = "proc sql; create table R as select A from VENTAS.DIARIO; quit;"
+    with SesionSimulada(ruta, ["TRABAJO"]) as s:
+        s.subir(pd.DataFrame({"X": [1]}), "WORK", "T")
+        registro = s.enviar(programa)
+        # La extracción busca en este renglón, no en los que siguen, qué línea del programa mostrar.
+        assert "VENTAS" in next(x for x in registro.splitlines() if x.startswith("ERROR"))
+        [error] = bitacora.leer(registro).errores
+        with pytest.raises(ErrorSAS) as sin_libreria:
+            s.tablas("VENTAS")
+        for texto in (error, sin_libreria.value.que_hacer):
+            assert "alta la base de práctica" in texto and "SAS_SIMULADO, en .env" in texto
+            assert "mlsas demo demanda practica" in texto
+        assert str(ruta) in sin_libreria.value.que_hacer
+        s.subir(pd.DataFrame({"X": [1]}), "DWH", "T")
+        assert "Libref VENTAS is not assigned." in s.enviar(programa)

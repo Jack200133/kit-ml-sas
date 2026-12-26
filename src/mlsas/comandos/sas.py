@@ -39,7 +39,9 @@ def agregar(sub: Any) -> None:
         _egp,
         "Saca los programas de un proyecto de Enterprise Guide",
         "Lee el .egp sin abrir SAS ni Enterprise Guide, y deja en sas/referencia/ un programa por\n"
-        "tarea y un INDICE.md. Quita usuarios y claves. Son para consultar: el kit no los corre.",
+        "tarea y un INDICE.md. Tapa los usuarios y claves que reconoce: revísalos antes de\n"
+        "subirlos a git. Son para consultar: el kit no los corre.\n"
+        "Señala lo que escribe fuera de WORK: ahí hay que decidir al reescribirlo.",
     )
     c.add_argument("archivo", metavar="ARCHIVO.egp")
     c.add_argument("--solo-ver", action="store_true", help="muestra las tareas sin escribir nada")
@@ -61,16 +63,16 @@ def _probar(args: argparse.Namespace) -> int:
         usos = {x: uso for x, uso in _usos(p).items() if x in hay}
         # Leer la lista de tablas comprueba el permiso; que la librería exista no lo garantiza.
         tablas = {x: len(s.tablas(x)) for x in usos}
+        que_hacer = "revisa el nombre en proyecto.yaml, o pide que las asignen a tu usuario."
+        if metodo == "simulado":
+            que_hacer = s.que_hay()
     faltan = sorted(set(_usos(p)) - hay)
     texto = [f"La sesión abre bien (método: {metodo})."]
     if metodo == "simulado":
         texto = ["La sesión simulada abre bien. Son datos de práctica: no es SAS."]
     texto += [f"  {x} ({usos[x]}): {n:,} tablas" for x, n in sorted(tablas.items())]
     if faltan:
-        texto += [
-            f"No están en la sesión: {', '.join(faltan)}.",
-            "Qué hacer: revisa el nombre en proyecto.yaml, o pide que las asignen a tu usuario.",
-        ]
+        texto += [f"No están en la sesión: {', '.join(faltan)}.", f"Qué hacer: {que_hacer}"]
     datos = {"metodo": metodo, "librerias": tablas, "faltan": faltan}
     emitir(args, datos, "\n".join(texto))
     return SALIDA_CONFIGURACION if faltan else 0
@@ -186,10 +188,12 @@ def _egp(args: argparse.Namespace) -> int:
     archivo = Path(args.archivo).expanduser()
     tareas = egp.leer(archivo)
     filas = [
-        [t.orden, t.nombre, egp.ESTADOS[t.estado], ", ".join(t.salidas), "sí" if t.manual else ""]
+        [t.orden, t.nombre, egp.ESTADOS[t.estado], egp.varias(t.salidas), "sí" if t.manual else ""]
         for t in tareas
     ]
     partes = [salida.tabla(["#", "tarea", "estado", "crea", "manual"], filas)]
+    if fuera := egp.escriben_fuera(tareas):
+        partes.append(f"\nEscriben fuera de WORK:\n{fuera}")
     carpeta = None
     if not args.solo_ver:
         p = cargar(args)
@@ -198,9 +202,11 @@ def _egp(args: argparse.Namespace) -> int:
         carpeta = p.ruta("sas", "referencia", nombre)
         egp.guardar(tareas, carpeta, archivo.name, anotar(args))
         anotar(args)(f"{len(tareas)} programas en {carpeta}. Empieza por INDICE.md.")
+        anotar(args)("Antes de subirlos a git, ábrelos: tapé las claves que reconocí, no todas.")
     datos = [
         {"orden": t.orden, "nombre": t.nombre, "tipo": t.tipo, "estado": t.estado,
-         "crea": t.salidas, "depende_de": t.depende_de, "manual": t.manual, "archivo": t.archivo}
+         "crea": t.salidas, "fuera_de_work": t.fuera_de_work, "depende_de": t.depende_de,
+         "manual": t.manual, "archivo": t.archivo}
         for t in tareas
     ]  # fmt: skip
     emitir(args, {"carpeta": carpeta, "tareas": datos}, "\n".join(partes))

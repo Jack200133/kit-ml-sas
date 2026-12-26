@@ -2,10 +2,17 @@
 
 La tarea del sistema llama a `despliegue/pc/ejecutar.ps1` (Windows) o `ejecutar.sh` (Linux, macOS). Ese guion corre `mlsas correr` con el Python del proyecto, pone un límite de tiempo, guarda un registro y devuelve el código de salida.
 
+## Pregunta antes
+
+1. **¿En qué equipo va a correr?** `mlsas desplegar pc` se ejecuta en ése, porque los archivos llevan sus rutas. Por eso `despliegue/pc/` no va a git: en otro equipo se genera otra vez. Ahí también hacen falta el proyecto, el kit y su propio `.env`.
+2. **¿A qué hora están listos los datos, y a qué hora usan el resultado?** La corrida va en medio, con margen. 06:37, de lunes a viernes y en la hora de ese equipo, es sólo un punto de partida.
+3. **¿La sesión de Windows queda abierta a esa hora?** Sirve bloqueada. Si la cierran, hace falta `-SinSesion`.
+4. **¿Ya corre en otro equipo, en Docker, en Connect o en Actions?** Deja uno solo: dos publicarían lo mismo en la misma tabla.
+
 ## Requisitos
 
 - `mlsas correr --sin-publicar --sin-avisar` ya funciona en este equipo y con esta cuenta.
-- El equipo está encendido y con red a la hora de la corrida. Por defecto son las 06:37, de lunes a viernes; si estaba apagado, Windows, systemd y launchd la hacen al volver.
+- El equipo está encendido y con red a la hora de la corrida. Si estaba apagado, Windows y systemd la hacen al volver; una Mac, sólo si estaba dormida.
 - El proyecto está en una carpeta local que no se va a mover. Ni unidad de red ni carpeta sincronizada (OneDrive).
 
 La clave se queda en `.env` o en `authinfo`. La tarea no la guarda.
@@ -20,7 +27,7 @@ schtasks /Run /TN "mlsas\NOMBRE"
 powershell -ExecutionPolicy Bypass -File despliegue\pc\estado-tarea.ps1
 ```
 
-El tercero crea algo en el equipo: la persona lo confirma antes. `NOMBRE` es el del proyecto; `mlsas desplegar` ya lo escribe.
+El tercero crea algo en el equipo: la persona lo confirma antes, con la hora que acordaron en `-Hora`. `NOMBRE` es el del proyecto; `mlsas desplegar` ya lo escribe.
 
 **Empieza con la opción por defecto**: corre sólo con la sesión de Windows abierta (sirve bloqueada) y no guarda contraseñas. Opciones de `registrar-tarea.ps1`:
 
@@ -36,7 +43,7 @@ Con `-SinSesion` no se ven unidades como `Z:`, y al cambiar la contraseña de Wi
 **Si la empresa no permite scripts `.ps1`**, la misma tarea sin el guion, y por lo tanto sin registro ni límite:
 
 ```text
-schtasks /Create /TN "mlsas\NOMBRE" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 06:37 /TR "\"C:\ruta\.venv\Scripts\python.exe\" -m mlsas correr --proyecto \"C:\ruta\""
+schtasks /Create /TN "mlsas\NOMBRE" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 06:37 /TR "\"C:\ruta\.venv\Scripts\python.exe\" -m mlsas correr --programada --proyecto \"C:\ruta\""
 ```
 
 Quitarla: `schtasks /Delete /TN "mlsas\NOMBRE"`.
@@ -53,7 +60,7 @@ loginctl enable-linger
 systemctl --user list-timers
 ```
 
-`enable-linger` hace que corra aunque nadie haya entrado. Sin systemd, usa la línea de `despliegue/pc/crontab.ejemplo`; cron no recupera una corrida perdida.
+Para otra hora, cambia `OnCalendar` en `despliegue/pc/mlsas-NOMBRE.timer` antes de copiarlo. `enable-linger` hace que corra aunque nadie haya entrado. Sin systemd, usa la línea de `despliegue/pc/crontab.ejemplo`; cron no recupera una corrida perdida. Quitarla: `systemctl --user disable --now mlsas-NOMBRE.timer`.
 
 ## macOS
 
@@ -64,11 +71,12 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mlsas.NOMBRE.plist
 launchctl kickstart gui/$(id -u)/mlsas.NOMBRE
 ```
 
-macOS impide a las tareas leer Documentos, Escritorio y Descargas: pon el proyecto en otra carpeta. Quitarla: `launchctl bootout gui/$(id -u)/mlsas.NOMBRE`.
+Para otra hora, cambia `Hour` y `Minute` en los cinco días del `.plist` antes de copiarlo. Corre sólo con tu sesión abierta. macOS impide a las tareas leer Documentos, Escritorio y Descargas: pon el proyecto en otra carpeta. Quitarla: `launchctl bootout gui/$(id -u)/mlsas.NOMBRE`.
 
 ## Cómo saber que corre
 
-- `mlsas estado`: el corte y el resultado de la última corrida.
+- `mlsas estado`, en ese mismo equipo: el corte, el resultado y cuándo corrió sola. Lo sabe porque la tarea agrega `--programada`; a mano no la pongas.
+- Iniciar la tarea sin esperar (`schtasks /Run`, `systemctl --user start` o `launchctl kickstart`) también cuenta como sola: prueba que la tarea arranca, no que la hora esté bien. Vuelve a mirar al día siguiente.
 - `.mlsas/registros/`: un archivo por intento, aunque no hubiera nada que hacer. Se borran a los 90 días.
 - En Windows, `estado-tarea.ps1` traduce el último código.
 

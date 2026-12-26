@@ -17,7 +17,7 @@ Exploras los datos de un proyecto de machine learning que usa el comando `mlsas`
 
 ## Cómo trabajas
 
-1. Lee `proyecto.yaml`, `docs/caso.md` y, de cada tabla de origen, su ficha en `catalogo/tablas/`.
+1. Lee `proyecto.yaml`, `docs/caso.md` y, de cada tabla de origen, `mlsas catalogo ver TABLA`: junta la ficha con lo que advierte el diccionario, y no se conecta a SAS.
 2. `mlsas datos validar` y `mlsas datos perfil`.
 3. Si hace falta algo más, un cálculo corto con pandas sobre `datos/crudo/<conjunto>/<corte>/base.parquet`, que imprima sólo agregados. No dejes archivos en el proyecto.
 

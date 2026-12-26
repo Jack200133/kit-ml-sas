@@ -184,6 +184,21 @@ def rango(inicio: Periodo, fin: Periodo) -> list[Periodo]:
     return [inicio.mas(i) for i in range(inicio.distancia(fin) + 1)]
 
 
+def siempre_cerrado(fechas: pd.Series, corte: Periodo) -> bool:
+    """¿Los días que faltan hasta el corte son de los que nunca traen filas, como un domingo?
+
+    Se mira ese mismo día en las cuatro semanas anteriores. Así un negocio que cierra los domingos
+    puede correr el lunes. Un feriado suelto no pasa: no se distingue de una carga que no llegó.
+    """
+    con_filas = set(fechas.dropna().dt.date)
+    if corte.frecuencia != "diaria" or not con_filas:
+        return False
+    ultimo = Periodo(max(con_filas), corte.frecuencia, corte.inicio_semana)
+    faltan = [ultimo.mas(n).inicio for n in range(1, ultimo.distancia(corte) + 1)]
+    antes = {dia - timedelta(weeks=n) for dia in faltan for n in range(1, 5)}
+    return not antes & con_filas and (not antes or min(con_filas) <= min(antes))
+
+
 def normalizar_fechas(serie: pd.Series, frecuencia: str, inicio_semana: str = "lunes") -> pd.Series:
     """Lleva una columna de fechas al inicio de su período (``Timestamp`` sin hora).
 

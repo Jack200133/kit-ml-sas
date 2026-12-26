@@ -20,6 +20,8 @@ Enterprise Guide ya sabe a qué servidor se conecta. La persona abre un programa
 
 El registro muestra el nombre de la máquina: ese es `SAS_HOST`. El puerto casi siempre es **8591**, el del Workspace Server. No sirven el 8561 (metadatos) ni el 8581 (object spawner).
 
+Para probar otro puerto sin tocar `.env`, defínelo en la terminal, que gana sobre el archivo, y corre `mlsas diagnostico` ahí mismo: `$env:SAS_PUERTO = "8591"` en PowerShell, `set "SAS_PUERTO=8591"` en cmd, `export SAS_PUERTO=8591` en bash.
+
 Si con 8591 no responde, el administrador de SAS puede confirmar el puerto en SAS Management Console, o con `proc iomoperate`. Ese programa lleva la clave escrita: que no se guarde en el proyecto.
 
 ## Qué método toca

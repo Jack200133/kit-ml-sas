@@ -7,8 +7,8 @@ Responde tres preguntas y termina en una recomendación:
    a calcular con el mismo modelo y sólo para períodos que no vio al entrenar.
 2. **¿Los datos de entrada se parecen a los del entrenamiento?** Mide el cambio (PSI), los
    vacíos, las filas y las categorías nuevas.
-3. **¿Qué conviene hacer?** Reentrenar si el error pasó el límite; revisar los datos si lo que
-   cambió fue la entrada; nada si todo está en orden.
+3. **¿Qué conviene hacer?** Revisar los datos si cambió la entrada, aunque también haya subido el
+   error; reentrenar si subió el error y la entrada es la de siempre; nada si todo está en orden.
 
 No depende de corridas anteriores ni cambia nada.
 """
@@ -23,8 +23,8 @@ import numpy as np
 import pandas as pd
 
 from . import campeon, datos, metricas, prediccion, salida, validacion
-from .config import Proyecto
-from .datos import SIN_DATO, texto_clave
+from .config import Monitoreo, Proyecto
+from .datos import texto_clave
 from .entrenamiento import con_real, evaluar_base, medir
 from .errores import ErrorDatos
 from .modelo import Modelo
@@ -49,19 +49,33 @@ def monitorear(
 
     modelo, ficha = campeon.cargar(p)
     historia = datos.cargar(p, p.sas.entrenamiento, corte)
+    campeon.exigir_misma_fuente(ficha, historia.simulada)
     entrada = historia
     if p.sas.prediccion != p.sas.entrenamiento:
         entrada = datos.cargar(p, p.sas.prediccion, corte)
-    hallazgos = datos.validar(p.datos, historia.df, p.tipo, historia.corte)
+    hallazgos = datos.validar(p.datos, historia.df, p.tipo, historia.corte, en_marcha=True)
     datos.exigir_valida(hallazgos, "monitoreo")
 
     desempeno, de_desempeno = _desempeno(p, modelo, ficha, historia, anotar)
     entradas, de_entradas, avisos = _entradas(p, modelo, entrada)
-    avisos += [f"{x.donde}: {x.mensaje}" for x in hallazgos if x.gravedad == "aviso"]
+    if de_desempeno and not p.es_pronostico:  # en pronóstico, _entradas ya mira varios períodos
+        de_entradas += _entradas_medidas(p, modelo, historia, desempeno, entradas)
+    # Un día sin nadie suele ser un feriado; una semana o un mes, una carga que falta.
+    if p.datos.frecuencia != "diaria" and (
+        huecos := [x for x in hallazgos if x.donde == datos.SIN_NADIE]
+    ):
+        hallazgos = [x for x in hallazgos if x not in huecos]
+        de_entradas += [f"{x.donde}: {x.mensaje}. {x.que_hacer}" for x in huecos]
+    avisos += [
+        f"{x.donde}: {x.mensaje}" + (f". {x.que_hacer}" if x.que_hacer else "")
+        for x in hallazgos
+        if x.gravedad == "aviso"
+    ]
+    avisos += [x for b in (historia, entrada) for x in b.manifiesto.get("avisos", [])]
 
     alertas = [*de_desempeno, *de_entradas]
     malos = _periodos_malos(p, desempeno) if de_desempeno else []
-    if de_desempeno and len(malos) != 1:
+    if de_desempeno and len(malos) != 1 and not de_entradas:
         recomendacion = "reentrenar"
     elif de_desempeno or de_entradas:
         recomendacion = "revisar_datos"
@@ -70,12 +84,13 @@ def monitorear(
     else:
         recomendacion = "nada"
     texto = RECOMENDACIONES[recomendacion]
-    if recomendacion == "reentrenar" and de_entradas:
+    if de_desempeno and de_entradas and len(malos) != 1:
+        # Reentrenar aquí le enseñaría al modelo nuevo los datos equivocados.
         texto = (
             "El error pasó el límite y además cambiaron los datos de entrada: revisa primero la "
             "extracción. Si los datos están bien, reentrena: mlsas reentrenar"
         )
-    elif malos and recomendacion == "revisar_datos":
+    elif len(malos) == 1:
         texto = (
             f"El problema viene de un solo período, {malos[0]}: confirma que sus datos llegaron "
             "completos y si hubo algo fuera de lo común. Reentrena sólo si se repite."
@@ -83,6 +98,7 @@ def monitorear(
     resultado = {
         "caso": p.nombre,
         "corte": str(historia.corte),
+        "datos_simulados": historia.simulada,
         "estado": "atencion" if alertas else "bien" if desempeno["periodos"] else "sin_evaluar",
         "recomendacion": recomendacion,
         "recomendacion_texto": texto,
@@ -136,13 +152,18 @@ def _desempeno(
         return vacio, []
 
     fecha = p.datos.fecha
+    normal = float(tabla.groupby(fecha)["real"].sum().median())
     periodos = []
     for marca, filas in tabla.groupby(fecha):
+        medido = medir(filas, [principal], filas)[principal]
         periodos.append(
             {
                 "periodo": str(datos.periodo_de(p.datos, marca)),
                 "filas": len(filas),
-                "modelo": medir(filas, [principal], filas)[principal],
+                "modelo": medido,
+                # Sin venta no hay WAPE. Un domingo cerrado, que ya se esperaba así, no es una
+                # falla; una semana en que el modelo esperaba lo de siempre, sí.
+                "vacio": not math.isfinite(medido) and filas["prediccion"].sum() > normal / 2,
                 "base": medir(filas.assign(prediccion=filas["base"]), [principal], filas)[
                     principal
                 ],
@@ -193,8 +214,7 @@ def _periodos_malos(p: Proyecto, d: dict[str, Any]) -> list[str]:
     return [
         x["periodo"]
         for x in d["periodos"][-cuantos:]
-        # Con todo el período en cero, el WAPE ni siquiera se puede calcular.
-        if not math.isfinite(x["modelo"])
+        if x["vacio"]
         or metricas.cumple(d["metrica"], x["modelo"], d["limite"]) is False
         or metricas.es_mejor(d["metrica"], x["base"], x["modelo"])
     ]
@@ -295,11 +315,17 @@ def _entradas(
     df = base.df[base.df[d.fecha] <= pd.Timestamp(base.corte.inicio)]
     # En pronóstico se miran varios períodos: uno solo tiene pocas filas y mucha estación.
     cuantos = max(1, m.periodos_evaluacion) if p.es_pronostico else 1
-    recientes = df[df[d.fecha].isin(sorted(df[d.fecha].unique())[-cuantos:])]
+    fechas = sorted(df[d.fecha].unique())
+    recientes = contadas = df[df[d.fecha].isin(fechas[-cuantos:])]
+    if d.frecuencia == "diaria" and fechas:
+        # Semanas completas, como la referencia: un sábado trae menos, y no es que falten filas.
+        semanas = pd.Timedelta(weeks=math.ceil(cuantos / 7))
+        contadas = df[df[d.fecha] > fechas[-1] - semanas]
+        recientes = contadas if p.es_pronostico else recientes
     fichas, alertas, avisos = [], [], []
 
     normal = float(ref.get("filas_por_periodo") or 0)
-    ahora = len(recientes) / max(1, recientes[d.fecha].nunique())
+    ahora = len(contadas) / max(1, contadas[d.fecha].nunique())
     if normal and abs(ahora - normal) / normal > m.filas_alerta:
         lado = "más" if ahora > normal else "menos"
         alertas.append(
@@ -312,38 +338,102 @@ def _entradas(
         if columna not in recientes:
             alertas.append(f"{columna}: ya no viene en los datos.")
             continue
-        serie = recientes[columna]
-        cambio, nuevas = comparar_columna(antes, serie, ref.get("filas"))
-        vacios = _vacios(antes, serie)
-        problemas = []
-        if cambio is not None and cambio > m.psi_alerta:
-            problemas.append(f"cambió su distribución (PSI {cambio:.2f})")
-        if len(serie) >= _MINIMO and vacios - antes["vacios"] > m.faltantes_alerta:
-            problemas.append(f"vacíos: {antes['vacios']:.0%} antes, {vacios:.0%} ahora")
-        if nuevas > 0.05:
-            problemas.append(f"{nuevas:.0%} más de filas con valores nuevos o antes muy raros")
-        alertas += [f"{columna}: {x}." for x in problemas]
-        fichas.append(
-            {
-                "columna": columna,
-                "psi": cambio,
-                "vacios": vacios,
-                "vacios_antes": antes["vacios"],
-                "nuevas": nuevas,
-                "estado": "revisar" if problemas else "normal",
-            }
-        )
+        ficha, problemas = _revisar_columna(columna, antes, recientes[columna], ref, m)
+        alertas += [_frase(columna, x) for x in problemas]
+        fichas.append(ficha)
     fichas.sort(key=lambda x: (x["estado"] == "normal", -(x["psi"] or 0)))
     return fichas, alertas, avisos
+
+
+def _entradas_medidas(
+    p: Proyecto,
+    modelo: Modelo,
+    base: datos.Base,
+    desempeno: dict[str, Any],
+    fichas: list[dict[str, Any]],
+) -> list[str]:
+    """Columnas que llegaron distintas en los períodos que se midieron, aunque hoy vengan bien.
+
+    La base conserva esos meses: reentrenar con ellos le enseñaría el daño al modelo nuevo.
+    """
+    ref = modelo.referencia or {}
+    medidos = [x["periodo"] for x in desempeno["periodos"]]
+    medidos = medidos[-max(1, p.monitoreo.periodos_evaluacion) :]
+    fechas = base.df[p.datos.fecha]
+    de_cada_fila = fechas.map({x: str(datos.periodo_de(p.datos, x)) for x in fechas.unique()})
+    de_columna = {x["columna"]: x for x in fichas}
+    alertas = []
+    for columna, antes in ref.get("columnas", {}).items():
+        hoy = de_columna.get(columna)
+        if hoy is None or hoy["estado"] == "revisar" or columna not in base.df:
+            continue
+        distintos, hallados = [], []
+        for periodo in medidos:
+            serie = base.df.loc[de_cada_fila == periodo, columna]
+            _, problemas = _revisar_columna(columna, antes, serie, ref, p.monitoreo)
+            if problemas:
+                distintos.append(periodo)
+                hallados = problemas
+        if distintos:
+            hoy["estado"] = "revisar"
+            donde = f"{columna}, en {', '.join(distintos)}"
+            alertas += [_frase(donde, x) for x in hallados]
+    return alertas
+
+
+def _revisar_columna(
+    columna: str, antes: dict[str, Any], serie: pd.Series, ref: dict[str, Any], m: Monitoreo
+) -> tuple[dict[str, Any], list[str]]:
+    cambio, nuevas = comparar_columna(antes, serie, ref.get("filas"))
+    vacios = _vacios(antes, serie)
+    problemas = []
+    if cambio is not None and cambio > m.psi_alerta:
+        problemas.append(f"cambió su distribución (PSI {cambio:.2f}){_como_cambio(antes, serie)}")
+    if len(serie) >= _MINIMO and vacios - antes["vacios"] > m.faltantes_alerta:
+        problemas.append(f"vacíos: {antes['vacios']:.0%} antes, {vacios:.0%} ahora")
+    if nuevas > 0.05:
+        problemas.append(f"{nuevas:.0%} más de filas con valores nuevos o antes muy raros")
+    ficha = {
+        "columna": columna,
+        "psi": cambio,
+        "vacios": vacios,
+        "vacios_antes": antes["vacios"],
+        "nuevas": nuevas,
+        "estado": "revisar" if problemas else "normal",
+    }
+    return ficha, problemas
+
+
+def _frase(donde: str, problema: str) -> str:
+    return f"{donde}: {problema}{'' if problema.endswith('?') else '.'}"
+
+
+def _como_cambio(antes: dict[str, Any], serie: pd.Series) -> str:
+    """Hacia dónde se movió una columna de números, y si parece otra unidad.
+
+    Pasar de 0.15 a 15 es el daño más común en una fuente: nada falla y el modelo se equivoca.
+    """
+    if antes.get("media") is None:
+        return ""
+    valores = pd.to_numeric(serie, errors="coerce").dropna()
+    media = float(valores.mean())
+    texto = f": el promedio pasó de {salida.numero(antes['media'])} a {salida.numero(media)}"
+    # Dos pistas, porque un monto enorme basta para mover una de ellas.
+    pistas = [(media, antes["media"]), (float(valores.quantile(0.999)), antes.get("maximo"))]
+    razones = [ahora / entonces for ahora, entonces in pistas if entonces]
+    for veces in (100, 1000):
+        cerca = [r for r in razones if 0.8 < r / veces < 1.25 or 0.8 < r * veces < 1.25]
+        if cerca:
+            lado = "mayores" if cerca[0] > 1 else "menores"
+            return f"{texto}. Los valores son unas {veces:,} veces {lado}: ¿cambió la unidad?"
+    return texto
 
 
 def _vacios(antes: dict[str, Any], serie: pd.Series) -> float:
     if antes["tipo"] in ("número", "valores"):
         # Un texto que no se entiende como número le llega vacío al modelo.
-        return float(pd.to_numeric(serie, errors="coerce").isna().mean())
-    if pd.api.types.is_numeric_dtype(serie) or pd.api.types.is_datetime64_any_dtype(serie):
-        return float(serie.isna().mean())
-    return float((texto_clave(serie) == SIN_DATO).mean())
+        serie = pd.to_numeric(serie, errors="coerce")
+    return float(datos.sin_valor(serie).mean())
 
 
 def comparar_columna(

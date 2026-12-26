@@ -35,6 +35,15 @@ def test_la_misma_receta_con_los_mismos_datos_no_cambia_nada(proyecto):
     assert campeon.leer(proyecto)["version"] == primero
 
 
+def test_uno_de_practica_no_compite_con_el_que_aprendio_de_tu_sas(proyecto):
+    primero = reentrenamiento.reentrenar(proyecto)["version"]
+    promocion.promover(proyecto, primero, "Ana Prueba")
+    campeon.escribir(proyecto, campeon.leer(proyecto) | {"datos_simulados": True})
+    r = reentrenamiento.reentrenar(proyecto)
+    assert r["recomendacion"] == "cambiar" and r["comparacion"] is None
+    assert "es de práctica" in r["motivos"][0]
+
+
 def test_si_mejora_pero_no_cumple_se_pide_el_motivo(proyecto, monkeypatch):
     primero = reentrenamiento.reentrenar(proyecto)["version"]
     promocion.promover(proyecto, primero, "Ana Prueba")

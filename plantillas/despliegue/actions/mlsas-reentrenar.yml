@@ -35,6 +35,8 @@ jobs:
         id: reentrenar
         env:
           MLSAS_TRABAJO: ${{ vars.MLSAS_TRABAJO }}
+          # Un modelo de la base de práctica sólo se puede proponer con 'simulado'.
+          SAS_METODO: ${{ vars.SAS_METODO }}
           MOTIVO: ${{ inputs.motivo }}
         run: python despliegue/actions/en_runner.py reentrenar
 

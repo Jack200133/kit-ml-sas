@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -208,7 +209,12 @@ class EstimadorTabular:
 
 
 def linea_base(
-    d: Datos, entrenamiento: pd.DataFrame, df: pd.DataFrame, metodo: str, columna: str = ""
+    d: Datos,
+    entrenamiento: pd.DataFrame,
+    df: pd.DataFrame,
+    metodo: str,
+    columna: str = "",
+    ordena: bool = False,
 ) -> pd.DataFrame:
     """Lo que se estimaría sin modelo, con el formato de :meth:`EstimadorTabular.predecir`."""
     salida = df[[*d.entidad, d.fecha]].reset_index(drop=True)
@@ -217,7 +223,15 @@ def linea_base(
     if metodo == "columna":
         if columna not in df:
             raise ErrorDatos(f"La línea base usa la columna '{columna}', que no viene en la base.")
-        salida["prediccion"] = numeros(df[columna]).to_numpy(dtype=float)
+        propia = numeros(df[columna]).to_numpy(dtype=float)
+        # Suele faltar en los casos nuevos, que son los difíciles. Con un promedio ahí, se mide en
+        # los mismos casos que el modelo. Si la columna sólo ordena (meses sin uso), tiene que ser
+        # el suyo: el del objetivo está en otra escala y los mandaría a todos al final de la lista.
+        relleno = numeros(entrenamiento[columna]).mean() if ordena else math.nan
+        salida["sin_dato"] = ~np.isfinite(propia)
+        salida["prediccion"] = np.where(
+            salida["sin_dato"], relleno if math.isfinite(relleno) else y.mean(), propia
+        )
     elif metodo == "mediana":
         salida["prediccion"] = float(y.median())
     elif metodo in ("media", "tasa"):

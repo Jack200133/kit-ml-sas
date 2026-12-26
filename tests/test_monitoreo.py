@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from mlsas import campeon, datos, monitoreo, prediccion
+from mlsas.errores import ErrorConfiguracion
 
 CORTE = "2025-06"
 
@@ -159,14 +161,59 @@ def test_con_un_solo_periodo_de_evaluacion_se_decide_con_ese(con_modelo):
 
 
 def test_una_semana_en_cero_es_problema_de_los_datos(con_modelo):
-    """Ahí el WAPE de la semana no se puede calcular; igual cuenta como la semana mala."""
+    """Una semana entera sin que nadie venda casi siempre es una carga que no llegó."""
     p = con_modelo("pronostico")
     corte = "2025-09-01"
     df = pd.read_parquet(_base(p, corte))
     df.loc[df["SEMANA"] == pd.Timestamp(corte), "UNIDADES"] = 0
     df.to_parquet(_base(p, corte))
     r = _revisar(p, corte)
-    assert r["recomendacion"] == "revisar_datos" and corte in r["recomendacion_texto"]
+    assert r["recomendacion"] == "revisar_datos"
+    assert any("no trae movimiento" in x and corte in x for x in r["alertas"])
+    assert not any("movimiento" in x for x in r["avisos"])
+
+
+def test_un_domingo_cerrado_no_cuenta_como_dia_malo(con_modelo, monkeypatch):
+    """Dos domingos sin venta y un jueves mal cargado parecían una tendencia: a reentrenar."""
+    p = con_modelo("pronostico", metrica={"alerta": 0.05}, monitoreo={"periodos_evaluacion": 14})
+    p.datos.frecuencia = "diaria"
+    dias = pd.date_range("2026-06-01", periods=14)
+    abre = dias.day_of_week != 6
+    tabla = pd.DataFrame({p.datos.fecha: dias, "real": 100.0 * abre, "prediccion": 0.3})
+    tabla = tabla.assign(base=tabla.real * 1.5, entregada=False)
+    tabla["prediccion"] += 101 * abre
+    monkeypatch.setattr(monitoreo, "_evaluadas", lambda *_: tabla)
+    monkeypatch.setattr(datos, "ultimo_con_objetivo", lambda *_: None)
+    modelo = SimpleNamespace(receta=SimpleNamespace(preparar=lambda df: df))
+    base = SimpleNamespace(df=None, corte=None)
+
+    def malos() -> list[str]:
+        d, _ = monitoreo._desempeno(p, modelo, {}, base, lambda _: None)
+        return monitoreo._periodos_malos(p, d)
+
+    assert malos() == []
+    tabla.loc[dias == "2026-06-11", "real"] = 10.0
+    assert malos() == ["2026-06-11"]
+    tabla.loc[dias == "2026-06-09", "real"] = 0.0  # un martes en cero sí es raro
+    assert malos() == ["2026-06-09", "2026-06-11"]
+
+
+def test_un_sabado_con_menos_casos_no_es_una_alerta(con_modelo):
+    p = con_modelo("regresion")
+    p.datos.frecuencia = "diaria"
+    casos = {5: 45, 6: 0}  # el sábado, la mitad; el domingo se cierra
+    dias = pd.date_range("2026-04-01", "2026-06-13")
+    filas = [(d, f"C{n}", n) for d in dias for n in range(casos.get(d.day_of_week, 100))]
+    df = pd.DataFrame(filas, columns=["mes", "cliente", "uso"])
+    modelo = SimpleNamespace(referencia=datos.referencia(p.datos, df))
+
+    def alertas(df) -> list[str]:
+        base = SimpleNamespace(df=df, corte=p.periodo("2026-06-13"))
+        return [x for x in monitoreo._entradas(p, modelo, base)[1] if "filas por período" in x]
+
+    assert alertas(df) == []
+    [menos] = alertas(df[(df.mes < "2026-06-08") | (df.uso % 2 == 0)])
+    assert "Llegan 50% menos filas" in menos
 
 
 def test_sin_limite_de_alerta_usa_el_aceptable(con_modelo):
@@ -204,8 +251,41 @@ def test_si_ademas_cambiaron_los_datos_primero_se_revisan(con_modelo):
     p = con_modelo("regresion", metrica={"alerta": 0.5})
     _cambiar(p, lambda x: x.assign(USO=np.nan))
     r = _revisar(p)
-    assert r["recomendacion"] == "reentrenar"
+    assert len(r["alertas"]) > 1 and r["recomendacion"] == "revisar_datos"
     assert "revisa primero la extracción" in r["recomendacion_texto"]
+
+
+def test_un_dano_que_ya_paso_tambien_se_revisa_antes_de_reentrenar(con_modelo):
+    """Hoy la columna viene bien, pero la base conserva los meses malos que se midieron."""
+    p = con_modelo("regresion")
+    df = pd.read_parquet(_base(p))
+    malos = df["MES"].isin([pd.Timestamp("2025-04-01"), pd.Timestamp("2025-05-01")])
+    df.loc[malos, "USO"] *= 100
+    df.to_parquet(_base(p))
+    r = _revisar(p)
+    [alerta] = [a for a in r["alertas"] if a.startswith("uso")]
+    assert alerta.startswith("uso, en 2025-04, 2025-05: cambió su distribución")
+    assert alerta.endswith("100 veces mayores: ¿cambió la unidad?")
+    assert r["recomendacion"] == "revisar_datos"
+    estados = {x["columna"]: x["estado"] for x in r["entradas"]}
+    assert estados["uso"] == "revisar" and estados["quejas"] == "normal"
+
+
+def test_un_modelo_real_no_se_mide_con_datos_inventados(con_modelo):
+    p = con_modelo("regresion")
+    _base(p).with_name("manifiesto.json").write_text(json.dumps({"metodo": "simulado"}), "utf-8")
+    with pytest.raises(ErrorConfiguracion, match="estos datos son los de práctica"):
+        _revisar(p)
+
+
+def test_lo_que_aviso_la_extraccion_llega_al_reporte(con_modelo):
+    """Quien lee el reporte no abre los manifiestos: ahí se perdía una carga a medias."""
+    p = con_modelo("regresion")
+    ruta = _base(p).with_name("manifiesto.json")
+    ruta.write_text(json.dumps({"avisos": ["En mayo entraron 40% menos filas."]}), "utf-8")
+    r = _revisar(p)
+    assert "En mayo entraron 40% menos filas." in r["avisos"]
+    assert "40% menos filas" in (r["carpeta"] / "resumen.md").read_text("utf-8")
 
 
 # --- 2. ¿los datos se parecen? --------------------------------------------------------------
@@ -219,6 +299,8 @@ def test_si_ademas_cambiaron_los_datos_primero_se_revisan(con_modelo):
         (lambda x: x.assign(PLAN="NUEVO"), "plan: 100% más de filas con valores nuevos"),
         (lambda x: x[x["CLIENTE"] < 60], "menos filas por período"),
         (lambda x: x.assign(QUEJAS=x["QUEJAS"] + 7), "quejas:"),
+        (lambda x: x.assign(USO=x["USO"] / 100), "100 veces menores: ¿cambió la unidad?"),
+        (lambda x: x.assign(USO=x["USO"] * 1000), "1,000 veces mayores: ¿cambió la unidad?"),
     ],
 )
 def test_detecta_cambios_en_la_entrada(con_modelo, cambio, esperado):
@@ -227,6 +309,29 @@ def test_detecta_cambios_en_la_entrada(con_modelo, cambio, esperado):
     r = _revisar(p)
     assert (r["estado"], r["recomendacion"]) == ("atencion", "revisar_datos")
     assert any(esperado in a for a in r["alertas"]), r["alertas"]
+
+
+def test_una_categoria_que_siempre_trajo_vacios_no_alarma(con_modelo):
+    p = con_modelo("regresion")
+    modelo, base = _modelo_y_base(p)
+    base.df["plan"] = base.df["plan"].where(base.df["cliente"].astype(int) % 3 > 0, datos.SIN_DATO)
+    modelo.referencia = datos.referencia(p.datos, base.df)
+    fichas, alertas, _ = monitoreo._entradas(p, modelo, base)
+    assert alertas == []
+    assert next(x for x in fichas if x["columna"] == "plan")["vacios"] == pytest.approx(
+        1 / 3, abs=0.01
+    )
+
+
+def test_la_pista_de_la_unidad_aguanta_un_monto_enorme():
+    """Un solo valor descomunal mueve el máximo, y la columna entera el promedio."""
+    monto = pd.Series(np.linspace(10, 500, 400))
+    antes = {"media": monto.mean(), "maximo": 1e9}
+    assert "100 veces menores" in monitoreo._como_cambio(antes, monto / 100)
+    en_cero = {"media": 0.0, "maximo": 500.0}  # se compensan: devoluciones y ventas
+    assert "1,000 veces mayores" in monitoreo._como_cambio(en_cero, monto * 1000)
+    dicho = monitoreo._como_cambio({"media": 255.0, "maximo": 500.0}, monto * 3)
+    assert "de 255 a 765" in dicho and "unidad" not in dicho
 
 
 def test_un_numero_que_llega_como_texto_cuenta_como_vacio(con_modelo):

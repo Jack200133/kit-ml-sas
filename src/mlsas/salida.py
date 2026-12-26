@@ -11,9 +11,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -106,6 +109,23 @@ def insistir(accion: Callable[[], Any]) -> None:
         except PermissionError:
             time.sleep(pausa)
     accion()
+
+
+@contextmanager
+def carpeta_temporal() -> Iterator[Path]:
+    """Carpeta que se borra al terminar.
+
+    En Windows el antivirus abre por un instante lo recién escrito, y entonces no se puede borrar:
+    se insiste y, si de plano no se deja, se dice dónde quedó en vez de perder lo ya hecho.
+    """
+    carpeta = Path(tempfile.mkdtemp(prefix="mlsas-"))
+    try:
+        yield carpeta
+    finally:
+        try:
+            insistir(lambda: shutil.rmtree(carpeta))
+        except OSError:
+            print(f"No se pudo borrar {carpeta}: bórrala a mano.", file=sys.stderr)
 
 
 def numero(valor: Any, decimales: int = 3) -> str:

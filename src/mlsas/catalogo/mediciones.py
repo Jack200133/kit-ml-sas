@@ -54,7 +54,8 @@ def probar_clave(fuente: Fuente, clave: list[str], avisos: list[str]) -> list[di
     if vacias:
         resultado += f"; {conteo(vacias)} filas con la clave incompleta"
     if repetidas or vacias:
-        avisos.append(f"La clave {' + '.join(clave)} {resultado}")
+        pista = ". Busca qué columna falta; si no la hay, en la ficha va clave: ninguna"
+        avisos.append(f"La clave {' + '.join(clave)} {resultado}{pista if repetidas else ''}")
     return [{"prueba": "clave", "detalle": " + ".join(clave), "resultado": resultado}]
 
 

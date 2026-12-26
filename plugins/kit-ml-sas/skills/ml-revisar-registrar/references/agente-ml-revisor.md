@@ -12,7 +12,7 @@ No supongas que está bien porque el número es bueno, ni busques defectos por c
 
 ## Qué leer
 
-`proyecto.yaml`, `sas/`, `src/variables.py`, `reportes/entrenamiento/<version>/` (`resumen.md` y `resultados.json`), `reportes/comparacion/<version>/` si existe, `docs/decisiones.md`, `docs/caso.md` y las fichas en `catalogo/tablas/` de las tablas usadas. No abras `.env`, `.authinfo`, `_authinfo`, `sascfg_personal.py` ni archivos de `datos/`.
+`proyecto.yaml`, `sas/`, `src/variables.py`, `reportes/entrenamiento/<version>/` (`resumen.md` y `resultados.json`), `reportes/comparacion/<version>/` si existe, `docs/decisiones.md`, `docs/caso.md` y las fichas en `catalogo/tablas/` de las tablas usadas y, si hay `catalogo/importado/*.csv`, su columna `notas`: ahí suele decir qué columna se conoce después. No abras `.env`, `.authinfo`, `_authinfo`, `sascfg_personal.py` ni archivos de `datos/`.
 
 ## Qué buscar, de lo más grave a lo menos
 

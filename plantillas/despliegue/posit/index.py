@@ -20,7 +20,9 @@ from pathlib import Path
 from IPython.display import HTML, Markdown, display
 
 r = subprocess.run(
-    [sys.executable, "-m", "mlsas", "correr", "--json"], stdout=subprocess.PIPE, encoding="utf-8"
+    [sys.executable, "-m", "mlsas", "correr", "--programada", "--json"],
+    stdout=subprocess.PIPE,
+    encoding="utf-8",
 )
 # 0: bien. 3: corrió y el modelo pide atención. Cualquier otro: no hay resultado, y al fallar aquí
 # Connect conserva el reporte anterior y avisa por correo a quien publicó.

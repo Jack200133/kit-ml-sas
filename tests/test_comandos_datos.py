@@ -202,6 +202,45 @@ def test_el_perfil_oculta_los_grupos_pequenos(raiz, mlsas):
     assert abril["total"] is None and mayo["total"] is None
 
 
+def _otra_base(raiz, **columnas) -> None:
+    """Dos meses de 40 clientes, con las columnas que se pidan."""
+    carpeta = raiz / "datos/crudo/historia/2026-05"
+    carpeta.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "MES": [pd.Timestamp("2026-04-01")] * 40 + [pd.Timestamp("2026-05-01")] * 40,
+            "ID_CLIENTE": [f"C{i}" for i in range(40)] * 2,
+            "CANCELA": [1.0] * 12 + [0.0] * 28 + [None] * 40,
+            **columnas,
+        }
+    ).to_parquet(carpeta / "base.parquet")
+
+
+def test_el_perfil_de_una_columna_dice_desde_cuando_cambio(raiz, mlsas):
+    descuento = [0.1, 0.2] * 20 + [10.0, 20.0] * 20
+    _otra_base(raiz, DESCUENTO=descuento, PLAN=["BASICO"] * 77 + ["SECRETO"] * 3)
+    codigo, texto, _ = mlsas("datos", "perfil", "--columna", "Descuento")
+    assert codigo == 0 and "período" in texto and "98% central" in texto
+    abril, mayo = como_json(mlsas("datos", "perfil", "--columna", "descuento", "--json"))[
+        "periodos"
+    ]
+    assert (abril["periodo"], abril["media"], abril["p99"]) == ("2026-04", 0.15, 0.2)
+    assert (mayo["periodo"], mayo["media"], mayo["ceros"]) == ("2026-05", 15, 0)
+    _, texto, _ = mlsas("datos", "perfil", "--columna", "plan")
+    assert "BASICO (37)" in texto and "SECRETO" not in texto  # tres clientes no son un grupo
+
+
+def test_el_perfil_de_una_columna_cuida_lo_mismo(raiz, mlsas):
+    pocos = [None] * 78 + [7.5, 8.5]
+    _otra_base(raiz, SALDO=pocos)
+    codigo, texto, _ = mlsas("datos", "perfil", "--columna", "saldo")
+    assert codigo == 0 and "muy pocos casos" in texto and "8.5" not in texto and "7.5" not in texto
+    codigo, _, error = mlsas("datos", "perfil", "--columna", "id_cliente")
+    assert codigo == 2 and "no se resume" in error
+    codigo, _, error = mlsas("datos", "perfil", "--columna", "otra")
+    assert codigo == 2 and "Tiene: mes, id_cliente, cancela, saldo" in error
+
+
 def test_avisa_si_los_datos_son_de_antes_del_ultimo_cambio_en_sas(raiz, mlsas):
     """Una extracción que falla conserva la base anterior, y validar la daba por buena."""
     assert mlsas("extraer", "--corte", CORTE)[0] == 0

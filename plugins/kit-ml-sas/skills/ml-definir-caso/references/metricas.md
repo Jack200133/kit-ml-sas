@@ -58,7 +58,7 @@ Es lo que se haría sin modelo. La mejor es el método que usan hoy, si quedó g
 | | `estacional` con `periodo` | el mismo período del ciclo anterior (52 semanas, 12 meses) |
 | regresión | `mediana`, `media` | el mismo valor para todos |
 | clasificación | `tasa` | la proporción de siempre |
-| todos | `columna` | la estimación o la regla que ya existe |
+| todos | `columna` | la estimación o la regla que ya existe; donde venga vacía se usa el promedio |
 
 `metrica.mejora_minima` (0.02 = 2%) es cuánto debe ganarle para que valga la pena mantener un modelo.
 
@@ -81,5 +81,6 @@ Escribe las cifras y su razón en `docs/caso.md`. Si más adelante se cambian, q
 Un **corte** es un «como si estuviéramos en esa fecha»: se entrena con lo anterior y se evalúa con lo que vino después.
 
 - `validacion.cortes`: para elegir entre candidatos. En pronóstico semanal, 8 o más si la historia alcanza; con 3 se detecta más o menos una de cada tres mejoras reales de 5%, y con 8 casi todas.
+- En pronóstico mensual importa también **cuáles** meses se midieron: diciembre no se parece a octubre. `mlsas entrenar` avisa si ningún corte midió un mes como el que sigue, y a cuánto subir `validacion.cortes` para medirlo.
 - `validacion.prueba`: el examen final. No se usa para decidir nada, así que dice la verdad una sola vez.
 - `esquema`: `origen_movil` en pronóstico; `fuera_de_tiempo` en regresión y clasificación; `por_entidad` sólo si hay un único corte y no queda otra opción.

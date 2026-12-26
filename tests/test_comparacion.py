@@ -178,6 +178,18 @@ def test_una_ventaja_que_cambia_de_corte_en_corte_no_basta():
     assert any("gana en 2 de 4" in m for m in r["motivos"])
 
 
+def test_un_domingo_cerrado_no_decide():
+    """Con venta cero no hay WAPE, y el error de ese día tapaba el de todos los demás."""
+    tabla = _tabla([20.0, 21, 22, 20, 21, 22, 20], [15.0, 16, 17, 15, 16, 17, 15])
+    domingo = {"real": 0.0, "campeon": 0.05, "retador": 0.10, "base": 0.0}
+    tabla = pd.concat([tabla, tabla[tabla.corte == "c0"].assign(corte="cerrado", **domingo)])
+    r = _resumir(tabla)
+    assert r["recomendacion"] == "cambiar" and r["probabilidad"] > 0.99
+    assert (r["cortes_ganados"], len(r["por_corte"]), r["filas"]) == (7, 7, 140)
+    nada = _resumir(tabla[tabla.corte == "cerrado"])
+    assert nada["motivos"][0] == "No se pudo medir la diferencia."
+
+
 def test_avisa_si_la_linea_base_le_gana_al_nuevo():
     r = _resumir(_tabla([20.0, 21.0, 22.0], [15.0, 16.0, 17.0], base=5.0))
     assert any("línea base acierta más" in m for m in r["motivos"])

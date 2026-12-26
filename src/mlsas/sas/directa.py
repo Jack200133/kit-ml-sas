@@ -13,7 +13,6 @@ import logging
 import os
 import re
 import sys
-import tempfile
 import uuid
 import warnings
 from collections.abc import Iterator
@@ -28,6 +27,7 @@ from ..errores import (
     ErrorSAS,
     SASNoDisponible,
 )
+from ..salida import carpeta_temporal, insistir
 from . import bitacora, conexion
 from .conexion import variable
 from .sesion import Sesion, nombre_valido
@@ -171,8 +171,8 @@ def _opcionales(datos: dict[str, Any], **variables: str) -> None:
 
 
 def _iniciar(datos: dict[str, Any], secretos: list[str], **credenciales: str) -> SesionDirecta:
-    with tempfile.TemporaryDirectory(prefix="mlsas-") as carpeta:
-        cfg = _archivo_cfg(datos, Path(carpeta))
+    with carpeta_temporal() as carpeta:
+        cfg = _archivo_cfg(datos, carpeta)
         return SesionDirecta(secretos, cfgfile=str(cfg), **credenciales)
 
 
@@ -256,8 +256,8 @@ class SesionDirecta(Sesion):
     ) -> pd.DataFrame:
         import pandas as pd
 
-        with tempfile.TemporaryDirectory(prefix="mlsas-") as carpeta:
-            destino = Path(carpeta) / "datos.parquet"
+        with carpeta_temporal() as carpeta:
+            destino = carpeta / "datos.parquet"
             self.bajar(libreria, tabla, destino, columnas, donde)
             return pd.read_parquet(destino)
 
@@ -299,7 +299,7 @@ class SesionDirecta(Sesion):
                 return self._por_saspy(tabla, campos, destino, donde)
             llegaron = _escribir_parquet(_bloques(crudo, campos, filas), campos, destino)
         finally:
-            crudo.unlink(missing_ok=True)
+            insistir(lambda: crudo.unlink(missing_ok=True))
             self._borrar(remoto)
         _exigir_filas(tabla, filas, llegaron)
         return filas
@@ -401,8 +401,8 @@ class SesionDirecta(Sesion):
             valores.append(lista)
         if len({c.nombre.upper() for c in columnas}) != len(columnas):
             raise ErrorSAS(f"{destino} tendría columnas con el mismo nombre.")
-        with tempfile.TemporaryDirectory(prefix="mlsas-") as carpeta:
-            local, remoto = Path(carpeta) / "datos.txt", self._remoto()
+        with carpeta_temporal() as carpeta:
+            local, remoto = carpeta / "datos.txt", self._remoto()
             with local.open("w", encoding="utf-8", newline="") as salida:
                 escritor = csv.writer(salida, delimiter="\t", lineterminator="\n")
                 escritor.writerows(
@@ -456,8 +456,8 @@ class SesionDirecta(Sesion):
             f"proc sql noprint; create table work._MLSAS_DIC as {consulta}; quit;",
             "la consulta del diccionario",
         )
-        with tempfile.TemporaryDirectory(prefix="mlsas-") as carpeta:
-            destino = Path(carpeta) / "dic.parquet"
+        with carpeta_temporal() as carpeta:
+            destino = carpeta / "dic.parquet"
             self._bajar("WORK._MLSAS_DIC", campos, destino)
             return pq.read_table(destino).to_pylist()
 

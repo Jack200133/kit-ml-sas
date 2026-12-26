@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 from conftest import MESES, datos_clientes, guardar_base
 
-from mlsas import config, entrenamiento, metricas
+from mlsas import config, entrenamiento, metricas, reportes, validacion
 from mlsas.errores import ErrorDatos, ErrorModelo
+from mlsas.modelo import leer_ficha
 
 
 def _variables(p: config.Proyecto, cuerpo: str) -> None:
@@ -22,6 +23,53 @@ def _variables(p: config.Proyecto, cuerpo: str) -> None:
 
 def _candidatos(r: entrenamiento.Resultado) -> dict:
     return {c["nombre"]: c["validacion"] for c in r.datos["candidatos"]}
+
+
+def test_avisa_si_no_midio_un_mes_como_el_que_sigue(crear_proyecto):
+    """Diciembre no se parece a octubre: el error prometido no lo incluye."""
+    p = crear_proyecto("pronostico")
+    p.datos.frecuencia, p.validacion.horizonte, p.validacion.paso = "mensual", 1, None
+    p.validacion.cortes, p.validacion.prueba = 6, 3
+    ultimo = p.periodo("2025-11")
+
+    def avisos(desde: str) -> list:
+        cortes = validacion.cortes(p, ultimo)
+        return entrenamiento._aviso_mes(p, p.periodo(desde), ultimo, cortes)
+
+    [aviso] = avisos("2022-01")
+    assert aviso.donde == "diciembre" and "validacion.cortes a 9" in aviso.que_hacer
+    p.validacion.cortes = 9
+    assert avisos("2022-01") == []
+    p.validacion.cortes = 6
+    [aviso] = avisos("2024-06")
+    assert "Falta historia" in aviso.que_hacer
+    # De dos en dos, un corte por mes deja meses sin medir por muchos cortes que haya.
+    p.validacion.paso = 2
+    [aviso] = avisos("2022-01")
+    assert "baja validacion.paso a 1 y sube validacion.cortes a 9" in aviso.que_hacer
+    p.validacion.paso = None
+    p.datos.frecuencia = "semanal"
+    assert entrenamiento._aviso_mes(p, ultimo, p.periodo("2025-11-24"), []) == []
+
+
+def test_avisa_si_la_prueba_no_cubre_la_semana(crear_proyecto):
+    """Probado sólo en un domingo, un modelo por día parece malo o parece perfecto."""
+    p = crear_proyecto("pronostico")
+    p.datos.frecuencia, p.validacion.horizonte, p.validacion.paso = "diaria", 1, None
+
+    def avisos() -> list:
+        return entrenamiento._aviso_semana(p, validacion.cortes(p, p.periodo("2026-06-15")))
+
+    [aviso] = avisos()
+    assert "sólo mide 1 de los días" in aviso.mensaje and "validacion.prueba: 7" in aviso.que_hacer
+    p.validacion.prueba = 7
+    assert avisos() == []
+    p.validacion.paso = 7
+    assert "quita validacion.paso" in avisos()[0].que_hacer
+    p.validacion.paso, p.validacion.prueba, p.validacion.horizonte = None, 1, 7
+    assert avisos() == []
+    p.datos.frecuencia, p.validacion.horizonte = "semanal", 1
+    assert avisos() == []
 
 
 # --- selección honesta ----------------------------------------------------------------------
@@ -103,8 +151,27 @@ def test_avisa_si_la_linea_base_no_cubre_todos_los_casos(crear_proyecto):
     df = datos_clientes(MESES)
     df["ESTIMADO"] = df["GASTO"].where(df["CLIENTE"] % 4 > 0) + 30.0
     guardar_base(p.raiz, "historia", "2025-02", df)
-    avisos = [x.mensaje for x in entrenamiento.entrenar(p).datos["avisos"]]
+    r = entrenamiento.entrenar(p)
+    avisos = [x.mensaje for x in r.datos["avisos"]]
     assert any("no tiene valor en 25% de los casos de prueba" in x for x in avisos)
+    # Donde falta se usa el promedio: se compara en los mismos casos que el modelo.
+    sin_dato = r.predicciones[r.predicciones["cliente"].astype(int) % 4 == 0]
+    assert len(sin_dato) and (sin_dato.groupby("corte")["linea_base"].nunique() == 1).all()
+
+
+def test_sin_ningun_valor_de_la_linea_base_no_se_puede_dar_por_bueno(crear_proyecto):
+    """Ganarle a un promedio no dice si el modelo mejora lo que hoy se hace."""
+    p = crear_proyecto(
+        "regresion",
+        modelo={"candidatos": ["lineal"]},
+        linea_base={"metodo": "columna", "columna": "estimado"},
+    )
+    df = datos_clientes(MESES)
+    df["ESTIMADO"] = (df["GASTO"] + 30.0).where(df["MES"] < df["MES"].max())
+    guardar_base(p.raiz, "historia", "2025-02", df)
+    r = entrenamiento.entrenar(p)
+    assert r.datos["veredicto"] == "no_apto" and math.isnan(r.datos["mejora"])
+    assert "no se sabe si el modelo la supera" in " ".join(r.datos["motivos"])
 
 
 def test_una_variable_que_mira_el_futuro_detiene_el_entrenamiento(crear_proyecto):
@@ -193,3 +260,20 @@ def test_no_se_muestran_grupos_de_pocas_personas(crear_proyecto):
     assert entrenamiento.grupo_chico(p, pocos)
     assert not entrenamiento.grupo_chico(p, muchos)
     assert entrenamiento.grupo_chico(p, muchos.head(21))
+
+
+def test_queda_escrito_que_se_entreno_con_datos_inventados(crear_proyecto):
+    """Lo que se aprendió del SAS simulado no se puede confundir después con lo de verdad."""
+    p = crear_proyecto("regresion", modelo={"candidatos": ["lineal"]})
+
+    def entrenar() -> tuple[bool, str]:
+        r = entrenamiento.entrenar(p)
+        resumen = (r.carpeta_reporte / "resumen.md").read_text(encoding="utf-8")
+        return leer_ficha(r.carpeta_modelo)["datos_simulados"], resumen
+
+    marcado, resumen = entrenar()
+    assert not marcado and reportes.DATOS_SIMULADOS not in resumen
+    manifiesto = p.ruta("datos/crudo/historia/2025-02/manifiesto.json")
+    manifiesto.write_text(json.dumps({"metodo": "simulado"}), encoding="utf-8")
+    marcado, resumen = entrenar()
+    assert marcado and reportes.DATOS_SIMULADOS in resumen

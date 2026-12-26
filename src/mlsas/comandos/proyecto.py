@@ -19,6 +19,10 @@ def _caso(args: argparse.Namespace) -> int:
 
     p = cargar(args)
     hallazgos = config.revisar(p)
+    hallazgos += [
+        salida.Hallazgo("aviso", x, "es PROVISIONAL", "Confírmalo antes de entrenar.")
+        for x in config.provisionales(p)
+    ]
     malo = salida.hay_errores(hallazgos)
     partes = [str(x) for x in hallazgos]
     if not malo:
@@ -58,14 +62,15 @@ def _en_palabras(p: Any) -> str:
 
 
 def _estado(args: argparse.Namespace) -> int:
-    from .. import estado, salida
+    from .. import estado, reportes, salida
 
     p = cargar(args)
     r = estado.revisar(p)
     filas = [[x["paso"], x["nombre"], x["estado"], x["evidencia"]] for x in r["pasos"]]
-    texto = f"{r['caso'] or '(sin nombre)'}\n\n" + salida.tabla(
-        ["paso", "nombre", "estado", "evidencia"], filas
-    )
+    texto = f"{r['caso'] or '(sin nombre)'}\n\n"
+    if r["practica"]:
+        texto += f"{reportes.DATOS_SIMULADOS}\n\n"
+    texto += salida.tabla(["paso", "nombre", "estado", "evidencia"], filas)
     siguiente = r["siguiente"]
     if siguiente:
         texto += (

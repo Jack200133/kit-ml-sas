@@ -12,7 +12,7 @@ from functools import cached_property
 from ..config import Proyecto
 from ..salida import Hallazgo
 from . import codigo_sas, corte, sensibles
-from .almacen import Catalogo
+from .almacen import DEL_FUTURO, Catalogo
 from .codigo_sas import Fuente, Pieza, Unidad
 from .nombres import generalizar
 from .texto import recortar
@@ -49,6 +49,7 @@ class _Revision:
             tablas = [(f, t) for f in unidad.fuentes for t in self._en_catalogo(f)]
             for fuente, tabla in tablas:
                 self._estado(fuente, tabla)
+                self._sin_clave(unidad, fuente, tabla)
                 if unidad.clase not in _NO_LEEN_FILAS:
                     self._trae_todo(unidad, fuente, tabla)
                     self._sin_corte(unidad, fuente, tabla)
@@ -115,6 +116,19 @@ class _Revision:
             return
         self._anotar("aviso", fuente.linea, mensaje, que_hacer)
 
+    def _sin_clave(self, unidad: Unidad, fuente: Fuente, tabla: str) -> None:
+        """Una tabla que repite filas, unida tal cual a otra, repite también las de esa otra."""
+        ficha = self.catalogo.ficha_de(tabla)
+        unida = unidad.clase == "SQL" and fuente not in unidad.fuentes[:1]
+        if unida and ficha and ficha.sin_clave:
+            self._anotar(
+                "aviso",
+                fuente.linea,
+                f"{tabla} no tiene clave: unida así, repite las filas de las otras tablas",
+                "Agrúpala antes por las columnas del cruce, en otro paso o en una subconsulta con "
+                "group by. Si no, lo que sumes de las otras sale inflado.",
+            )
+
     # --- columnas -----------------------------------------------------------------------
 
     def _prohibidas(self, tabla: str) -> dict[str, sensibles.Marca]:
@@ -123,6 +137,14 @@ class _Revision:
             self.prohibidas[tabla] = {c: m for c, m in marcas if m.nivel == sensibles.PROHIBIDA}
         return self.prohibidas[tabla]
 
+    def _del_futuro(self, tabla: str, columna: str) -> bool:
+        """Lo advierte un diccionario y la ficha todavía no explica esa columna."""
+        notas = self.catalogo.notas(tabla).get(columna, [])
+        if not any(nota.startswith(DEL_FUTURO) for nota in notas):
+            return False
+        ficha = self.catalogo.ficha_de(tabla)
+        return not ficha or columna not in ficha.notas or f"columna {columna}" in ficha.pendientes()
+
     def _tipo(self, tabla: str, columna: str) -> str:
         if tabla not in self.tipos:
             columnas = self.catalogo.leer(tabla, "columnas")
@@ -130,7 +152,7 @@ class _Revision:
         return self.tipos[tabla].get(columna, "")
 
     def _columnas(self, unidad: Unidad) -> None:
-        """Columnas prohibidas que se nombran y comparaciones que incluyen faltantes."""
+        """Columnas prohibidas o del futuro que se nombran, y comparaciones con faltantes."""
         for tabla, columna, linea in self._usadas(unidad):
             marca = self._prohibidas(tabla).get(columna)
             if marca:
@@ -141,6 +163,15 @@ class _Revision:
                     + ("" if marca.decidida else ": parece un dato personal y nadie la clasificó"),
                     "Quítala del programa. Si hace falta y no identifica a nadie, una persona la "
                     "pasa a cuidado o a permitidas en la ficha.",
+                )
+            elif self._del_futuro(tabla, columna):
+                self._anotar(
+                    "aviso",
+                    linea,
+                    f"{columna} de {tabla} puede traer información del futuro, según su "
+                    "diccionario",
+                    "Pregunta cuándo se conoce y anótalo en la ficha, en «Columnas importantes». "
+                    "Si es después de predecir, no sirve para el modelo.",
                 )
         cuidadas = set(_con_cuidado(unidad.piezas))
         for tabla, columna, i in self._ubicadas(unidad, unidad.piezas):

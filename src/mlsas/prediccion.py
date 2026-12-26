@@ -43,15 +43,55 @@ def predecir(
     """Predice con el campeón a partir de los datos del conjunto ``sas.prediccion``."""
     modelo, ficha = campeon.cargar(p)
     base = datos.cargar(p, p.sas.prediccion, corte)
+    campeon.exigir_misma_fuente(ficha, base.simulada)
     exigir_valida(revisar_entrada(p, modelo, base), "predicción")
     preparada = modelo.receta.preparar(base.df)
     tabla = modelo.predecir(preparada, base.corte)
     problemas = tabla["prediccion"].isna().sum()
     if problemas:
         raise ErrorDatos(f"{problemas:,} predicciones quedaron vacías: no se guarda la salida.")
+    if "vigente" in tabla:
+        tabla = _solo_vigentes(modelo, tabla, preparada, base.corte, anotar)
     final = _dar_formato(p, modelo, tabla, base.corte, str(ficha["version"]))
     anotar(f"{len(final):,} predicciones para el corte {base.corte}.")
     return _guardar(p, final, base, ficha)
+
+
+def _solo_vigentes(
+    modelo: Modelo,
+    tabla: pd.DataFrame,
+    historia: pd.DataFrame,
+    corte: Periodo,
+    anotar: Callable[[str], None],
+) -> pd.DataFrame:
+    """Quita las series que no se pronostican (ver ``Panel.vigentes``) y dice cuántas y por qué."""
+    d = modelo.receta.datos
+    fuera = tabla.loc[~tabla["vigente"], d.entidad].drop_duplicates()
+    pasado = historia[historia[d.fecha] <= pd.Timestamp(corte.inicio)]
+    con_valor = pasado.loc[pasado[d.objetivo].notna(), d.entidad].drop_duplicates()
+    se_fueron = len(fuera.merge(con_valor, on=d.entidad))
+    regla = f"trae fila en {corte}"
+    if d.vigencia:
+        regla = f"tiene {d.objetivo} en los últimos {d.vigencia} períodos"
+    elif d.frecuencia == "diaria":
+        regla = f"trae fila en la semana que termina el {corte}"
+    if se_fueron:
+        anotar(f"Sólo se pronostica a quien {regla}: {se_fueron:,} de la historia quedan fuera.")
+    if len(fuera) > se_fueron:
+        anotar(
+            f"{len(fuera) - se_fueron:,} nuevos todavía no tienen ningún valor de {d.objetivo}: "
+            "no se pronostican."
+        )
+    tabla = tabla[tabla["vigente"]].drop(columns="vigente")
+    if tabla.empty:
+        raise ErrorDatos(
+            f"Nadie {regla}: no hay a quién pronosticar.",
+            "Revisa datos.vigencia en proyecto.yaml."
+            if d.vigencia
+            else "Con datos.rellenar: nada, la base lleva una fila por cada caso vigente, aunque "
+            "su valor venga vacío.",
+        )
+    return tabla
 
 
 def revisar_entrada(p: Proyecto, modelo: Modelo, base: datos.Base) -> list[salida.Hallazgo]:
@@ -61,7 +101,7 @@ def revisar_entrada(p: Proyecto, modelo: Modelo, base: datos.Base) -> list[salid
     exige. En pronóstico sí: la historia es la entrada del modelo.
     """
     con_objetivo = p.conjunto(p.sas.prediccion).con_objetivo and p.es_pronostico
-    return datos.validar(p.datos, base.df, p.tipo, base.corte, con_objetivo)
+    return datos.validar(p.datos, base.df, p.tipo, base.corte, con_objetivo, en_marcha=True)
 
 
 def _dar_formato(
@@ -69,9 +109,6 @@ def _dar_formato(
 ) -> pd.DataFrame:
     d = p.datos
     tabla = tabla.drop(columns=[c for c in ("escala",) if c in tabla]).copy()
-    if modelo.receta.es_pronostico and "con_historia" in tabla:
-        # Una serie sin ninguna venta registrada no se pronostica: no hay de dónde.
-        tabla = tabla[tabla["con_historia"]].drop(columns="con_historia")
     tabla = en_rango(d, tabla)
     if p.tipo == "clasificacion":
         orden = tabla["prediccion"].rank(method="first", ascending=False, pct=True)
@@ -104,6 +141,7 @@ def _guardar(p: Proyecto, df: pd.DataFrame, base: datos.Base, ficha: dict[str, A
             "caso": p.nombre,
             "corte": str(base.corte),
             "conjunto": base.conjunto,
+            "datos_simulados": base.simulada,
             "modelo": ficha["version"],
             "modelo_sha256": ficha["sha256"],
             "entrenado_hasta": ficha.get("entrenado_hasta"),

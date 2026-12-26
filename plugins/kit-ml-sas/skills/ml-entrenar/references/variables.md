@@ -39,7 +39,7 @@ grupo = df.groupby(list(contexto.entidad), observed=True)
 
 En **pronóstico** calcula, para cada serie: rezagos, promedios de corto, mediano y largo plazo, el mismo período del año anterior, variabilidad, proporción de ceros, antigüedad y calendario. No los repitas. Aporta lo que el kit no puede saber: precio, promoción, inventario agotado, clima, apertura de tiendas.
 
-Lo que se conoce de antemano para las fechas futuras va en `datos.conocidas_futuro`, con sus filas futuras en la base hasta el último período que se pronostica. Lo demás se usa sólo hasta el corte.
+Lo que se conoce de antemano para las fechas futuras va en `datos.conocidas_futuro`, con sus filas en la base hasta el último período que se pronostica, y también las pasadas en que no se vendió. Lo demás se usa sólo hasta el corte.
 
 En **regresión y clasificación** usa las columnas tal como llegan. Las variables son tuyas.
 

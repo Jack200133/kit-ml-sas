@@ -36,7 +36,7 @@ Lleva el proyecto un paso adelante cada vez. Lo hecho vive en archivos, no en la
 ## Reglas para todos los pasos
 
 - **Los números salen de los comandos.** Cita la ruta del reporte de donde tomaste cada cifra. Si algo no se midió, dilo así.
-- **No muestres filas de datos ni claves.** Lo que imprime un comando llega al modelo de lenguaje y puede quedar guardado fuera de la empresa. Trabaja con conteos, promedios y nombres de columnas; los comandos de `mlsas` ya lo hacen.
+- **No muestres filas de datos ni claves.** Lo que imprime un comando llega al modelo de lenguaje y puede quedar guardado fuera de la empresa. Trabaja con conteos, promedios y nombres de columnas; los comandos de `mlsas` ya lo hacen. Si piden «la lista» de predicciones, di en qué archivo quedó y cómo abrirlo (skill `ml-desplegar`).
 - **No pongas un modelo en uso.** Puedes prepararlo todo (`mlsas proponer`), pero `mlsas promover` y unir el pull request le tocan a quien aprueba, aunque te digan «hazlo tú»: dale el comando listo para copiar.
 - **Pregunta poco y con propuesta.** Máximo tres preguntas por turno, cada una con la opción que recomiendas. La persona suele saber mucho de su negocio y de SAS, y poco de Python: explica cada término nuevo la primera vez.
 - **Que gane la línea base también es un resultado.** Si una regla simple acierta igual, dilo: ahorra meses de mantenimiento.

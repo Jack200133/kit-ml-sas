@@ -8,6 +8,7 @@ SAS termina «sin errores» en casi todos estos casos. `mlsas extraer --solo-rev
 - [Totales y grupos](#totales-y-grupos)
 - [Fechas y períodos](#fechas-y-períodos)
 - [Datos faltantes](#datos-faltantes)
+- [Cambios a mitad de la historia](#cambios-a-mitad-de-la-historia)
 - [Información del futuro](#información-del-futuro)
 - [Macros y comillas](#macros-y-comillas)
 - [Que no tarde una eternidad](#que-no-tarde-una-eternidad)
@@ -51,6 +52,18 @@ SAS termina «sin errores» en casi todos estos casos. `mlsas extraer --solo-rev
 - **Un faltante es menor que cualquier número.** `where MORA < 30` incluye a quien no tiene dato. Agrega `and MORA is not missing`.
 - No conviertas todo a cero. «No compró» y «no sabemos» son cosas distintas; el modelo puede usar el faltante. Donde el cero sea cierto, usa `coalesce(X, 0)` en esa columna y nada más.
 - Códigos como `-999`, `9999` o `'NA'` son faltantes disfrazados: `case when X = -999 then . else X end`.
+
+## Cambios a mitad de la historia
+
+Una columna puede cambiar de unidad, de códigos o de definición, y SAS no lo nota. `mlsas datos perfil --columna DESCUENTO` muestra el salto. Corrige cada tramo por su fecha:
+
+```sas
+case when FECHA < &CAMBIO_DESCUENTO then DESCUENTO else DESCUENTO / 100 end as DESCUENTO
+```
+
+- La fecha va en `sas.parametros` (`CAMBIO_DESCUENTO: "'01MAR2026'd"`), con un comentario de quién la confirmó.
+- No lo adivines por el valor (`when DESCUENTO > 1`): un descuento de medio por ciento quedaría mal.
+- Compruébalo con otra columna que diga lo mismo, por ejemplo el monto descontado entre el monto bruto.
 
 ## Información del futuro
 
